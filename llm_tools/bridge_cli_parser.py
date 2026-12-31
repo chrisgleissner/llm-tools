@@ -603,6 +603,10 @@ def _build_parser(
     doctor.add_argument("--capabilities", action="store_true", help="print, per provider and capability, supported / unsupported / unverified with the evidence date and CLI version")
     _add_json_arg(doctor)
 
+    notify = sub.add_parser("notify", help="send a test notification through each channel of [bridge.notify]")
+    notify.add_argument("--test", action="store_true", help="send the test message and report the result per channel")
+    _add_json_arg(notify)
+
     theme = sub.add_parser("theme", help="show the detected terminal background, the active colour theme and a swatch per role")
     theme.add_argument("--theme", dest="theme_name", choices=THEME_CHOICES, default="auto",
                        help="preview another theme instead of the active one")

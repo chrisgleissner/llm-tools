@@ -194,6 +194,7 @@ class EventKind(StrEnum):
     NATIVE_SESSION_RESTORATION = "native-session-restoration"
     OPERATION_ABORTED_BEFORE_LAUNCH = "operation-aborted-before-launch"
     OPERATION_EXITED = "operation-exited"
+    NOTIFICATION_FAILED = "notification-failed"
     OPERATION_LOG_PRUNED = "operation-log-pruned"
     OPERATION_PREPARED = "operation-prepared"
     OPERATION_PROCESS = "operation-process"

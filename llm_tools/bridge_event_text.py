@@ -628,6 +628,11 @@ def _h_provider_wait(ctx: _EventContext) -> str:
     return "Waiting for capacity" + (f", resumes {until}" if until else "") + (f" · {_text(ctx.data['reason'], 60)}" if _known(ctx.data.get("reason")) else "")
 
 
+@_humanizer(EventKind.NOTIFICATION_FAILED)
+def _h_notification_failed(ctx: _EventContext) -> str:
+    return f"Notification via {_text(ctx.data.get('channel', '?'), 12)} failed" + (f" · {_text(ctx.data['reason'], 60)}" if _known(ctx.data.get("reason")) else "")
+
+
 @_humanizer(EventKind.PROVIDER_USAGE_LIMIT)
 def _h_provider_usage_limit(ctx: _EventContext) -> str:
     station = _text(ctx.data.get("route") or ctx.data.get("provider") or "Provider", 40)

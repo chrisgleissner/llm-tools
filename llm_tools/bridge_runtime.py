@@ -19,6 +19,8 @@ from typing import Any, Callable
 from . import common
 from .fileio import read_proc_text
 from .common import LAUNCH_REFUSED_STATUS, python_module_argv, rooted_module_argv, scrubbed_environment
+from .bridge_notify import Notifier, start_for_controller
+from .bridge_notify import load as load_notify_config
 from .bridge_sockets import (  # noqa: F401  (re-exported; defined where mission list can use them without loading this module)
     _RUN_USER_ROOT,
     _TMP_ROOT,
@@ -2185,6 +2187,10 @@ def _write_controller_ready(ready: Path, startup_token: str, status: str, *, tmu
 
 def _install_frozen_tool_config(mission: dict[str, Any], runtime: Path) -> None:
     path = runtime / "config.toml"
+    # Notification settings are read from the operator's config, which the saved copy does not hold.
+    from . import bridge_notify
+
+    os.environ.setdefault(bridge_notify.OPERATOR_CONFIG_ENV, str(bridge_notify.operator_config_path().absolute()))
     content = str(mission["config"].get("frozen_tool_config", ""))
     with path.open("w", encoding="utf-8") as stream:
         os.chmod(path, 0o600)
@@ -2414,6 +2420,16 @@ def ralph_argv(mission: dict[str, Any], runtime: Path, *, providers: str, routes
 
 def run_controller(mission_id: str, *, headless: bool = False, native_tui: bool = False, background: bool = False, providers: str | None = None, routes: str | None = None, startup_token: str = "") -> int:
     """Own one mission until it is completed, stopped, or requires recovery."""
+    notifiers: list[Notifier] = []
+    try:
+        return _own_mission(mission_id, notifiers, headless=headless, native_tui=native_tui, background=background,
+                            providers=providers, routes=routes, startup_token=startup_token)
+    finally:
+        for notifier in notifiers:  # after the lock is released, so a new start is not kept waiting
+            notifier.stop()
+
+
+def _own_mission(mission_id: str, notifiers: list[Notifier], *, headless: bool, native_tui: bool, background: bool, providers: str | None, routes: str | None, startup_token: str) -> int:
     lock = _process_controller_lock(mission_id)
     try:
         lock.acquire(timeout=_LOCK_STARTUP_WAIT_SECONDS)
@@ -2504,6 +2520,9 @@ def run_controller(mission_id: str, *, headless: bool = False, native_tui: bool 
             _write_controller_ready(ready, startup_token, mission["status"])
             return 0
 
+        notifier = start_for_controller(mission_id, store_path(), runtime, load_notify_config())
+        if notifier is not None:
+            notifiers.append(notifier)
         backend: TmuxTerminalBackend | None = None
         handle: TerminalHandle | None = None
         try:
