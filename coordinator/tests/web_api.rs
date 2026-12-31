@@ -1805,7 +1805,7 @@ async fn command_resource_redacts_private_request_and_event_fields() {
     let (status, response) = reader.get("/api/v1/commands/private-command-1").await;
     assert_eq!(status, 404, "{response}");
     // The admin reads the allow-listed projection of a command it did not create.
-    let (status, response) = api.get("/api/v1/commands/private-command-1").await;
+    let (status, response) = admin.get("/api/v1/commands/private-command-1").await;
     assert_eq!(status, 200, "{response}");
     let serialized = response.to_string();
     for sentinel in [
