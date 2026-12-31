@@ -1137,9 +1137,7 @@ async fn passkey_register_finish(State(st): State<St>, Authed(p, ip): Authed, he
                 "passkeys are bound to the first registered origin; remove all passkeys and explicitly re-enrol to change it",
             ));
         }
-        Err(rusqlite::Error::SqliteFailure(ref code, _))
-            if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY || code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
-        {
+        Err(e) if crate::db::is_duplicate_key(&e) => {
             return Err(err(StatusCode::CONFLICT, "credential-exists", "this passkey is already registered"));
         }
         Err(e) => return Err(e.into()),

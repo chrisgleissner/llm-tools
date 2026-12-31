@@ -178,6 +178,17 @@ pub(crate) fn busy(message: &str) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), Some(message.to_string()))
 }
 
+/// True when an insert failed because a row with the same key already exists.
+pub(crate) fn is_duplicate_key(e: &rusqlite::Error) -> bool {
+    matches!(
+        e,
+        rusqlite::Error::SqliteFailure(f, _) if matches!(
+            f.extended_code.get(),
+            rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY | rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+        )
+    )
+}
+
 /// True for the busy and locked errors of SQLite and of [`busy`].
 pub fn is_busy(e: &rusqlite::Error) -> bool {
     matches!(
@@ -2927,6 +2938,38 @@ mod batch_write_cost {
         f.batch(10, 100, None);
         f.batch(10, 100, None);
         assert_eq!(f.stored().len(), 20, "a new worker of the same name starts from an empty count");
+    }
+}
+
+#[cfg(test)]
+mod duplicate_key_tests {
+    use super::*;
+
+    #[test]
+    fn a_second_passkey_with_the_same_id_is_a_duplicate_key() {
+        let dir = std::env::temp_dir().join(format!("bridge-duplicate-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("test.sqlite3")).unwrap();
+        let row = PasskeyCredentialRow {
+            credential_id: "c1".into(),
+            principal_id: "u".into(),
+            credential: "{}".into(),
+            user_name: "Passkey".into(),
+            created_at: 1,
+            last_used: None,
+            aaguid: None,
+            transports: "[]".into(),
+            backup_eligible: false,
+            backed_up: false,
+            sign_count: 0,
+        };
+        assert!(db.passkey_put_at_origin(&row, "https://a.example").unwrap());
+        let error = db.passkey_put_at_origin(&row, "https://a.example").unwrap_err();
+        assert!(is_duplicate_key(&error), "{error:?}");
+        assert!(!is_duplicate_key(&busy("locked")));
+        // Windows refuses to delete an open database file.
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
