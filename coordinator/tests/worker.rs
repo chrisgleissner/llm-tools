@@ -140,7 +140,7 @@ async fn worker_only_listener_requires_a_matching_ca_issued_client_certificate()
         for cert in CertificateDer::pem_slice_iter(&std::fs::read(env.dir.join("ca.pem")).unwrap()) {
             roots.add(cert.unwrap()).unwrap();
         }
-        let builder = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+        let builder = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(bridge_coordinator::certs::ring_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(roots);
@@ -852,7 +852,7 @@ async fn tls_versions_and_suites() {
         roots.add(c.unwrap()).unwrap();
     }
     let connect = |versions: &[&'static rustls::SupportedProtocolVersion]| {
-        let cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+        let cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(bridge_coordinator::certs::ring_provider()))
             .with_protocol_versions(versions)
             .unwrap()
             .with_root_certificates(roots.clone())

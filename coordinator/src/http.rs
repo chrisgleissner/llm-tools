@@ -1105,9 +1105,7 @@ async fn passkey_register_finish(State(st): State<St>, Authed(p, ip): Authed, he
                 "passkeys are bound to the first registered origin; remove all passkeys and explicitly re-enrol to change it",
             ));
         }
-        Err(rusqlite::Error::SqliteFailure(ref code, _))
-            if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY || code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
-        {
+        Err(e) if crate::db::is_duplicate_key(&e) => {
             return Err(err(StatusCode::CONFLICT, "credential-exists", "this passkey is already registered"));
         }
         Err(e) => return Err(e.into()),
@@ -3763,7 +3761,10 @@ async fn security_headers(mut r: Response) -> Response {
     // The static handler sets its own Content-Security-Policy and cache policy.
     for (k, v) in [
         ("cache-control", "no-store"),
-        ("content-security-policy", "default-src 'none'; form-action 'none'; frame-ancestors 'none'"),
+        (
+            "content-security-policy",
+            "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        ),
     ] {
         if !h.contains_key(k) {
             h.insert(k, v.parse().expect("static header"));

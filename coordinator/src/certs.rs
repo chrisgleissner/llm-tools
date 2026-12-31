@@ -191,7 +191,7 @@ pub fn verify_names(ca_pem: &[u8], cert_pem: &[u8], names: &[String]) -> Result<
     for c in rustls::pki_types::CertificateDer::pem_slice_iter(ca_pem) {
         roots.add(c.map_err(|e| other(&e))?).map_err(|e| other(&e))?;
     }
-    let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(rustls::crypto::ring::default_provider()))
+    let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(ring_provider()))
         .build()
         .map_err(|e| other(&e))?;
     let leaf = rustls::pki_types::CertificateDer::pem_slice_iter(cert_pem)
@@ -311,9 +311,20 @@ pub fn install(dir: &Path, cert: &Path, key: &Path) -> Result<(), String> {
     write_replace(&dir.join("server.pem"), &cert_bytes, 0o644).map_err(|e| e.to_string())
 }
 
+/// The unrestricted *ring* provider, for outgoing connections and certificate checks.
+///
+/// rustls 0.23.48 deprecated `ring::default_provider` because *ring* has no post-quantum key
+/// exchange. It names no other *ring* constructor. The replacement in this crate is aws-lc-rs, which
+/// adds a C toolchain requirement (see Cargo.toml), so the provider stays *ring* and the lint is
+/// allowed here only.
+#[allow(deprecated)]
+pub fn ring_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// ring provider restricted to AEAD suites (TLS 1.3 suites and TLS 1.2 ECDHE-GCM/CHACHA20).
 pub fn provider() -> Arc<CryptoProvider> {
-    let mut p = rustls::crypto::ring::default_provider();
+    let mut p = ring_provider();
     p.cipher_suites.retain(|s| {
         let name = format!("{:?}", s.suite());
         name.contains("GCM") || name.contains("CHACHA20")
