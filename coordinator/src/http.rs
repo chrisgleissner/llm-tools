@@ -3937,6 +3937,24 @@ mod problem_tests {
         ]);
         assert!(fetch_metadata_allowed(&Method::GET, "/app.css", &same_origin_style));
         assert!(fetch_metadata_allowed(&Method::GET, "/api/v1/tokens", &HeaderMap::new()));
+        let socket = |site: &str, mode: &str| {
+            HeaderMap::from_iter([
+                ("sec-fetch-site".parse().unwrap(), site.parse().unwrap()),
+                ("sec-fetch-mode".parse().unwrap(), mode.parse().unwrap()),
+                ("sec-fetch-dest".parse().unwrap(), "websocket".parse().unwrap()),
+            ])
+        };
+        for path in ["/api/v1/stream", "/api/v1/terminal"] {
+            assert!(fetch_metadata_allowed(&Method::GET, path, &socket("same-origin", "websocket")), "{path}");
+            for site in ["cross-site", "same-site", "none"] {
+                assert!(!fetch_metadata_allowed(&Method::GET, path, &socket(site, "websocket")), "{path} {site}");
+            }
+        }
+        for path in ["/api/v1/tokens", "/api/v1/worker/connect", "/app.js", "/"] {
+            for mode in ["websocket", "cors", "no-cors"] {
+                assert!(!fetch_metadata_allowed(&Method::GET, path, &socket("same-origin", mode)), "{path} {mode}");
+            }
+        }
         let malformed_same_origin = HeaderMap::from_iter([
             ("sec-fetch-site".parse().unwrap(), "same-origin".parse().unwrap()),
             ("sec-fetch-mode".parse().unwrap(), "cors".parse().unwrap()),
@@ -4162,6 +4180,8 @@ fn fetch_metadata_allowed(method: &Method, path: &str, headers: &HeaderMap) -> b
         // destination except `empty` breaks the lazy terminal bundle.
         (Some("cors" | "same-origin"), Some("empty" | "script" | "style" | "font" | "image" | "worker" | "sharedworker")) => true,
         (Some("websocket"), Some("empty")) => true,
+        // WebKit names the destination `websocket`, as the Fetch standard does. Only the two browser WebSocket routes take it.
+        (Some("websocket"), Some("websocket")) => matches!(path, "/api/v1/stream" | "/api/v1/terminal"),
         (Some("no-cors"), Some("image" | "script" | "style" | "font")) => true,
         (Some("navigate"), Some("document")) => top_level_console_navigation,
         _ => false,
