@@ -27,13 +27,19 @@ The CLI/TUI and web console show the question and choices; take control of the
 mission terminal and use the provider's own UI to answer. Terminal input stays
 on the scoped WebSocket.
 
-The current version uses the durable `POST /api/v1/commands` adapter. A command
-request has a caller-chosen `request_id`; retrying the same request ID returns
-the journal entry rather than applying the operation again. `Idempotency-Key`
-may supply that ID and takes precedence over the request body's value. If a worker is
+The current version uses the durable `POST /api/v1/commands` adapter. The
+coordinator generates each command ID (`cmd-...`) and returns it as `request_id`.
+The caller's `request_id`, or `Idempotency-Key`, which takes precedence, is an
+idempotency key for mutating commands and is unique per principal: retrying it
+returns the journal entry rather than applying the operation again. Each
+operation requires the `read`, `operate` or `admin` scope; an operation without a
+declared scope is refused. If a worker is
 offline, the command remains queued and the response has state `pending` and a
 `Location` header for its command record.
-`GET /api/v1/commands/{request_id}` retrieves its outcome. A completed command
+`GET /api/v1/commands/{request_id}` retrieves its outcome. The creator, holding
+the operation's scope, receives the record without private fields. An admin
+reading another principal's command receives only identifiers, state, outcome,
+error code and timestamps. Other principals receive `404`. A completed command
 can still report `uncertain`; a repeated submission then returns `409 uncertain-outcome` with a `Location` for the stored command, and clients must not treat it as success. Resource
 endpoints, `Idempotency-Key`, `If-Match`, opaque cursor pagination and the
 remaining CLI parity operations are being added in this follow-up.
@@ -529,7 +535,7 @@ The regression test enumerates the argparse tree and Rust route policy table. Ad
 
 ## Worker placement (ORCH-009)
 
-`POST /api/v1/missions` without `worker` lets the coordinator choose the worker. A worker is eligible when the token may use it (a token restricted to some workers only ever sees those, also in the 409 reasons), it is online, its policy allows control and mission creation, the request `cwd` is inside one of its `allow_root` paths (compared by path component, `..` refused; otherwise `folder-not-allowed`), and, when the body names `providers`, the worker's latest `usage.snapshot` result reports one of them `ready`. When the body names `routes`, the snapshot's `routes` rows (`{route, provider, available}`, present when routes are configured on the worker) are checked: the worker is excluded only when every requested route has a row and none is available; a route without a row is unknown, does not exclude the worker, and the reason says `route readiness unknown`. The coordinator uses a snapshot that is at most 300 seconds old. For the other workers it starts one `usage.snapshot` fetch each (or reuses an unfinished fetch younger than 25 seconds), waits for all of them together and for at most 20 seconds in total (the worker's own bound), and treats a worker without an answer as having no usage snapshot. The test hook `BRIDGE_PLACEMENT_USAGE_WAIT_MS` shortens that wait. A request with an `Idempotency-Key` that was placed before returns the original worker and `placement`, even when the snapshots have changed since (the answer is kept in the coordinator `meta` table under `placement:<key>` and pruned with the create command it belongs to). A request that names neither providers nor routes has no readiness condition. The eligible worker with the fewest active missions (`CREATED`, `RUNNING`, `PAUSED`, `STOPPING`) is chosen; a tie goes to the lowest worker name. A named `worker` always wins and is not checked against these conditions.
+`POST /api/v1/missions` without `worker` lets the coordinator choose the worker. A worker is eligible when the token may use it (a token restricted to some workers only ever sees those, also in the 409 reasons), it is online, its policy allows control and mission creation, the request `cwd` is inside one of its `allow_root` paths (compared by path component, `..` refused; otherwise `folder-not-allowed`), and, when the body names `providers`, the worker's latest `usage.snapshot` result reports one of them `ready`. When the body names `routes`, the snapshot's `routes` rows (`{route, provider, available}`, present when routes are configured on the worker) are checked: the worker is excluded only when every requested route has a row and none is available; a route without a row is unknown, does not exclude the worker, and the reason says `route readiness unknown`. The coordinator uses a snapshot that is at most 300 seconds old. For the other workers it starts one `usage.snapshot` fetch each (or reuses an unfinished fetch younger than 25 seconds), waits for all of them together and for at most 20 seconds in total (the worker's own bound), and treats a worker without an answer as having no usage snapshot. The test hook `BRIDGE_PLACEMENT_USAGE_WAIT_MS` shortens that wait. A request with an `Idempotency-Key` that was placed before returns the original worker and `placement`, even when the snapshots have changed since (the answer is kept in the coordinator `meta` table under `placement:<principal>:<key>` and pruned with the create command it belongs to). A request that names neither providers nor routes has no readiness condition. The eligible worker with the fewest active missions (`CREATED`, `RUNNING`, `PAUSED`, `STOPPING`) is chosen; a tie goes to the lowest worker name. A named `worker` always wins and is not checked against these conditions.
 
 The response is the usual command envelope plus `placement`:
 

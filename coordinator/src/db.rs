@@ -2249,7 +2249,7 @@ impl Db {
             .optional()
     }
 
-    /// The placement answer given to a create request with this idempotency key.
+    /// The placement answer given to a create request. The key is `<creator>:<idempotency key>`.
     pub fn placement_get(&self, request_id: &str) -> R<Option<Value>> {
         let text: Option<String> = self
             .r_after_writes()?
@@ -2635,7 +2635,8 @@ impl Db {
         loop {
             let n = self.c()?.execute(
                 "DELETE FROM meta WHERE key IN (SELECT key FROM meta WHERE key LIKE 'placement:%' \
-                 AND substr(key, 11) NOT IN (SELECT request_id FROM commands) LIMIT ?1)",
+                 AND substr(key, 11) NOT IN (SELECT creator || ':' || idempotency_key FROM commands \
+                 WHERE creator IS NOT NULL AND idempotency_key IS NOT NULL) LIMIT ?1)",
                 params![MAINTENANCE_BATCH],
             )?;
             if (n as i64) < MAINTENANCE_BATCH {

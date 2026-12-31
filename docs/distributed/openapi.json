@@ -863,7 +863,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "csrf_token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "csrf_token"
+                  ],
                   "type": "object"
                 }
               }
@@ -1079,7 +1087,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "ok": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
                   "type": "object"
                 }
               }
@@ -1608,7 +1625,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "csrf_token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "csrf_token"
+                  ],
                   "type": "object"
                 }
               }
@@ -2076,7 +2101,26 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "ok": {
+                      "const": true,
+                      "type": "boolean"
+                    },
+                    "origin": {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    "registration_required": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "origin",
+                    "registration_required"
+                  ],
                   "type": "object"
                 }
               }
@@ -2322,7 +2366,24 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "credential_id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "credential_id",
+                    "name"
+                  ],
                   "type": "object"
                 }
               }
@@ -2829,7 +2890,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "ok": {
+                      "const": true,
+                      "type": "boolean"
+                    },
+                    "revoked_api_tokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "revoked_api_tokens"
+                  ],
                   "type": "object"
                 }
               }
@@ -3089,7 +3164,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "username"
+                  ],
                   "type": "object"
                 }
               }
@@ -3863,7 +3946,7 @@
         ],
         "summary": "POST /api/v1/commands",
         "x-required-scope": [
-          "operate"
+          "read"
         ]
       }
     },
@@ -4110,7 +4193,292 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "backup": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "count": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "dir": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "interval_seconds": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "keep": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "last_attempt_at": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "last_backup_age_seconds": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "last_backup_at": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "last_backup_bytes": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "last_reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "last_result": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "next_due_at": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "interval_seconds",
+                        "keep",
+                        "dir",
+                        "count",
+                        "last_backup_at",
+                        "last_backup_age_seconds",
+                        "last_backup_bytes",
+                        "last_attempt_at",
+                        "last_result",
+                        "last_reason",
+                        "next_due_at"
+                      ],
+                      "type": "object"
+                    },
+                    "checks": {
+                      "additionalProperties": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "fix": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "enum": [
+                              "ok",
+                              "warn",
+                              "fail"
+                            ],
+                            "type": "string"
+                          },
+                          "value": {}
+                        },
+                        "required": [
+                          "value",
+                          "status",
+                          "fix"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "object"
+                    },
+                    "command_queue_depths": {
+                      "additionalProperties": {
+                        "additionalProperties": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "type": "object"
+                      },
+                      "type": "object"
+                    },
+                    "connected_workers": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "db_bytes": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "enrolled_workers": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "link_bytes": {
+                      "additionalProperties": {
+                        "additionalProperties": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "bytes": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "messages": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "messages",
+                            "bytes"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "object"
+                      },
+                      "type": "object"
+                    },
+                    "missions_indexed": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "protocol_version": {
+                      "type": "integer"
+                    },
+                    "resources": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "outbound_queue_depth_max": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "outbound_queue_depth_total": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "stream_clients": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "terminal_input_frames_dropped": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "terminal_sessions": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "worker_connections": {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "worker_connections",
+                        "outbound_queue_depth_max",
+                        "outbound_queue_depth_total",
+                        "stream_clients",
+                        "terminal_sessions",
+                        "terminal_input_frames_dropped"
+                      ],
+                      "type": "object"
+                    },
+                    "rss_kib": {
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "sqlite_version": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "ok",
+                        "warn",
+                        "fail"
+                      ],
+                      "type": "string"
+                    },
+                    "uptime_seconds": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "warnings": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "fix": {
+                            "type": "string"
+                          },
+                          "last_refused_at": {
+                            "type": "integer"
+                          },
+                          "message": {
+                            "type": "string"
+                          },
+                          "missions_refused": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "worker": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "worker",
+                          "missions_refused",
+                          "last_refused_at",
+                          "message",
+                          "fix"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "db_bytes",
+                    "command_queue_depths",
+                    "enrolled_workers",
+                    "missions_indexed",
+                    "warnings",
+                    "version",
+                    "protocol_version",
+                    "uptime_seconds",
+                    "rss_kib",
+                    "connected_workers",
+                    "link_bytes",
+                    "resources",
+                    "sqlite_version",
+                    "status",
+                    "checks",
+                    "backup"
+                  ],
                   "type": "object"
                 }
               }
@@ -4336,7 +4704,39 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "events": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "event": {
+                            "additionalProperties": true,
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "id": {
+                            "type": "integer"
+                          },
+                          "worker": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "worker",
+                          "id",
+                          "event"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "events"
+                  ],
                   "type": "object"
                 }
               }
@@ -4942,8 +5342,32 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/CommandOutcome"
+                    },
+                    {
+                      "properties": {
+                        "placement": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "type": "string"
+                            },
+                            "worker": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "worker",
+                            "reason"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
@@ -5190,8 +5614,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -5447,8 +5870,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -5706,8 +6128,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -6253,8 +6674,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -6834,8 +7254,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -7090,8 +7509,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -7376,8 +7794,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -7635,8 +8052,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -7891,8 +8307,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -8481,8 +8896,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -8997,8 +9411,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -9255,8 +9668,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -9809,8 +10221,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -10076,8 +10487,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -10361,8 +10771,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -10639,8 +11048,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -10925,8 +11333,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -11203,8 +11610,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -11910,7 +12316,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "ok": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
                   "type": "object"
                 }
               }
@@ -13118,7 +13533,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "ok": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
                   "type": "object"
                 }
               }
@@ -13798,8 +14222,38 @@
                   "properties": {
                     "workers": {
                       "items": {
-                        "additionalProperties": true,
+                        "additionalProperties": false,
                         "properties": {
+                          "capabilities": {
+                            "items": {
+                              "additionalProperties": true,
+                              "type": "object"
+                            },
+                            "type": [
+                              "array",
+                              "null"
+                            ]
+                          },
+                          "event_cursor": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "generation": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "host_name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "last_seen": {
                             "format": "date-time",
                             "type": [
@@ -13807,8 +14261,60 @@
                               "null"
                             ]
                           },
+                          "mutual_tls": {
+                            "type": "boolean"
+                          },
                           "name": {
                             "type": "string"
+                          },
+                          "platform": {
+                            "additionalProperties": true,
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "policy": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "allow_control": {
+                                "type": "boolean"
+                              },
+                              "allow_create": {
+                                "type": "boolean"
+                              },
+                              "allow_power": {
+                                "type": "boolean"
+                              },
+                              "allow_restore": {
+                                "type": "boolean"
+                              },
+                              "allow_root_count": {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "allow_terminal_view": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "allow_control",
+                              "allow_terminal_view",
+                              "allow_create",
+                              "allow_root_count",
+                              "allow_power",
+                              "allow_restore"
+                            ],
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "remote_address": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "state": {
                             "enum": [
@@ -13816,12 +14322,47 @@
                               "offline"
                             ],
                             "type": "string"
+                          },
+                          "versions": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "protocol": {
+                                "items": {
+                                  "type": "integer"
+                                },
+                                "type": [
+                                  "array",
+                                  "null"
+                                ]
+                              },
+                              "software": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "software",
+                              "protocol"
+                            ],
+                            "type": "object"
                           }
                         },
                         "required": [
                           "name",
+                          "id",
                           "state",
-                          "last_seen"
+                          "host_name",
+                          "remote_address",
+                          "last_seen",
+                          "generation",
+                          "event_cursor",
+                          "versions",
+                          "mutual_tls",
+                          "platform",
+                          "capabilities",
+                          "policy"
                         ],
                         "type": "object"
                       },
@@ -14076,7 +14617,29 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "client_certificate": {
+                      "type": "string"
+                    },
+                    "client_private_key": {
+                      "type": "string"
+                    },
+                    "mutual_tls": {
+                      "type": "boolean"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "token",
+                    "mutual_tls"
+                  ],
                   "type": "object"
                 }
               }
@@ -14335,7 +14898,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
                   "type": "object"
                 }
               }
@@ -14569,8 +15140,38 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
                   "properties": {
+                    "capabilities": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "event_cursor": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "generation": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "host_name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "last_seen": {
                       "format": "date-time",
                       "type": [
@@ -14578,8 +15179,60 @@
                         "null"
                       ]
                     },
+                    "mutual_tls": {
+                      "type": "boolean"
+                    },
                     "name": {
                       "type": "string"
+                    },
+                    "platform": {
+                      "additionalProperties": true,
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "policy": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "allow_control": {
+                          "type": "boolean"
+                        },
+                        "allow_create": {
+                          "type": "boolean"
+                        },
+                        "allow_power": {
+                          "type": "boolean"
+                        },
+                        "allow_restore": {
+                          "type": "boolean"
+                        },
+                        "allow_root_count": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "allow_terminal_view": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "allow_control",
+                        "allow_terminal_view",
+                        "allow_create",
+                        "allow_root_count",
+                        "allow_power",
+                        "allow_restore"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "remote_address": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "state": {
                       "enum": [
@@ -14587,12 +15240,47 @@
                         "offline"
                       ],
                       "type": "string"
+                    },
+                    "versions": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "protocol": {
+                          "items": {
+                            "type": "integer"
+                          },
+                          "type": [
+                            "array",
+                            "null"
+                          ]
+                        },
+                        "software": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "software",
+                        "protocol"
+                      ],
+                      "type": "object"
                     }
                   },
                   "required": [
                     "name",
+                    "id",
                     "state",
-                    "last_seen"
+                    "host_name",
+                    "remote_address",
+                    "last_seen",
+                    "generation",
+                    "event_cursor",
+                    "versions",
+                    "mutual_tls",
+                    "platform",
+                    "capabilities",
+                    "policy"
                   ],
                   "type": "object"
                 }
@@ -14848,8 +15536,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -15104,8 +15791,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -15359,8 +16045,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -15605,8 +16290,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -16105,8 +16789,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommandOutcome"
                 }
               }
             },
@@ -16863,7 +17546,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": {
+                      "const": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
                   "type": "object"
                 }
               }

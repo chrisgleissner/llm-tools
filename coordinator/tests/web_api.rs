@@ -916,7 +916,7 @@ async fn mission_task_resource_adapts_to_the_typed_worker_command() {
     assert_eq!(command["request"]["params"], json!({"limit":25,"offset":5}));
     assert_eq!(command["request"]["mission_id"], "mission-1");
     assert_eq!(command["target"], "build-1");
-    assert!(command["request_id"].as_str().unwrap().starts_with("resource-"));
+    assert!(command["request_id"].as_str().unwrap().starts_with("cmd-"));
 
     let (status, problem) = api.get("/api/v1/missions/mission-1/tasks?worker=build-1&admin=true").await;
     assert_eq!(status, 400, "{problem}");
@@ -1558,7 +1558,7 @@ async fn uncertain_worker_result_is_a_problem_and_keeps_a_command_location() {
     assert_eq!(response.status().as_u16(), 409);
     assert_eq!(response.headers().get("content-type").unwrap(), "application/problem+json");
     let location = response.headers().get("location").unwrap().to_str().unwrap().to_string();
-    assert_eq!(location, "/api/v1/commands/uncertain-retry-1");
+    assert!(location.starts_with("/api/v1/commands/cmd-"), "{location}");
     let problem: Value = response.json().await.unwrap();
     assert_eq!(problem["type"], "https://llm-tools.dev/problems/uncertain-outcome");
     assert_eq!(problem["code"], "uncertain-outcome");
@@ -1801,7 +1801,11 @@ async fn command_resource_redacts_private_request_and_event_fields() {
         .unwrap());
     let mut reader = env.api();
     reader.bearer = Some(secret);
+    // Another principal's command does not exist for a read token.
     let (status, response) = reader.get("/api/v1/commands/private-command-1").await;
+    assert_eq!(status, 404, "{response}");
+    // The admin reads the allow-listed projection of a command it did not create.
+    let (status, response) = api.get("/api/v1/commands/private-command-1").await;
     assert_eq!(status, 200, "{response}");
     let serialized = response.to_string();
     for sentinel in [
@@ -1819,16 +1823,8 @@ async fn command_resource_redacts_private_request_and_event_fields() {
     ] {
         assert!(!serialized.contains(sentinel), "private sentinel leaked: {sentinel}: {response}");
     }
-    // The command record must not duplicate mission content (cwd, repo_identity, objective, config).
-    assert!(response.pointer("/request/params/cwd").is_none());
-    assert_eq!(
-        response.pointer("/request/params/prompt").and_then(Value::as_str),
-        Some("private-request-prompt-sentinel")
-    );
-    assert_eq!(
-        response.pointer("/result/result/events/0/data/summary").and_then(Value::as_str),
-        Some("mission created")
-    );
+    assert!(response.get("request").is_none() && response.get("result").is_none(), "{response}");
+    assert!(!serialized.contains("private-request-prompt-sentinel"), "{response}");
     env.stop().await;
 }
 
