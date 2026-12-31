@@ -109,7 +109,7 @@ def test_an_unchanged_database_is_not_re_read(state, monkeypatch) -> None:
 
 
 def test_waiting_writes_nothing(state, capsys) -> None:
-    mission = _mission(state, "RUNNING")
+    mission = _mission(state)
 
     def fingerprint() -> list[tuple[str, int]]:
         with BridgeStore(state / "bridge.sqlite3", readonly=True) as store:

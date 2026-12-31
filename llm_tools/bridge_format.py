@@ -878,7 +878,7 @@ def operator_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     mid = short_id(mission.get("id", ""))
     status = str(mission.get("status"))
     lifecycle = snapshot.get("lifecycle") or {}
-    dead = status in {"RUNNING", "STOPPING"} and no_controller({"status": status, "controller_running": lifecycle.get("controller_running")})
+    dead = status in {"RUNNING", "STOPPING"} and lifecycle.get("controller_running") is False
     if dead and (not attention or attention.get("kind") in {"capacity", "provider"}):
         command = f"llm-bridge start --mission {mid}"
         return {"kind": "controller", "tasks": [], "command": command, "message": f"not running (stopped unexpectedly) — run: {command}"}
