@@ -1043,7 +1043,7 @@ def dispatch_console_command(mission_id: str, command_line: str) -> str | Termin
                 return topic_text(" ".join(words[1:]))
             return topic_text("console")
 
-        if command in {"wait", "mcp"} and "--help" not in words and "-h" not in words:
+        if command in {"wait", "mcp", "skill"} and "--help" not in words and "-h" not in words:
             return f"error: {command} does not run in the console; run llm-bridge {command} in a shell"
         if command == "missions" and len(words) == 1:
             return TerminalAction(mission_id, None, "pick")
@@ -2702,6 +2702,10 @@ def _main(argv: list[str] | None = None) -> int:
             from .bridge_mcp import run_stdio
 
             return run_stdio(allow_control=args.allow_control)
+        if args.command == "skill":
+            from .bridge_skill import run_skill
+
+            return run_skill(args)
         if args.command == "agents":
             from .bridge_agents import format_agent_map
 

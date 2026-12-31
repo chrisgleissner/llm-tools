@@ -285,6 +285,7 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `screen` | Exclusion: raw pane snapshot is intentionally not exposed; replacement is scoped `GET /api/v1/terminal` WebSocket. |
 | `wait` | Exclusion: blocks on the local database; a REST client follows the mission events instead. |
 | `mcp` | Exclusion: local MCP server on standard input and output; not a coordinator operation. |
+| `skill` | Exclusion: prints or installs a file on this computer. |
 | `agents` | Typed `mission.agents`; mission-filtered reads use `GET /api/v1/missions/{id}/agents`, while all-mission reads use `GET /api/v1/workers/{name}/agents`. |
 | `suspend-until-credits` | Typed `mission.suspend_until_credits`; admin-scoped resource `POST /api/v1/missions/{id}/suspend-until-credits`; worker requires `--allow-power`. |
 | `task add` | Typed `task.add`; resource `POST /api/v1/missions/{id}/tasks`. `--depends-on` numbers are resolved against that worker mission. |
@@ -403,7 +404,7 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `--status` | Proposal list filter maps typed `proposal.list` status. |
 | `--after` | Maps typed `mission.events.after`/event cursor or `proposal.list.after` as applicable. |
 | `--client` | Local tmux client selection; no REST parameter. |
-| `--force` | `mission.stop` typed param/resource body `force`. |
+| `--force` | `mission.stop` typed param/resource body `force`. With `skill --install`, a local file choice. |
 | `--pick` | Interactive local picker; remote replacement is `GET /api/v1/missions`. |
 | `--from` | Local station-picker origin; no API parameter. |
 | `--output` | Local backup destination; `backup --target` is explicitly excluded because the coordinator has no streaming artifact route and must not journal backup prompts/evidence. |
@@ -432,6 +433,7 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `--for` | Local `wait` conditions. |
 | `--any` | Local `wait` completion rule. |
 | `--timeout` | Local `wait` limit. |
+| `--install` | Local `skill` destination. |
 | `--background` | Internal controller launch flag; never remote. |
 | `--bundle` | Local `doctor` diagnostic archive written to this host; no remote equivalent. |
 | `--capabilities` | Local `doctor` provider capability matrix from the registry and the evidence files on this host; no remote equivalent. |

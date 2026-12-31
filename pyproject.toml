@@ -22,7 +22,7 @@ llm-bridge = "llm_tools.bridge:main"
 include = ["llm_tools*"]
 
 [tool.setuptools.package-data]
-llm_tools = ["provider_evidence/*.json"]
+llm_tools = ["provider_evidence/*.json", "skill/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

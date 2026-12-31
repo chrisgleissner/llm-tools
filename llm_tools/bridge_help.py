@@ -611,6 +611,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Agents and scripts", (
         ("wait", "block until missions need you or finish (shell only)"),
         ("mcp", "serve Bridge tools to an agent over MCP (shell only)"),
+        ("skill", "print or install the agent skill (shell only)"),
     )),
     ("Distributed", (
         ("remote", "reach other computers through a coordinator"),
@@ -764,6 +765,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "proposal reject": ("Reject a pending proposal with a reason", "proposal reject --mission ID --task 1 --reason 'out of scope'"),
     "wait": ("Block until every named mission (with --any, one of them) needs you or finishes, or reaches a status named with --for; reads only. Exit status 0 when met, 124 on --timeout", "wait 3f9a1c2b --timeout 600 --json"),
     "mcp": ("Serve Bridge tools to an MCP client on standard input and output, with no network listener; read-only unless --allow-control", "mcp --allow-control"),
+    "skill": ("Print the agent skill that explains how to use Bridge; --install writes it for Claude Code, Codex or into a folder, and keeps a differing file unless --force", "skill --install claude"),
     "events": ("Show the newest mission events in plain words, oldest first; controller bookkeeping is hidden unless --verbose. --since 10m limits the age, --follow keeps printing new events, --after ID reads forward from a global event ID", "events --mission ID --limit 20"),
     "start": ("Start working on the mission's tasks with the first provider that has capacity, in the mission's saved mode unless --mode says otherwise", "start --mission ID"),
     "pause": ("Hold the mission after the provider's current step; never suspends this computer. --after-task waits for the provider's current invocation to end instead of pausing now", "pause --mission ID"),
@@ -855,6 +857,7 @@ EFFECTS: dict[str, str] = {
     "suspend-until-credits": "suspends this computer until credits recover; a wake timer is armed first.",
     "gc": "closes the idle stations of finished missions.",
     "mcp": "with --allow-control, the client can change missions and start provider work, which uses paid capacity.",
+    "skill": "with --install, writes llm-bridge/SKILL.md; without it, writes nothing.",
     "backup": "writes a copy of the Bridge database to --output.",
     "restore": "replaces the Bridge database with the backup; the current one is kept beside it.",
     "remote login": "stores the coordinator URL and API token on this computer.",

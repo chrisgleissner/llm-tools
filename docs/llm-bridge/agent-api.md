@@ -100,3 +100,13 @@ with mission data starts with a note that the data is untrusted.
 A provider session that Bridge launched cannot start the server; this guard is
 advisory (the provider runs as your user) and relies on the client passing
 `LLM_BRIDGE_MANAGED` on to the server.
+
+## Agent skill
+
+`llm-bridge skill` prints a short skill file that tells an agent how to create a
+mission with a verifier, wait, read evidence and answer `needs_you`.
+`llm-bridge skill --install claude` writes it to
+`~/.claude/skills/llm-bridge/SKILL.md` (or under `CLAUDE_CONFIG_DIR`),
+`--install codex` to `~/.agents/skills/llm-bridge/SKILL.md`, and `--install DIR`
+to `DIR/llm-bridge/SKILL.md`. Nothing installs it unless you ask. A file that
+differs is kept unless you add `--force`.

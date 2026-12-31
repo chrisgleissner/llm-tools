@@ -401,6 +401,10 @@ def _build_parser(
     mcp = sub.add_parser("mcp", help="serve Bridge tools to an agent over MCP on standard input and output")
     mcp.add_argument("--allow-control", action="store_true", help="also offer the tools that change state (create, start, approve, stop and others); without it the server is read-only")
 
+    skill = sub.add_parser("skill", help="print the agent skill, or install it for Claude Code or Codex")
+    skill.add_argument("--install", metavar="claude|codex|DIR", default=None, help="write llm-bridge/SKILL.md into that agent's skills folder, or into DIR")
+    skill.add_argument("--force", action="store_true", help="with --install, replace a file that differs")
+
     screen = sub.add_parser("screen", help="read a bounded snapshot of a native provider's current screen")
     _add_mission_arg(screen, default_mission)
     _add_json_arg(screen)
