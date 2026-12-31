@@ -424,7 +424,7 @@ def _h_pr_feedback_task(ctx: _EventContext) -> str:
 
 @_humanizer(EventKind.PR_FEEDBACK_IGNORED)
 def _h_pr_feedback_ignored(ctx: _EventContext) -> str:
-    return f"Ignored {ctx.data.get('count', 0)} review comments from bots or people without write access"
+    return f"Ignored {ctx.data.get('count', 0)} review comments from bots or authors who are not an owner, member or collaborator"
 
 
 @_humanizer(EventKind.PR_CLOSED)

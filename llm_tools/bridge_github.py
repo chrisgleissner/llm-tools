@@ -16,6 +16,7 @@ status or status transition is needed. A merged or closed pull request completes
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -49,14 +50,17 @@ SEEN_LIMIT = 2000
 CHECK_ERROR_REPEAT_SECONDS = 3600
 HOLD_PR_FAILED = "pr-failed"
 HOLD_FEEDBACK_LIMIT = "pr-feedback-limit"
+HOLD_CHECKS_FAILING = "pr-checks-failing"
 _FAILED_CONCLUSIONS = frozenset({"FAILURE", "TIMED_OUT", "STARTUP_FAILURE"})
+_OTHER_CONCLUSIONS = ("CANCELLED", "ACTION_REQUIRED", "STALE")  # neither passed nor a reason for a task
 
 _OWNER = r"[A-Za-z0-9][A-Za-z0-9-]*"
 _REPO = r"[A-Za-z0-9_.][A-Za-z0-9_.-]*"
 _NUMBER_REF = re.compile(r"#?([1-9][0-9]*)")
 _QUALIFIED_REF = re.compile(rf"({_OWNER})/({_REPO})#([1-9][0-9]*)")
 _URL_REF = re.compile(rf"https://github\.com/({_OWNER})/({_REPO})/issues/([1-9][0-9]*)/?(?:[?#]\S*)?")
-_REMOTE_URL = re.compile(rf"(?:https?://(?:[^@/]+@)?github\.com/|ssh://git@github\.com(?::\d+)?/|git@github\.com:)({_OWNER})/({_REPO}?)(?:\.git)?/?")
+_HOST = r"(?i:(?:ssh\.)?github\.com)"
+_REMOTE_URL = re.compile(rf"(?:https?://(?:[^@/]+@)?{_HOST}/|ssh://git@{_HOST}(?::\d+)?/|git@{_HOST}:)({_OWNER})/({_REPO}?)(?:\.git)?/?")
 _PR_URL = re.compile(rf"https://github\.com/({_OWNER})/({_REPO})/pull/([1-9][0-9]*)")
 _RUN_URL = re.compile(r"/actions/runs/([0-9]+)")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -314,7 +318,7 @@ def pr_body(mission: dict[str, Any], tasks: list[dict[str, Any]], repo: str | No
     lines += ["", "## Verification", "", f"Verifier command: {command}", "",
               f"Result: passed for {verified} of {len(completed)} completed tasks."]
     if issue.get("number"):
-        same = repo is None or str(issue.get("repo", "")).lower() == repo.lower()
+        same = repo is not None and str(issue.get("repo", "")).lower() == repo.lower()
         lines += ["", f"Closes #{int(issue['number'])}" if same else f"Closes {issue['repo']}#{int(issue['number'])}"]
     return "\n".join(lines) + "\n"
 
@@ -355,7 +359,10 @@ def ensure_pr(store: Any, mission: dict[str, Any]) -> bool:
     if base == branch:
         return fail(f"refusing to open a pull request from the default branch {branch}")
     repo = parse_remote_url(bridge_publish.git(cwd, "remote", "get-url", "--push", remote).out)
-    where = ["--repo", repo] if repo else []
+    if repo is None:
+        return fail(f"the push URL of remote {remote} is not a recognised github.com URL, so Bridge cannot tell which repository gets "
+                    f"the pull request; set it with: git remote set-url {remote} git@github.com:OWNER/REPO.git")
+    where = ["--repo", repo]
     try:
         def existing() -> list[dict[str, Any]]:
             found = gh_json(["pr", "list", "--head", branch, "--state", "open", "--limit", "30", "--json", "number,url,isCrossRepository", *where],
@@ -395,7 +402,9 @@ def ensure_pr(store: Any, mission: dict[str, Any]) -> bool:
 def check_summary(rollup: Any) -> dict[str, Any]:
     """Counts and failed checks of a ``statusCheckRollup`` list."""
     passed = pending = 0
+    other = dict.fromkeys(_OTHER_CONCLUSIONS, 0)
     failed: list[dict[str, str]] = []
+    identities: set[str] = set()
     for item in rollup or []:
         if not isinstance(item, dict):
             continue
@@ -406,13 +415,19 @@ def check_summary(rollup: Any) -> dict[str, Any]:
             conclusion = str(item.get("conclusion") or "").upper()
             name, url = item.get("name"), item.get("detailsUrl")
             done, bad = str(item.get("status") or "").upper() == "COMPLETED", conclusion in _FAILED_CONCLUSIONS
+            if done and conclusion in other:
+                other[conclusion] += 1
+                continue
         if not done:
             pending += 1
         elif bad:
+            identities.add(f"{item.get('workflowName') or ''}/{name}")
             failed.append({"name": _one_line(name, 120), "url": str(url or "")[:300]})
         else:
             passed += 1
-    return {"passed": passed, "failed": len(failed), "pending": pending, "failures": failed[:20]}
+    return {"passed": passed, "failed": len(failed), "pending": pending, "failures": failed[:20],
+            **{name.lower(): count for name, count in other.items()},
+            "failing_set": hashlib.sha256("\n".join(sorted(identities)).encode()).hexdigest()[:16] if failed else ""}
 
 
 def view_pr(pr: dict[str, Any]) -> dict[str, Any]:
@@ -443,15 +458,16 @@ def _trusted(item: dict[str, Any]) -> bool:
             and str(user.get("type") or "") != "Bot" and not login.endswith("[bot]"))
 
 
-def fetch_feedback(pr: dict[str, Any], kinds: list[str], seen_shas: set[str], seen_comments: set[str]) -> dict[str, Any]:
+def fetch_feedback(pr: dict[str, Any], kinds: list[str], seen_keys: set[str], seen_comments: set[str]) -> dict[str, Any]:
     """Everything one look at the pull request needs. Runs in a worker thread and touches no database."""
     result = view_pr(pr)
-    result.update(failed_sha="", logs="", new=[], ignored=[])
+    result.update(failed_key="", logs="", new=[], ignored=[])
     if result["state"] != "OPEN":
         return result
     checks = result["checks"]
-    if "checks" in kinds and result["head"] and result["head"] not in seen_shas and checks["failed"] and not checks["pending"]:
-        result["failed_sha"] = result["head"]
+    if "checks" in kinds and result["head"] and checks["failed"] and not checks["pending"]:
+        result["failed_key"] = f"{result['head']}:{checks['failing_set']}"
+    if result["failed_key"] and result["failed_key"] not in seen_keys:
         excerpts: list[str] = []
         runs = list(dict.fromkeys(match[1] for match in (_RUN_URL.search(item["url"]) for item in checks["failures"]) if match))
         for run in runs[:FAILED_RUNS_LIMIT]:
@@ -479,7 +495,7 @@ def fetch_feedback(pr: dict[str, Any], kinds: list[str], seen_shas: set[str], se
 
 def _checks_task(pr: dict[str, Any], result: dict[str, Any]) -> str:
     names = "\n".join(f"Failed check: {item['name']} {item['url']}".rstrip() for item in result["checks"]["failures"])
-    return (f"Checks failed on pull request {pr['url']} at commit {result['failed_sha']}. Find the cause and fix it in this "
+    return (f"Checks failed on pull request {pr['url']} at commit {result['head']}. Find the cause and fix it in this "
             "working directory. Bridge commits and pushes the change.\n\n"
             + untrusted_block("check names and log output from GitHub", f"{names}\n\n{result['logs']}".strip()))
 
@@ -521,17 +537,40 @@ class PullRequestLoop:
         self._thread.start()
 
     def step(self, store: Any, mission: dict[str, Any]) -> str:
-        """Called while every task of the mission is finished.
+        """Publish or watch; time spent only watching is recorded so the minute budget can leave it out.
+
+        Called while every task of the mission is finished.
 
         ``"complete"``: nothing is left to do. ``"wait"``: keep watching. ``"again"``: the mission changed
         (held, or a task was added); the controller reads it again.
         """
+        outcome = self._step(store, mission)
+        current = store.get_mission(str(mission["id"]))
+        if outcome != "wait":
+            end_watch(store, current)
+        elif not current["config"].get("pr_watch_since"):
+            store.set_mission_config_values(str(mission["id"]), {"pr_watch_since": common.now_epoch()}, event_kind="pr-updated")
+        return outcome
+
+    def _step(self, store: Any, mission: dict[str, Any]) -> str:
         config = mission.get("config") or {}
         if config.get("pr_mode") not in ("draft", "ready"):
             return "complete" if bridge_publish.push_mission(store, mission) else "again"
         mission_id = str(mission["id"])
         saved = config.get("pr")
         head = bridge_publish.git(bridge_publish.work_tree(mission), "rev-parse", "HEAD").out if saved else ""
+        if saved and saved.get("sha") != head:
+            # Follow-up work: a pull request that was merged or closed meanwhile cannot take it.
+            try:
+                state = view_pr(saved)["state"]
+            except GithubError as exc:
+                store.record_runtime_event(mission_id, "pr-failed", {"reason": str(exc)[:500]})
+                bridge_publish.hold_mission(store, mission_id, HOLD_PR_FAILED, str(exc))
+                return "again"
+            if state != "OPEN":
+                store.set_mission_config_values(mission_id, {"pr": None, "pr_watch": {}}, event_kind="pr-updated")
+                self._thread, self._checked, saved = None, None, None
+                mission = store.get_mission(mission_id)
         if not saved or saved.get("sha") != head:
             if not bridge_publish.push_mission(store, mission):
                 return "again"
@@ -570,7 +609,10 @@ class PullRequestLoop:
                 self._reported = (reason, now)
                 store.record_runtime_event(mission_id, "pr-check-failed", {"reason": reason})
             return "wait"
-        before = dict(watch)
+        before = None
+        if result["state"] == "OPEN" and result["head"] != pr["sha"]:
+            return "wait"  # GitHub has not caught up with the push, or someone else pushed: this result is not about our commit
+        before = dict(watch) if before is None else before
         watch.update(state=result["state"], checks=result["checks"], head=result["head"])
         limit = int(store.get_mission(mission_id)["config"].get("pr_feedback_limit") or DEFAULT_FEEDBACK_LIMIT)
         if result["ignored"]:
@@ -584,8 +626,9 @@ class PullRequestLoop:
             store.record_runtime_event(mission_id, "pr-closed", {"url": pr["url"], "state": result["state"]})
             return "complete"
         feedback: list[tuple[str, str, str, list[str]]] = []  # title, prompt, watch list, ids it consumes
-        if result["failed_sha"]:
-            feedback.append((f"Fix failed checks on PR {pr['number']}", _checks_task(pr, result), "shas", [result["failed_sha"]]))
+        key = result["failed_key"]
+        if key and key not in (watch.get("shas") or []):
+            feedback.append((f"Fix failed checks on PR {pr['number']}", _checks_task(pr, result), "shas", [key]))
         if result["new"]:
             items = result["new"][:COMMENTS_PER_TASK]  # the rest stay unseen and form the next round
             feedback.append((f"Address review feedback on PR {pr['number']}", _reviews_task(pr, items), "comments", [item["key"] for item in items]))
@@ -603,7 +646,25 @@ class PullRequestLoop:
             # One transaction: after a restart the feedback is either a task and marked seen, or neither.
             store.add_task(mission_id, prompt, title=title, config_values={"pr_watch": watch})
             store.record_runtime_event(mission_id, "pr-feedback-task", {"title": title, "round": rounds + 1, "limit": limit})
+        if not feedback and key and watch.get("stuck") != key:
+            # Its task is finished (tasks are all done here) and the same commit still fails the same checks.
+            names = ", ".join(item["name"] for item in result["checks"]["failures"][:5])
+            store.set_mission_config_values(mission_id, {"pr_watch": {**watch, "stuck": key}}, event_kind="pr-updated")
+            self._checked = None
+            bridge_publish.hold_mission(store, mission_id, HOLD_CHECKS_FAILING, (
+                f"the task for the failed checks is done, but commit {result['head'][:10]} of {pr['url']} still fails: {names}; "
+                "fix or re-run them, then resume the mission to keep watching, or stop it"))
+            return "again"
         return "again" if feedback else "wait"
+
+
+def end_watch(store: Any, mission: dict[str, Any]) -> None:
+    """Add the time since watching began to ``pr_watched_seconds``; called before provider work and when watching ends."""
+    config = mission.get("config") or {}
+    since = config.get("pr_watch_since")
+    if since:
+        total = int(config.get("pr_watched_seconds") or 0) + max(0, common.now_epoch() - int(since))
+        store.set_mission_config_values(str(mission["id"]), {"pr_watched_seconds": total, "pr_watch_since": None}, event_kind="pr-updated")
 
 
 # -- mission pr -----------------------------------------------------------------------------------
@@ -639,7 +700,11 @@ def format_pr_report(report: dict[str, Any]) -> str:
     lines = [f"Pull request  {report['url']}", f"State         {report['state'] or 'unknown'}"]
     checks = report["checks"]
     if checks:
-        lines.append(f"Checks        {checks['passed']} passed · {checks['failed']} failed · {checks['pending']} pending")
+        counts = f"Checks        {checks['passed']} passed · {checks['failed']} failed · {checks['pending']} pending"
+        for name in _OTHER_CONCLUSIONS:
+            if checks.get(name.lower()):
+                counts += f" · {checks[name.lower()]} {name.lower().replace('_', ' ')}"
+        lines.append(counts)
         lines += [f"  failed: {item['name']}" for item in checks.get("failures") or []]
     else:
         lines.append("Checks        not read yet")
