@@ -271,6 +271,7 @@ async fn security_headers_cover_api_health_static_and_error_responses() {
         assert!(headers["permissions-policy"].to_str().unwrap().contains("camera=()"), "{path}");
         let csp = headers["content-security-policy"].to_str().unwrap();
         assert!(csp.contains("frame-ancestors 'none'"), "{path}: {csp}");
+        assert!(csp.contains("base-uri 'none'"), "{path}: {csp}");
         assert_eq!(csp.contains("default-src 'none'"), api_csp, "{path}: {csp}");
         if api_csp {
             assert!(csp.contains("form-action 'none'"), "{path}: {csp}");
