@@ -74,7 +74,7 @@ so baselines are generated and compared only inside the official image that matc
 
 ```bash
 docker run --rm --ipc=host -e CI=1 -e CARGO_TARGET_DIR=/work/coordinator/target \
-  -v "$PWD/..":/work -w /work/web mcr.microsoft.com/playwright:v1.64.1-noble \
+  -v "$PWD/..":/work -w /work/web mcr.microsoft.com/playwright:v1.66.1-noble \
   node node_modules/@playwright/test/cli.js test e2e/screenshots.spec.ts \
   --project=chromium-desktop --project=chromium-mobile --update-snapshots
 ```
