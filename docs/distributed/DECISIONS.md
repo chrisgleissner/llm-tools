@@ -348,11 +348,6 @@ The new `routes` cap is interim: 40000 raw / 17000 gzip, which is the measured 3
 rebuilt in WP-1 to WP-5). It is replaced by the value measured after WP-5. If the first load exceeds a
 cap before then, `missions` and `overview` may move behind `import()` before any cap is raised.
 
-### D18 update: worker enrolment steps (PRD-001)
-
-The Workers page's empty state now shows the enrolment steps and the pre-filled command. The lazy routes measure
-115108 bytes of raw JavaScript with it, so the routes cap moves from 114900 to 115200. The gzip and initial caps are unchanged.
-
 ### D18 update: route stylesheets
 
 The page packages add CSS that only lazy routes use (WP-5 fleet and auth about 4.9 KB, WP-3 mission about 6.1 KB),

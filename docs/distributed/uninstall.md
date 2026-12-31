@@ -139,8 +139,10 @@ sudo ufw delete allow from 192.168.1.0/24 to any port 8443 proto tcp
 sudo ufw delete deny 8443/tcp
 ```
 
-With nftables, delete the lines for port 8443 from `/etc/nftables.conf`, then run
-`sudo nft -f /etc/nftables.conf`.
+With nftables, delete the lines for port 8443 from `/etc/nftables.conf`. If that file
+starts with `flush ruleset`, `sudo nft -f /etc/nftables.conf` then removes the live rules.
+Otherwise list them with `sudo nft -a list chain inet filter input` and delete each with
+`sudo nft delete rule inet filter input handle <number>`.
 
 ## After removal
 

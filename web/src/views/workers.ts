@@ -9,8 +9,10 @@ import { ago, answerLine, apiMessage, calm, el, facts, fleetRow, onceDialog, plu
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const reload = (): void => void refresh().catch(() => {});
 
+const enrolCommand = (name: string): string => `llm-bridge worker enroll --name ${name} --coordinator wss://${location.host} --token-file - --ca-file ca.pem`;
+
 function enrolDialog(name: string, token: string): void {
-  const cmd = `llm-bridge worker enroll --name ${name} --coordinator wss://${location.host} --token-file - --ca-file ca.pem`;
+  const cmd = enrolCommand(name);
   const done = btn("Done", () => dlg.close(), "btn primary", { id: "enrol-done" });
   const body = h(
     "div",
@@ -115,8 +117,8 @@ export function workers(root: HTMLElement): () => void {
     add.classList.toggle("primary", store.workers.length > 0);
     if (store.workers.length === 0) {
       const loaded = store.loaded;
-      answers.set(loaded ? { what: "No workers are enrolled.", needMe: "A worker has to be enrolled before missions can run.", next: "Add one, then run the command shown here on its machine." } : loading);
-      const emptyCommand = `llm-bridge worker enroll --name NAME --coordinator wss://${location.host} --token-file - --ca-file ca.pem`;
+      answers.set(loaded ? { what: "No workers are enrolled.", needMe: "A worker has to be enrolled before missions can run.", next: "Add one and enrol it on its machine." } : loading);
+      const emptyCommand = enrolCommand("NAME");
       patch(body, [
         loaded
           ? emptyState({
@@ -127,13 +129,13 @@ export function workers(root: HTMLElement): () => void {
                 "div",
                 {},
                 h("ol", { class: "steps" },
-                  h("li", {}, "Add a worker with the button below. The console shows its token once."),
-                  h("li", {}, "On the worker machine, copy ca.pem from the coordinator data directory, then run the command below. Paste the token, press Enter, then Ctrl-D. Then run llm-bridge worker run."),
-                  h("li", {}, "When the worker connects, it appears in this list with an Online mark, and its missions appear under Missions."),
+                  h("li", {}, "Add a worker. Its token is shown once."),
+                  h("li", {}, "Copy the coordinator's ca.pem to the worker machine and run this there. Paste the token, press Enter, Ctrl-D, then run llm-bridge worker run."),
+                  h("li", {}, "It appears in this list with an Online mark."),
                 ),
                 el("div", "actions", button("Add worker", addDialog, { kind: "primary", icon: "plus" })),
                 h("div", { class: "actions" }, h("pre", { class: "cmd", tabindex: "0", "aria-label": "Worker enrolment command" }, emptyCommand), copyButton(emptyCommand, "command")),
-                h("p", {}, h("a", { href: "https://github.com/chrisgleissner/llm-tools/blob/main/docs/distributed/operations.md#worker-service", target: "_blank", rel: "noopener noreferrer" }, "Installation and operations guide")),
+                h("p", {}, h("a", { href: "https://github.com/chrisgleissner/llm-tools/blob/main/docs/distributed/operations.md#worker-service", target: "_blank", rel: "noreferrer" }, "Installation and operations guide")),
               ),
             })
           : h("p", { class: "muted" }, "Loading..."),
