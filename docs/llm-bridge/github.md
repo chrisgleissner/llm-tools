@@ -19,7 +19,7 @@ If `gh` is missing, not signed in or cannot read the issue, the command fails an
 
 ## Pull request
 
-`--pr draft` or `--pr ready` (default `off`) needs `--push per-task` or `per-mission`. After the last task has passed and the branch is pushed, Bridge runs `gh pr create` against the default branch of the push remote. If the branch already has a pull request, Bridge uses it. The pull request is opened in the repository that receives the push; opening one from a fork against its parent repository is not supported.
+`--pr draft` or `--pr ready` (default `off`) needs `--push per-task` or `per-mission`. After the last task has passed and the branch is pushed, Bridge runs `gh pr create` against the default branch of the push remote. If the branch already has an open pull request in the same repository, Bridge uses it; merged or closed ones and pull requests from forks are ignored. The pull request is opened in the repository that receives the push; opening one from a fork against its parent repository is not supported.
 
 The body lists the objective in one line, the completed tasks, the verifier command and result, and `Closes #N` for a mission from an issue. Local paths are replaced.
 

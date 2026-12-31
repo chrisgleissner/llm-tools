@@ -46,6 +46,7 @@ COMMENT_LIMIT = 2000
 COMMENTS_PER_TASK = 20
 REVIEW_PAGES = 10
 SEEN_LIMIT = 2000
+CHECK_ERROR_REPEAT_SECONDS = 3600
 HOLD_PR_FAILED = "pr-failed"
 HOLD_FEEDBACK_LIMIT = "pr-feedback-limit"
 _FAILED_CONCLUSIONS = frozenset({"FAILURE", "TIMED_OUT", "STARTUP_FAILURE"})
@@ -357,9 +358,10 @@ def ensure_pr(store: Any, mission: dict[str, Any]) -> bool:
     where = ["--repo", repo] if repo else []
     try:
         def existing() -> list[dict[str, Any]]:
-            found = gh_json(["pr", "list", "--head", branch, "--state", "all", "--limit", "10", "--json", "number,url,state", *where],
+            found = gh_json(["pr", "list", "--head", branch, "--state", "open", "--limit", "30", "--json", "number,url,isCrossRepository", *where],
                             "cannot list pull requests", cwd=cwd)
-            return sorted((item for item in found if isinstance(item, dict)), key=lambda item: item.get("state") != "OPEN")
+            # --head matches by branch name only, so a fork's pull request can be listed too.
+            return [item for item in found if isinstance(item, dict) and not item.get("isCrossRepository")]
 
         found = existing()
         created = not found
@@ -498,6 +500,9 @@ class PullRequestLoop:
         self._thread: threading.Thread | None = None
         self._result: dict[str, Any] | None = None
         self._error = ""
+        # Kept in memory only, so a look that changes nothing writes nothing; a restart looks at once.
+        self._checked: int | None = None
+        self._reported: tuple[str, int] | None = None  # last recorded read failure and when
 
     def in_flight(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
@@ -541,36 +546,40 @@ class PullRequestLoop:
             return "complete"
         if watch.get("held"):
             # The operator resumed a mission held at the feedback limit: that allows as many rounds again.
-            watch.update(held=False, rounds=0, checked_at=None)
+            watch.update(held=False, rounds=0)
+            self._checked = None
             store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pr-updated")
         if self.in_flight():
             return "wait"
         if self._thread is not None:
             self._thread = None
             return self._apply(store, mission_id, saved, watch)
-        checked = watch.get("checked_at")
+        checked = self._checked
         interval = max(MIN_POLL_SECONDS, int(config.get("pr_poll_seconds") or DEFAULT_POLL_SECONDS))
         now = common.now_epoch()
-        if checked is None or now - int(checked) >= interval or now < int(checked):
+        if checked is None or now - checked >= interval or now < checked:
             self._start(saved, kinds, set(watch.get("shas") or []), set(watch.get("comments") or []))
         return "wait"
 
     def _apply(self, store: Any, mission_id: str, pr: dict[str, Any], watch: dict[str, Any]) -> str:
-        watch["checked_at"] = common.now_epoch()
+        now = self._checked = common.now_epoch()
         result = self._result
         if result is None:
-            store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pr-updated")
-            store.record_runtime_event(mission_id, "pr-check-failed", {"reason": self._error[:500]})
+            reason = self._error[:500]
+            if self._reported is None or self._reported[0] != reason or now - self._reported[1] >= CHECK_ERROR_REPEAT_SECONDS:
+                self._reported = (reason, now)
+                store.record_runtime_event(mission_id, "pr-check-failed", {"reason": reason})
             return "wait"
+        before = dict(watch)
         watch.update(state=result["state"], checks=result["checks"], head=result["head"])
         limit = int(store.get_mission(mission_id)["config"].get("pr_feedback_limit") or DEFAULT_FEEDBACK_LIMIT)
         if result["ignored"]:
             watch["comments"] = (list(watch.get("comments") or []) + result["ignored"])[-SEEN_LIMIT:]
             watch["ignored"] = int(watch.get("ignored") or 0) + len(result["ignored"])
-            store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pr-updated")
             store.record_runtime_event(mission_id, "pr-feedback-ignored", {"count": len(result["ignored"])})
-        store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pr-updated")
-        store.record_runtime_event(mission_id, "pr-checked", {"state": result["state"], **{key: result["checks"][key] for key in ("passed", "failed", "pending")}})
+        if watch != before:
+            store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pr-updated")
+            store.record_runtime_event(mission_id, "pr-checked", {"state": result["state"], **{key: result["checks"][key] for key in ("passed", "failed", "pending")}})
         if result["state"] != "OPEN":
             store.record_runtime_event(mission_id, "pr-closed", {"url": pr["url"], "state": result["state"]})
             return "complete"
@@ -583,7 +592,8 @@ class PullRequestLoop:
         for title, prompt, field, ids in feedback:
             rounds = int(watch.get("rounds") or 0)
             if rounds >= limit:
-                watch.update(held=True, checked_at=None)
+                watch.update(held=True)
+                self._checked = None
                 store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pr-updated")
                 bridge_publish.hold_mission(store, mission_id, HOLD_FEEDBACK_LIMIT, (
                     f"{rounds} of {limit} feedback rounds used and {pr['url']} has new feedback; look at the pull request, "

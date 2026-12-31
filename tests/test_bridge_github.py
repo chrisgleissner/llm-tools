@@ -281,6 +281,58 @@ def test_existing_pr_is_adopted(gh, state, repo, tmp_path) -> None:
     assert not gh.calls("pr", "create")
 
 
+def test_merged_pr_of_a_reused_branch_is_not_adopted(gh, state, repo, tmp_path) -> None:
+    with BridgeStore(tmp_path / "b.sqlite3") as store:
+        mission_id = _watched(store, repo, tmp_path)
+        branch = store.get_mission(mission_id)["branch"]
+        gh.on(f"pr list --head {branch} --state all", out=[{"number": 3, "url": PR_URL[:-1] + "3", "state": "MERGED"}])
+        gh.on(f"pr list --head {branch} --state open", out=[])
+        assert _step(store, mission_id, bridge_github.PullRequestLoop()) == "complete"
+        assert store.get_mission(mission_id)["config"]["pr"]["number"] == 7
+    assert len(gh.calls("pr", "create")) == 1
+
+
+def test_pr_from_a_fork_with_the_same_branch_name_is_ignored(gh, state, repo, tmp_path) -> None:
+    gh.on("pr list", out=[{"number": 3, "url": PR_URL[:-1] + "3", "isCrossRepository": True}])
+    with BridgeStore(tmp_path / "b.sqlite3") as store:
+        mission_id = _watched(store, repo, tmp_path)
+        assert _step(store, mission_id, bridge_github.PullRequestLoop()) == "complete"
+        assert store.get_mission(mission_id)["config"]["pr"]["number"] == 7
+    assert len(gh.calls("pr", "create")) == 1
+    assert "isCrossRepository" in gh.calls("pr", "list")[0][gh.calls("pr", "list")[0].index("--json") + 1]
+
+
+def test_identical_polls_write_nothing(gh, state, repo, tmp_path, monkeypatch) -> None:
+    clock = _Clock(monkeypatch)
+    gh.on("pr view", view("sha1", checks=[check("lint", "", "IN_PROGRESS")]))
+    with BridgeStore(tmp_path / "b.sqlite3") as store:
+        mission_id = _watched(store, repo, tmp_path, pr_feedback=["checks", "reviews"])
+        loop = bridge_github.PullRequestLoop()
+        assert _step(store, mission_id, loop) == "wait"
+        events = len(store.events(mission_id))
+        writes: list[Any] = []
+        monkeypatch.setattr(store, "set_mission_config_values", lambda *args, **kwargs: writes.append(args))
+        for _ in range(5):
+            clock.now += 301
+            assert _step(store, mission_id, loop) == "wait"
+        assert len(gh.calls("pr", "view")) == 6
+        assert len(store.events(mission_id)) == events and not writes
+
+
+def test_a_repeated_check_failure_is_recorded_once_an_hour(gh, state, repo, tmp_path, monkeypatch) -> None:
+    clock = _Clock(monkeypatch)
+    gh.on("pr view", code=1, err="HTTP 502")
+    with BridgeStore(tmp_path / "b.sqlite3") as store:
+        mission_id = _watched(store, repo, tmp_path, pr_feedback=["checks"])
+        loop = bridge_github.PullRequestLoop()
+        for _ in range(12):  # 55 minutes
+            assert _step(store, mission_id, loop) == "wait"
+            clock.now += 300
+        assert len(_kinds(store, mission_id, "pr-check-failed")) == 1
+        assert _step(store, mission_id, loop) == "wait"
+        assert len(_kinds(store, mission_id, "pr-check-failed")) == 2
+
+
 def test_failed_create_holds_the_mission(gh, state, repo, tmp_path) -> None:
     gh.on("pr create", code=1, err="GraphQL: Resource not accessible")
     with BridgeStore(tmp_path / "b.sqlite3") as store:
