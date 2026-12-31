@@ -744,6 +744,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "mission export": ("Write a mission's objective, tasks, verifier, rotation and policy as a TOML template; an existing file is never overwritten without --force", "mission export ID --template rel.toml"),
     "mission list": ("List every mission, live ones first (the same listing as missions); no state changes or provider work", "mission list --json"),
     "mission settings": ("Show a mission's saved execution settings; no state changes or provider work", "mission settings --mission ID"),
+    "mission pr": ("Show the mission's pull request, checks and feedback rounds; reads GitHub and changes nothing", "mission pr --mission ID"),
     "status": ("Inspect desired state, observed work and blockers", "status --mission ID"),
     "screen": ("Print a bounded snapshot (the last 200 lines) of a native provider's current screen; no state changes", "screen --mission ID"),
     "agents": ("Inspect current Bridge operations and provider-owned child agents; use --mission ID or --all-missions", "agents --all-missions --json"),
