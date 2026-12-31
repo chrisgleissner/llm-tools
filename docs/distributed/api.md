@@ -439,8 +439,13 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `--background` | Internal controller launch flag; never remote. |
 | `--bundle` | Local `doctor` diagnostic archive written to this host; no remote equivalent. |
 | `--capabilities` | Local `doctor` provider capability matrix from the registry and the evidence files on this host; no remote equivalent. |
-| `--issue`, `--issue-repo` | Local `mission create` input read through the `gh` CLI; no remote equivalent. |
-| `--pr`, `--pr-feedback`, `--pr-feedback-limit`, `--pr-poll-seconds` | Local `mission create` publication policy, as for `--commit` and `--push`; no remote equivalent. |
+| `--issue` | Local `mission create` input read through the `gh` CLI; no remote equivalent. |
+| `--issue-repo` | Local `mission create` input read through the `gh` CLI; no remote equivalent. |
+| `--objective` | Alias of `--prompt` for `mission create`: the objective text. |
+| `--pr` | Local `mission create` publication policy, as for `--commit` and `--push`; no remote equivalent. |
+| `--pr-feedback` | Local `mission create` publication policy, as for `--commit` and `--push`; no remote equivalent. |
+| `--pr-feedback-limit` | Local `mission create` publication policy, as for `--commit` and `--push`; no remote equivalent. |
+| `--pr-poll-seconds` | Local `mission create` publication policy, as for `--commit` and `--push`; no remote equivalent. |
 | `--test` | Local `notify` action. |
 | `--colour` | Local terminal rendering for `theme`; no API field. |
 | `--hold` | `task.reject` typed field `hold`. |

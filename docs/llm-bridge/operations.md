@@ -1081,6 +1081,12 @@ Measured overhead:
 - No equivalent direct-provider run has established marginal token overhead or
   parity.
 
+## GitHub issues and pull requests
+
+`mission create --issue REF` takes the objective from a GitHub issue, and `--pr draft|ready` opens a pull
+request after the last task passes. `llm-bridge mission pr ID` shows the pull request, its checks and the
+feedback rounds used. See [GitHub issues and pull requests](github.md) for the settings and limits.
+
 ## Notifications
 
 The mission controller can report a mission to you outside the terminal. All channels are off until
