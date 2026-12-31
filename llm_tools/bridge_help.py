@@ -608,6 +608,9 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("restore", "replace the Bridge database from a backup"),
         ("gc", "close the idle stations of finished missions"),
     )),
+    ("Agents and scripts", (
+        ("wait", "block until missions need you or finish (shell only)"),
+    )),
     ("Distributed", (
         ("remote", "reach other computers through a coordinator"),
         ("worker", "let a coordinator use this computer"),
@@ -758,6 +761,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "proposal list": ("List pending proposals by default", "proposal list --mission ID --status ALL"),
     "proposal accept": ("Accept a pending proposal into mission work", "proposal accept --mission ID --task 1"),
     "proposal reject": ("Reject a pending proposal with a reason", "proposal reject --mission ID --task 1 --reason 'out of scope'"),
+    "wait": ("Block until every named mission (with --any, one of them) needs you or finishes, or reaches a status named with --for; reads only. Exit status 0 when met, 124 on --timeout", "wait 3f9a1c2b --timeout 600 --json"),
     "events": ("Show the newest mission events in plain words, oldest first; controller bookkeeping is hidden unless --verbose. --since 10m limits the age, --follow keeps printing new events, --after ID reads forward from a global event ID", "events --mission ID --limit 20"),
     "start": ("Start working on the mission's tasks with the first provider that has capacity, in the mission's saved mode unless --mode says otherwise", "start --mission ID"),
     "pause": ("Hold the mission after the provider's current step; never suspends this computer. --after-task waits for the provider's current invocation to end instead of pausing now", "pause --mission ID"),
@@ -888,7 +892,7 @@ def _row_text(text: str) -> str:
 EXIT_STATUS_TEXT = """Exit status
   0  success or nothing to do         3  not found or ambiguous
   1  runtime failure                  4  wrong state
-  2  usage error
+  2  usage error                        124  wait timed out
   With --json an error is {"error": {"code", "message", "hint", "help"}} on
   standard output, with the same status. help and the last "see:" line of an
   error name the troubleshooting entry for that code."""

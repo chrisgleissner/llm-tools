@@ -851,6 +851,21 @@ def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def operator_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
+    """The ``Needs you`` item that ``status`` shows and ``wait --for needs-you`` waits for, or ``None``.
+
+    A capacity wait recovers by itself and is left out, unless a provider is not signed in or not
+    installed: that does not recover without the operator.
+    """
+    attention = snapshot.get("needs_you") or needs_attention(snapshot)
+    if not attention or attention.get("kind") != "capacity":
+        return attention or None
+    waiting = snapshot.get("waiting")
+    entries = waiting.get("entries") if isinstance(waiting, dict) else None
+    unfixable = any(entry.get("reason") in {"not-authenticated", "missing-cli"} for entry in entries or [])
+    return attention if unfixable else None
+
+
 def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     mission = snapshot["mission"]
     config = mission.get("config") or {}
@@ -919,12 +934,8 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     counts = snapshot.get("task_counts") or {}
     total = sum(int(value) for value in counts.values())
     lines.append(f"Tasks       {total} total" + (": " + ", ".join(f"{count} {name}" for name, count in sorted((status_label(key), value) for key, value in counts.items())) if counts else ""))
-    attention = snapshot.get("needs_you") or needs_attention(snapshot)
-    waiting_raw = snapshot.get("waiting")
-    waiting_now: dict[str, Any] = waiting_raw if isinstance(waiting_raw, dict) else {}
-    # A provider that is not signed in (or not installed) will not recover by waiting: that needs the operator.
-    unfixable = [e for e in waiting_now.get("entries") or [] if e.get("reason") in {"not-authenticated", "missing-cli"}]
-    if attention and (attention.get("kind") != "capacity" or unfixable):
+    attention = operator_attention(snapshot)
+    if attention:
         lines.append(f"Needs you   {attention['message']}")
     hold = snapshot.get("hold")
     if isinstance(hold, dict) and hold.get("reason") == "review":

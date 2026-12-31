@@ -300,6 +300,7 @@ Pagination by list command:
 | 2 | Usage error: unknown command or option, a value that is not valid, a command refused for a managed provider. |
 | 3 | Not found or ambiguous: no such mission, task, ID prefix or folder mission, or a prefix that matches several; also `task output`/`task diff` when there is nothing to show. With `--target`, 3 also means the target did not answer (the request stays queued). |
 | 4 | Wrong state: the mission or task is not in a state that allows the command (`start` on a cancelled mission, `task approve` on a task that is not in review, `finish` without a native provider, `attach` without a station, `mission delete` on a running mission). |
+| 124 | `wait` only: `--timeout` passed before the condition was met. |
 
 With `--json`, an error is printed on standard output (not standard error), with
 the same exit status:
@@ -346,7 +347,11 @@ llm-bridge status --mission MISSION_ID
 llm-bridge events --mission MISSION_ID --limit 20
 llm-bridge events --mission MISSION_ID --since 10m --follow
 llm-bridge doctor --mission MISSION_ID
+llm-bridge wait MISSION_ID --timeout 600 --json
 ```
+
+`llm-bridge wait` blocks until a mission needs you or finishes. See
+[agent-api.md](agent-api.md#waiting) for the conditions and the output.
 
 `status` reports the mission, tasks and their states, recent operations, pending
 commands and recent events. `--json` selects machine-readable output. It does not

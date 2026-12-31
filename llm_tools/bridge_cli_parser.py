@@ -391,6 +391,13 @@ def _build_parser(
     _add_mission_arg(status, default_mission)
     _add_json_arg(status)
 
+    wait = sub.add_parser("wait", help="block until missions need you or finish")
+    wait.add_argument("mission_refs", nargs="+", metavar="MISSION", help=f"mission IDs or unique prefixes of {MIN_MISSION_PREFIX}+ characters")
+    wait.add_argument("--for", dest="conditions", metavar="STATE[,STATE]", default=None, help="conditions to wait for: needs-you, finished or a mission status (default: needs-you,finished)")
+    wait.add_argument("--any", action="store_true", help="return when one mission meets a condition instead of all of them")
+    wait.add_argument("--timeout", metavar="SECONDS", type=float, default=None, help="give up after SECONDS with exit status 124; 0 checks once (default: no limit)")
+    _add_json_arg(wait)
+
     screen = sub.add_parser("screen", help="read a bounded snapshot of a native provider's current screen")
     _add_mission_arg(screen, default_mission)
     _add_json_arg(screen)

@@ -464,7 +464,7 @@ def _command_completions(command: str) -> list[str]:
     if not complete and groups and not prefix.startswith("-"):
         candidates.extend(name for name in _CONSOLE_ALIASES if name not in candidates)
     base = command if trailing else command[:-len(prefix)] if prefix else command
-    return [base + value for value in candidates if value.startswith(prefix) and value not in {"console", "_controller"} and not value.startswith("_")]
+    return [base + value for value in candidates if value.startswith(prefix) and value not in {"console", "_controller", "wait"} and not value.startswith("_")]
 
 
 # Commands that lead the list shown when `/` is typed; the rest follow in parser order.

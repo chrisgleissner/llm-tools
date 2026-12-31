@@ -1043,6 +1043,8 @@ def dispatch_console_command(mission_id: str, command_line: str) -> str | Termin
                 return topic_text(" ".join(words[1:]))
             return topic_text("console")
 
+        if command == "wait" and "--help" not in words and "-h" not in words:
+            return "error: wait blocks, so it does not run in the console; run llm-bridge wait in a shell"
         if command == "missions" and len(words) == 1:
             return TerminalAction(mission_id, None, "pick")
         if command == "leave":
@@ -2692,6 +2694,10 @@ def _main(argv: list[str] | None = None) -> int:
             result = commands.dispatch(commands.CommandRequest("mission.status", {"full": True}, mission_id=args.mission))
             _print_result(result, args.json, fmt.format_status)
             return 0
+        if args.command == "wait":
+            from .bridge_wait import run_wait
+
+            return run_wait(args)
         if args.command == "agents":
             from .bridge_agents import format_agent_map
 
