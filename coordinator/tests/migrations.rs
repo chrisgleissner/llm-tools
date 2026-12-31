@@ -223,7 +223,8 @@ async fn starting_on_an_old_database_takes_a_backup_first_and_migrates() {
     tokio::time::timeout(std::time::Duration::from_secs(10), srv.stop())
         .await
         .expect("shutdown within 10 s");
-    std::fs::remove_dir_all(dir).unwrap();
+    // Connection tasks can still hold the database after stop(), and Windows refuses to delete an open file.
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
