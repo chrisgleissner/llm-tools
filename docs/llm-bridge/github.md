@@ -25,14 +25,14 @@ The body lists the objective in one line, the completed tasks, the verifier comm
 
 A failure holds the mission with the reason `pr-failed`; resuming the mission tries again. This includes a push remote that is not a recognised GitHub URL, because Bridge always names the repository to `gh`.
 
-When follow-up work adds commits and the saved pull request is merged or closed, Bridge creates a new one.
+When follow-up work adds commits and the saved pull request is merged, Bridge creates a new one. If it was closed without merging, the mission is held with the reason `pr-closed`: reopen the pull request and resume, or stop the mission. Bridge reads the pull request up to three times, 60 seconds apart, before it holds the mission as `pr-failed`.
 
 ## Feedback
 
 `--pr-feedback checks,reviews` (default `off`) makes the controller look at the open pull request every `--pr-poll-seconds` seconds (default 300, at least 60). The reads run in a separate thread. Looks happen while every task of the mission is finished.
 
 - `checks`: when all checks of the current head commit have finished and at least one failed, Bridge adds one task with the check names and the end of the failing log (`gh run view --log-failed`). Bridge makes one task per commit and set of failed checks, so a check that fails later on the same commit is noticed. If that task is done and the same commit still fails the same checks, the mission is held with the reason `pr-checks-failing`; resuming it continues the watching. Cancelled, action-required and stale checks are counted separately and create no task.
-- A result for an open pull request whose head is not the commit Bridge pushed is discarded. After someone else pushes to the branch, feedback is therefore not read.
+- A result for an open pull request whose head is not the commit Bridge pushed is discarded. An older commit of the branch means GitHub has not caught up. Any other commit, for example from GitHub's "Update branch", holds the mission once per commit with the reason `pr-foreign-commit`. Pull the commit into the mission worktree with the command in the hold reason and resume; without that, checks and reviews are not read.
 - `reviews`: a review that requests changes, or a new review comment, from an author with the association `OWNER`, `MEMBER` or `COLLABORATOR` is added to a task with file, line and text. Each comment is used once. Comments from bots and other authors are ignored and counted. Conversation comments outside a review are not read.
 
 The watching mission stays `RUNNING` with no provider run, and its controller keeps running. It also keeps the idle inhibitor, so the desktop does not suspend the machine automatically while it watches. Watching time does not count against `--budget-minutes`. A merged or closed pull request completes the mission. `llm-bridge stop` ends the watching; `start` resumes it. Feedback already turned into a task is recorded in the same database transaction as the task, so a restart does not add it again.

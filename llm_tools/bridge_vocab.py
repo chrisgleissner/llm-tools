@@ -193,6 +193,7 @@ class EventKind(StrEnum):
     PR_FEEDBACK_TASK = "pr-feedback-task"
     PR_FEEDBACK_IGNORED = "pr-feedback-ignored"
     PR_CLOSED = "pr-closed"
+    PR_FOREIGN_HEAD = "pr-foreign-head"
     BUDGET_EXHAUSTED = "budget-exhausted"
     PROVIDER_SPEND = "provider-spend"
     SPEND_BASELINE = "spend-baseline"

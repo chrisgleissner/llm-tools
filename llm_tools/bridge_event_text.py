@@ -432,6 +432,11 @@ def _h_pr_closed(ctx: _EventContext) -> str:
     return f"Pull request {_text(str(ctx.data.get('state') or 'closed').lower(), 10)} · watching ended"
 
 
+@_humanizer(EventKind.PR_FOREIGN_HEAD)
+def _h_pr_foreign_head(ctx: _EventContext) -> str:
+    return f"Someone else pushed {_text(str(ctx.data.get('head') or '')[:10], 12)} to the pull request branch · mission held"
+
+
 @_humanizer(EventKind.BUDGET_EXHAUSTED)
 def _h_budget_exhausted(ctx: _EventContext) -> str:
     return "Budget exhausted · mission held" + (f" · {_text(ctx.data['summary'], 140)}" if _known(ctx.data.get("summary")) else "")
