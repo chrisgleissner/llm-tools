@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -40,15 +41,18 @@ def _request(method: str, params: Any = None, ident: Any = 1) -> dict[str, Any]:
     return message
 
 
-def _serve(*messages: Any, control: bool = False) -> list[dict[str, Any]]:
+APPROVAL = {"task.verify", "task.reject", "proposal.accept", "proposal.reject", "proposal.decide"}
+
+
+def _serve(*messages: Any, control: bool = False, approval: bool = False) -> list[dict[str, Any]]:
     raw = b"".join(message if isinstance(message, bytes) else json.dumps(message).encode() + b"\n" for message in messages)
     out = io.BytesIO()
-    assert bridge_mcp.serve(io.BytesIO(raw), out, allow_control=control) == 0
+    assert bridge_mcp.serve(io.BytesIO(raw), out, allow_control=control, **({"allow_approval": True} if approval else {})) == 0
     return [json.loads(line) for line in out.getvalue().splitlines()]
 
 
-def _call(name: str, arguments: dict[str, Any] | None = None, *, control: bool = False) -> dict[str, Any]:
-    [reply] = _serve(_request("tools/call", {"name": name, "arguments": arguments or {}}), control=control)
+def _call(name: str, arguments: dict[str, Any] | None = None, *, control: bool = False, approval: bool = False) -> dict[str, Any]:
+    [reply] = _serve(_request("tools/call", {"name": name, "arguments": arguments or {}}), control=control, approval=approval)
     return reply
 
 
@@ -114,7 +118,7 @@ def _listed(control: bool) -> dict[str, dict[str, Any]]:
 def test_tools_are_generated_from_the_operation_registry(control: bool) -> None:
     tools = _listed(control)
     expected = {name.replace(".", "_"): spec for name, spec in bridge_commands.OPERATIONS.items()
-                if name not in EXCLUDED and (control or not spec.mutating)}
+                if name not in EXCLUDED | APPROVAL and (control or not spec.mutating)}
     assert set(tools) == set(expected) | {"wait"}
     for name, spec in expected.items():
         tool = tools[name]
@@ -136,7 +140,7 @@ def test_withheld_parameters_are_neither_listed_nor_accepted(state) -> None:
     assert reply["result"]["isError"] is True
 
 
-@pytest.mark.parametrize("operation", sorted(name for name, spec in bridge_commands.OPERATIONS.items() if spec.mutating and name not in EXCLUDED))
+@pytest.mark.parametrize("operation", sorted(name for name, spec in bridge_commands.OPERATIONS.items() if spec.mutating and name not in EXCLUDED | APPROVAL))
 def test_a_mutating_tool_is_refused_without_allow_control(state, monkeypatch, operation: str) -> None:
     monkeypatch.setattr(bridge_commands, "dispatch", lambda request: pytest.fail("a refused tool ran"))
     result = _call(operation.replace(".", "_"), {})["result"]
@@ -164,12 +168,10 @@ def test_domain_errors_are_tool_errors_with_a_code(state) -> None:
     assert _call("task_list", {"mission_id": 3})["result"]["isError"] is True
 
 
-def test_control_tools_change_state_and_cannot_set_the_publish_policy(state) -> None:
+def test_control_tools_change_state(state) -> None:
     mission = _mission(state)
     _value(_call("task_add", {"mission_id": mission, "prompt": "another"}, control=True))
     assert len(_value(_call("task_list", {"mission_id": mission}))["tasks"]) == 2
-    refused = _call("mission_settings_patch", {"mission_id": mission, "push": "on"}, control=True)["result"]
-    assert refused["isError"] is True and "unsupported-remote-option" in refused["content"][0]["text"]
 
 
 def test_results_are_size_bounded(state) -> None:
@@ -285,3 +287,64 @@ def test_stray_prints_go_to_stderr(state) -> None:
     assert json.loads(line)["id"] == 1
     for noise in (b"python noise", b"fd noise", b"child noise"):
         assert noise in done.stderr
+
+
+@pytest.mark.parametrize("operation", sorted(APPROVAL))
+def test_approval_needs_its_own_switch(state, monkeypatch, operation: str) -> None:
+    name = operation.replace(".", "_")
+    monkeypatch.setattr(bridge_commands, "dispatch", lambda request: pytest.fail("a refused tool ran"))
+    result = _call(name, {}, control=True)["result"]
+    assert result["isError"] is True and "--allow-approval" in result["content"][0]["text"]
+    [reply] = _serve(_request("tools/list"), control=True)
+    assert name not in {tool["name"] for tool in reply["result"]["tools"]}
+    [reply] = _serve(_request("tools/list"), approval=True)
+    assert name in {tool["name"] for tool in reply["result"]["tools"]}
+
+
+@pytest.mark.parametrize(("name", "arguments"), [
+    ("task_amend", {"task_number": 1, "prompt": "p", "requeue": True}),
+    ("mission_steer", {"kind": "verify", "task": 1}),
+])
+def test_approval_shaped_arguments_need_it_too(state, monkeypatch, name: str, arguments: dict[str, Any]) -> None:
+    monkeypatch.setattr(bridge_commands, "dispatch", lambda request: pytest.fail("a refused call ran"))
+    result = _call(name, {"mission_id": "abc", **arguments}, control=True)["result"]
+    assert result["isError"] is True and "--allow-approval" in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("setting", ["suspend_when_rate_limited", "commit", "push", "push_default_branch"])
+def test_power_and_publish_settings_are_withheld(state, setting: str) -> None:
+    assert setting not in _listed(True)["mission_settings_patch"]["inputSchema"]["properties"]
+    mission = _mission(state)
+    result = _call("mission_settings_patch", {"mission_id": mission, setting: True}, control=True)["result"]
+    assert result["isError"] is True and "not available over MCP" in result["content"][0]["text"]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="ancestor environments are read from /proc")
+@pytest.mark.parametrize("argv", [["mcp", "--allow-approval"], ["task", "approve", "--task", "1"], ["wait", "abc"]])
+def test_a_managed_marker_on_an_ancestor_is_enough(state, argv: list[str]) -> None:
+    """Codex does not pass its environment to MCP servers."""
+    code = (
+        "import os, subprocess, sys\n"
+        "env = {k: v for k, v in os.environ.items() if k != 'LLM_BRIDGE_MANAGED'}\n"
+        "sys.exit(subprocess.run([sys.executable, '-m', 'llm_tools.bridge', *sys.argv[1:]], env=env, stdin=subprocess.DEVNULL).returncode)\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code, *argv], env={**os.environ, bridge.MANAGED_ENV: "1"}, capture_output=True, timeout=scaled(60))
+    assert done.returncode == 2 and bridge.MANAGED_REFUSAL.encode() in done.stderr, done.stderr
+
+
+def test_the_ancestor_walk_stops_at_a_bridge_console(tmp_path) -> None:
+    from llm_tools import bridge_managed
+
+    def process(pid: int, parent: int, argv: list[str], environment: str = "") -> None:
+        folder = tmp_path / str(pid)
+        folder.mkdir()
+        (folder / "stat").write_text(f"{pid} (a ) b) S {parent} 0")
+        (folder / "cmdline").write_bytes("\0".join(argv).encode())
+        (folder / "environ").write_bytes(environment.encode())
+
+    process(30, 20, ["codex"])
+    process(20, 1, ["sh"], "LLM_BRIDGE_MANAGED=1\0LLM_BRIDGE_MISSION_ID=abc\0")
+    assert bridge_managed.ancestor_marker(30, tmp_path) == {"LLM_BRIDGE_MANAGED": "1", "LLM_BRIDGE_MISSION_ID": "abc"}
+    process(40, 20, ["python", "-m", "llm_tools.bridge", "console", "--mission", "abc"])
+    assert bridge_managed.ancestor_marker(40, tmp_path) is None
+    assert bridge_managed.ancestor_marker(99, tmp_path) is None

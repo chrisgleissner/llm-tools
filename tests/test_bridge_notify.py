@@ -422,3 +422,20 @@ def test_doctor_reports_whether_each_channel_is_usable(monkeypatch: pytest.Monke
     reports = notify.channel_reports(loaded)
     assert [(item["channel"], item["usable"]) for item in reports] == [("desktop", False), ("command", False), ("webhook", True)]
     assert SECRET not in json.dumps(reports) and SECRET not in repr(loaded)
+
+
+@pytest.mark.parametrize("text", [
+    f"[bridge.'notify']\ncommand = ['{SECRET}']\n",
+    f"['bridge'.notify]\ncommand = ['{SECRET}']\n",
+    f'["bri\\u0064ge"."noti\\u0066y"]\ncommand = ["{SECRET}"]\n',
+    f"[bridge]\n'notify'.command = ['{SECRET}']\nteams = true\n",
+    f"[ bridge . 'notify' ] # c\ncommand = ['{SECRET}']\n[usage]\nproviders = ['codex']\n",
+    f"[[bridge.'notify'.hooks]]\ncommand = ['{SECRET}']\n",
+    f'[bridge]\nnotify = {{ command = [\n"{SECRET}"] }}\n',
+])
+def test_strip_handles_quoted_keys_and_never_keeps_the_table(text: str) -> None:
+    import tomllib
+
+    result = notify.strip_notify(text)
+    assert SECRET not in result
+    assert "notify" not in tomllib.loads(result).get("bridge", {})

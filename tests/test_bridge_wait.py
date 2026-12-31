@@ -147,7 +147,7 @@ def test_a_managed_provider_session_may_not_wait(state, monkeypatch) -> None:
 def test_real_process_returns_when_the_state_changes(state) -> None:
     mission = _mission(state, "RUNNING")
     process = subprocess.Popen(
-        [sys.executable, "-m", "llm_tools.bridge", "wait", mission, "--timeout", str(scaled(60)), "--json"],
+        [sys.executable, "-m", "llm_tools.bridge", "wait", mission, "--for", "finished", "--timeout", str(scaled(60)), "--json"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     try:
@@ -160,3 +160,35 @@ def test_real_process_returns_when_the_state_changes(state) -> None:
             process.wait()
     assert process.returncode == 0, err
     assert json.loads(out)["missions"][0]["matched"] == "finished"
+
+
+def _hold(state: Path, reason: str) -> str:
+    mission = _mission(state, "RUNNING")
+    with BridgeStore(state / "bridge.sqlite3") as store:
+        store.hold_mission(mission, {"hold_reason": reason, "hold_detail": "detail"})
+    return mission
+
+
+@pytest.mark.parametrize("reason", ["pr-failed", "pr-feedback-limit", "budget-exhausted", "push-failed"])
+def test_a_mission_bridge_holds_needs_you_and_is_notified_once(state, capsys, reason: str) -> None:
+    from llm_tools import bridge_notify
+
+    mission = _hold(state, reason)
+    [entry] = json.loads(_run(capsys, mission, "--timeout", "0", "--json"))["missions"]
+    assert entry["matched"] == "needs-you"
+    assert entry["next_step"].startswith(f"Held        {reason}".replace("        ", " "))
+    with BridgeStore(state / "bridge.sqlite3", readonly=True) as store:
+        assert len(bridge_notify.occurrences(store, mission, bridge.status_snapshot(mission))) == 1
+
+
+@pytest.mark.parametrize("status", ["RUNNING", "STOPPING"])
+def test_a_dead_controller_needs_you(state, capsys, status: str) -> None:
+    mission = _mission(state, *dict.fromkeys(("RUNNING", status)))
+    [entry] = json.loads(_run(capsys, mission, "--timeout", "0", "--json"))["missions"]
+    assert entry["matched"] == "needs-you"
+    assert f"llm-bridge start --mission {mission[:8]}" in entry["next_step"]
+
+
+def test_a_mission_the_operator_paused_is_left_alone(state, capsys) -> None:
+    mission = _mission(state, "RUNNING", "PAUSED")
+    _run(capsys, mission, "--timeout", "0", code=124)

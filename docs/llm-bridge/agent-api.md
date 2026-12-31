@@ -16,7 +16,7 @@ A mission that met a condition stays met while `wait` watches the others.
 
 | Condition | Meaning |
 | --- | --- |
-| `needs-you` | `llm-bridge status` shows a `Needs you` row: a task awaits review, a task or the mission failed, a task is blocked or asked a question, a proposal is pending, or a provider waits for you. A capacity wait counts only when a provider is not signed in or not installed. |
+| `needs-you` | `llm-bridge status` shows a `Needs you` row: a task awaits review, a task or the mission failed, a task is blocked or asked a question, a proposal is pending, a provider waits for you, Bridge holds the mission (budget, commit, push or pull request), or the controller of a running or stopping mission died. A capacity wait counts only when a provider is not signed in or not installed. |
 | `finished` | The mission is `COMPLETED` or `CANCELLED`. A `FAILED` mission can be resumed, so it is not in this group; it counts as `needs-you`. |
 | `created`, `running`, `paused`, `stopping`, `stopped`, `completed`, `failed`, `cancelled` | The mission has this status. |
 
@@ -48,7 +48,7 @@ session that Bridge launched cannot run `wait`.
 ## MCP server
 
 ```bash
-llm-bridge mcp [--allow-control]
+llm-bridge mcp [--allow-control] [--allow-approval]
 ```
 
 `mcp` is a [Model Context Protocol](https://modelcontextprotocol.io/) server on
@@ -76,7 +76,10 @@ worker use (`llm_tools/bridge_commands.py`), with dots written as underscores:
 50 and is at most 600.
 
 Without `--allow-control` only reading tools are listed, and a call of a tool
-that changes state is refused. With it, the changing tools are available too.
+that changes state is refused. With it, the changing tools are available too,
+except those that decide about work. `task_verify`, `task_reject`,
+`proposal_accept`, `proposal_reject`, `proposal_decide`, `mission_steer` with
+`kind: verify` and `task_amend` with `requeue` need `--allow-approval`.
 
 Never offered:
 
@@ -86,7 +89,8 @@ Never offered:
 | `mission.suspend_until_credits` | Suspends this computer. |
 | `worker.restore` | Replaces the mission database. |
 | `trust_folder` of `mission.create` | Answers a provider's trust question for a folder. |
-| `commit`, `push` of `mission.settings.patch` | Bridge commits and pushes with your git identity; refused as for a remote request. |
+| `suspend_when_rate_limited` of `mission.settings.patch` | Suspends this computer. |
+| `commit`, `push`, `push_default_branch` of `mission.settings.patch` | Bridge commits and pushes with your git identity. |
 | `isolate`, `unsupported_options`, `include_config`, `full` | Refused by the operation itself, or unbounded output. |
 
 Screen reading and terminal streaming (`llm-bridge screen`, `attach`) are not
@@ -96,10 +100,16 @@ operations of the command layer and have no tool. `task_output`, `task_diff` and
 Results are limited to 64 KiB: long strings are shortened first. Every result
 with mission data starts with a note that the data is untrusted.
 
-`--allow-control` lets the client approve tasks and start paid provider work.
-A provider session that Bridge launched cannot start the server; this guard is
-advisory (the provider runs as your user) and relies on the client passing
-`LLM_BRIDGE_MANAGED` on to the server.
+`--allow-approval` lets the client approve work. Give it only to a client that
+should decide in your place.
+
+A provider session that Bridge launched cannot start the server or run `wait`.
+Bridge looks for the `LLM_BRIDGE_MANAGED` marker in its own environment and, on
+Linux, in that of its parent processes, because Codex does not pass it to MCP
+servers. The guard is advisory (the provider runs as your user). It does not
+see a server that was reparented because its parent exited, or a marker only on
+a process whose environment cannot be read. Outside Linux only the server's own
+environment is checked.
 
 ## Agent skill
 

@@ -411,6 +411,7 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `--from` | Local station-picker origin; no API parameter. |
 | `--output` | Local backup destination; `backup --target` is explicitly excluded because the coordinator has no streaming artifact route and must not journal backup prompts/evidence. |
 | `--input` | `worker.restore` resource body `input`; the path is checked against enrolled real-path roots by the worker. |
+| `--allow-approval` | Local MCP choice: offers the approval tools of `mcp`. |
 | `--allow-control` | Local worker enrollment control policy; coordinator accepts worker token separately. With `mcp`, a local choice of which MCP tools are offered. |
 | `--allow-create` | Local worker opt-in required for remote mission creation; no request can override the worker setting. |
 | `--allow-root` | Local repeatable real-path boundary for remote creation and restore input; paths are resolved and enforced by the worker. |

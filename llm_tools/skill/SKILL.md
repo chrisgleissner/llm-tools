@@ -77,11 +77,19 @@ claude mcp add llm-bridge -- llm-bridge mcp
 codex mcp add llm-bridge -- llm-bridge mcp
 ```
 
-To let the agent create, start and decide missions, register this command instead:
+To let the agent create, start and stop missions, register this command instead:
 
 ```bash
 claude mcp add llm-bridge -- llm-bridge mcp --allow-control
 codex mcp add llm-bridge -- llm-bridge mcp --allow-control
+```
+
+Approving, verifying and rejecting tasks and deciding proposals are not part of `--allow-control`.
+Only when the user wants the agent to decide, add `--allow-approval`:
+
+```bash
+claude mcp add llm-bridge -- llm-bridge mcp --allow-control --allow-approval
+codex mcp add llm-bridge -- llm-bridge mcp --allow-control --allow-approval
 ```
 
 A provider session that Bridge itself launched may not run `wait`, `mcp` or decision commands.

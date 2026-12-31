@@ -284,6 +284,18 @@ def format_mission_settings(value: dict[str, Any]) -> str:
     return text
 
 
+def _hold_text(budget: dict[str, Any], mission_id: str) -> tuple[str, str]:
+    """Why Bridge holds the mission with what to do about it, and the command that does it."""
+    detail = f" — {budget['hold_detail']}" if budget.get("hold_detail") else ""
+    if budget["hold_reason"] == "budget-exhausted":
+        command = f"llm-bridge mission set --mission {short_id(mission_id)} --budget-runs N"
+        fix = f"raise a limit with: {command} (or --budget-minutes, --budget-provider-changes, --budget-spend)"
+    else:
+        command = f"llm-bridge start --mission {short_id(mission_id)}"
+        fix = f"fix the cause, then run: {command}"
+    return f"{budget['hold_reason']}{detail} · {fix}", command
+
+
 def budget_lines(snapshot: dict[str, Any], mission_id: str) -> list[str]:
     """Status lines for commit/push policy, budget usage and a Bridge hold; empty when none applies."""
     from .bridge_budget import summary
@@ -299,12 +311,8 @@ def budget_lines(snapshot: dict[str, Any], mission_id: str) -> list[str]:
         if budget.get("limits"):
             lines.append("Budget      " + summary(budget["limits"], budget.get("used")))
         if budget.get("hold_reason"):
-            detail = f" — {budget['hold_detail']}" if budget.get("hold_detail") else ""
-            if budget["hold_reason"] == "budget-exhausted":
-                fix = f"raise a limit with: llm-bridge mission set --mission {short_id(mission_id)} --budget-runs N (or --budget-minutes, --budget-provider-changes, --budget-spend)"
-            else:
-                fix = f"fix the cause, then run: llm-bridge start --mission {short_id(mission_id)}"
-            lines.append(f"Held        {budget['hold_reason']}{detail} · {fix}")
+            reason, _ = _hold_text(budget, mission_id)
+            lines.append(f"Held        {reason}")
     return lines
 
 
@@ -854,18 +862,33 @@ def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def operator_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
-    """The ``Needs you`` item that ``status`` shows and ``wait --for needs-you`` waits for, or ``None``.
+    """What ``wait --for needs-you`` waits for, or ``None``: the ``Needs you`` item of ``status``,
+    a mission that Bridge holds (kind ``hold``) or one whose controller died (kind ``controller``).
 
     A capacity wait recovers by itself and is left out, unless a provider is not signed in or not
     installed: that does not recover without the operator.
     """
     attention = snapshot.get("needs_you") or needs_attention(snapshot)
-    if not attention or attention.get("kind") != "capacity":
-        return attention or None
-    waiting = snapshot.get("waiting")
-    entries = waiting.get("entries") if isinstance(waiting, dict) else None
-    unfixable = any(entry.get("reason") in {"not-authenticated", "missing-cli"} for entry in entries or [])
-    return attention if unfixable else None
+    if attention and attention.get("kind") == "capacity":
+        waiting = snapshot.get("waiting")
+        entries = waiting.get("entries") if isinstance(waiting, dict) else None
+        if not any(entry.get("reason") in {"not-authenticated", "missing-cli"} for entry in entries or []):
+            attention = None
+    mission = snapshot.get("mission") or {}
+    mid = short_id(mission.get("id", ""))
+    status = str(mission.get("status"))
+    lifecycle = snapshot.get("lifecycle") or {}
+    dead = status in {"RUNNING", "STOPPING"} and no_controller({"status": status, "controller_running": lifecycle.get("controller_running")})
+    if dead and (not attention or attention.get("kind") in {"capacity", "provider"}):
+        command = f"llm-bridge start --mission {mid}"
+        return {"kind": "controller", "tasks": [], "command": command, "message": f"not running (stopped unexpectedly) — run: {command}"}
+    if attention:
+        return attention
+    budget = snapshot.get("budget")
+    if status == "PAUSED" and isinstance(budget, dict) and budget.get("hold_reason"):
+        text, command = _hold_text(budget, str(mission.get("id", "")))
+        return {"kind": "hold", "tasks": [], "command": command, "message": f"Held {text}"}
+    return None
 
 
 def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
@@ -941,7 +964,7 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     total = sum(int(value) for value in counts.values())
     lines.append(f"Tasks       {total} total" + (": " + ", ".join(f"{count} {name}" for name, count in sorted((status_label(key), value) for key, value in counts.items())) if counts else ""))
     attention = operator_attention(snapshot)
-    if attention:
+    if attention and attention.get("kind") not in {"hold", "controller"}:  # the Held and Controller rows say these
         lines.append(f"Needs you   {attention['message']}")
     hold = snapshot.get("hold")
     if isinstance(hold, dict) and hold.get("reason") == "review":

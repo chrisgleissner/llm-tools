@@ -2217,7 +2217,15 @@ MANAGED_ALLOWED: frozenset[tuple[str, str]] = frozenset({
 
 
 def _managed_session() -> bool:
-    return os.environ.get(MANAGED_ENV) == "1"
+    if os.environ.get(MANAGED_ENV) == "1":
+        return True
+    from .bridge_managed import ancestor_marker
+
+    inherited = ancestor_marker()
+    if inherited is None:
+        return False
+    os.environ.update(inherited)  # the mission scope check and child processes see the same marker
+    return True
 
 
 def _managed_allows(args: argparse.Namespace) -> bool:
@@ -2716,7 +2724,7 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command == "mcp":
             from .bridge_mcp import run_stdio
 
-            return run_stdio(allow_control=args.allow_control)
+            return run_stdio(allow_control=args.allow_control, allow_approval=args.allow_approval)
         if args.command == "skill":
             from .bridge_skill import run_skill
 

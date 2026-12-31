@@ -149,9 +149,28 @@ def load(path: Path | None = None) -> NotifyConfig:
 
 def strip_notify(text: str) -> str:
     """``text`` (TOML) without the ``[bridge.notify]`` settings, for copies that are stored or shared."""
-    if "notify" not in text and "webhook" not in text:
+    if "notify" not in text and "webhook" not in text and "\\" not in text:  # an escaped key can spell notify
         return text
     import tomllib
+
+    def key_path(source: str) -> str:
+        """The dotted path of a key line or table header, with quotes and escapes resolved by TOML itself."""
+        try:
+            node: Any = tomllib.loads(source)
+        except ValueError:
+            return ""
+        parts: list[str] = []
+        while isinstance(node, (dict, list)) and node:
+            if isinstance(node, list):
+                node = node[0]
+                continue
+            key, node = next(iter(node.items()))
+            parts.append(key)
+        return ".".join(parts)
+
+    def holds_notify(source: str) -> bool:
+        bridge = tomllib.loads(source).get("bridge")
+        return isinstance(bridge, dict) and "notify" in bridge
 
     kept: list[str] = []
     table = ""
@@ -159,10 +178,10 @@ def strip_notify(text: str) -> str:
     for line in text.splitlines(keepends=True):
         stripped = line.strip()
         if stripped.startswith("[") and stripped.split("#", 1)[0].rstrip().endswith("]") and "=" not in stripped.split("]", 1)[0]:
-            table = stripped.split("#", 1)[0].strip().strip("[]").replace(" ", "").replace('"', "")
+            table = key_path(stripped)
             dropping = table == "bridge.notify" or table.startswith("bridge.notify.")
         elif not dropping and "=" in stripped and not stripped.startswith("#"):
-            key = stripped.split("=", 1)[0].replace(" ", "").replace('"', "")
+            key = key_path(stripped.split("=", 1)[0] + "= 0")
             path = f"{table}.{key}" if table else key
             if path == "bridge.notify" or path.startswith("bridge.notify."):
                 continue
@@ -170,13 +189,18 @@ def strip_notify(text: str) -> str:
             kept.append(line)
     result = "".join(kept)
     secrets: list[str] = []
+    had_table = False
     try:
+        had_table = holds_notify(text)
         bridge = tomllib.loads(text).get("bridge")
         notify = bridge.get("notify") if isinstance(bridge, dict) else None
         if isinstance(notify, dict):
             secrets = [value for value in [notify.get("webhook_url")] if isinstance(value, str) and value]
-        tomllib.loads(result)
+        if holds_notify(result):
+            return ""  # a spelling the line filter missed: keep nothing rather than a command or a URL
     except ValueError:
+        if had_table:
+            return ""
         # The text is not TOML, or removing lines broke it (a value spanning lines outside the table):
         # drop every line that could carry the setting instead.
         result = "".join(line for line in result.splitlines(keepends=True) if "webhook" not in line)
