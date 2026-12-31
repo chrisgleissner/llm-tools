@@ -33,15 +33,15 @@ Project site: <https://chrisgleissner.github.io/llm-tools/>
 
 ## Install
 
-You need:
-
-- Python 3.11 or newer on Linux or macOS. Windows runs only the coordinator, web interface and remote client (see [Platforms](#distributed-use-optional)).
-- For the Bridge console and missions: Linux, `tmux`, and at least one provider CLI that is installed and signed in (Claude Code, Codex, Copilot, Kilo or OpenCode).
-
 ```bash
 pipx install git+https://github.com/chrisgleissner/llm-tools.git
 llm-bridge doctor
 ```
+
+You need:
+
+- Python 3.11 or newer on Linux or macOS, with `pipx` and `git`. Windows runs only the coordinator, web interface and remote client (see [Platforms](#distributed-use-optional)).
+- For the Bridge console and missions: Linux, `tmux`, and at least one provider CLI that is installed and signed in (Claude Code, Codex, Copilot, Kilo or OpenCode).
 
 The install takes about 15 seconds. `doctor` reads local files only and starts no provider:
 
@@ -212,14 +212,37 @@ browser. It has three roles:
 - **Client**: the web interface, or `llm-bridge --target WORKER COMMAND` on any
   machine after `llm-bridge remote login`.
 
-Quick start (details in [install](./docs/distributed/install.md)):
+Quick start (details in [install](./docs/distributed/install.md)). The image is
+built from this repository, which needs Docker with buildx and Compose, Node.js,
+Rust through `rustup` with the targets `x86_64-unknown-linux-musl` and
+`aarch64-unknown-linux-musl`, `cargo-zigbuild` and Zig. Run this on the Linux
+machine that also runs the worker:
 
 ```bash
-docker compose -f container/compose.yaml run --rm coordinator init   # build or load the image first
-docker compose -f container/compose.yaml up -d                       # listens on 127.0.0.1:8443 only
+git clone https://github.com/chrisgleissner/llm-tools.git && cd llm-tools
+container/build.sh --load                                                        # builds llm-bridge-coordinator:latest
+docker compose -f container/compose.yaml run --rm coordinator init
+docker compose -f container/compose.yaml up -d                                   # listens on 127.0.0.1:8443 only
+docker compose -f container/compose.yaml cp coordinator:/data/ca.pem .           # certificate authority: import into the browser
+docker compose -f container/compose.yaml cp coordinator:/data/setup-token .
+```
+
+Open <https://localhost:8443>, [trust `ca.pem`](./docs/distributed/install.md#trusting-the-certificate)
+and create the administrator with the contents of `setup-token`. Then enrol a
+worker:
+
+```bash
 docker compose -f container/compose.yaml exec coordinator bridge-coordinator worker add build-1   # prints the worker token once; save it as token.txt
 llm-bridge worker enroll --name build-1 --coordinator wss://localhost:8443 --token-file token.txt --ca-file ca.pem
 llm-bridge worker install-service
+```
+
+In your project folder run `llm-bridge`, press `N`, type the task and choose
+Start. The mission appears on the web interface's Missions page.
+
+To control the worker from a terminal on another machine:
+
+```bash
 docker compose -f container/compose.yaml exec coordinator bridge-coordinator token create laptop --scope read --scope operate --scope terminal:view   # prints token once; save as api-token.txt
 llm-bridge remote login --coordinator https://localhost:8443 --token-file api-token.txt --ca-file ca.pem
 llm-bridge --target build-1 mission list
@@ -236,8 +259,7 @@ the mission terminal and take control to answer in the provider's own interface.
 A worker is read-only for remote clients by default. `--allow-terminal-view` at
 enrolment also shares mission terminals for viewing, and `--allow-control` allows
 changes and terminal input. `--target local` (the default) runs on this host; an
-unknown or offline target fails and never falls back to local execution. Copy
-`ca.pem` and `setup-token` out of the coordinator as described in the install guide.
+unknown or offline target fails and never falls back to local execution.
 The same command line is shown by `llm-bridge help distributed`.
 
 Forgot the web password? In an SSH session on the coordinator host run
