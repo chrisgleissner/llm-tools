@@ -137,39 +137,8 @@ impl IntoResponse for ApiError {
 
 type ApiResult = Result<Response, ApiError>;
 
-fn json_ok(status: StatusCode, mut v: Value) -> Response {
-    normalize_api_timestamps(&mut v);
+fn json_ok(status: StatusCode, v: Value) -> Response {
     (status, axum::Json(v)).into_response()
-}
-
-/// Persisted times are Unix seconds, but timestamps crossing the public JSON API use RFC 3339 UTC.
-/// The field-name allowlist also normalizes timestamps inside worker-provided resource projections.
-fn normalize_api_timestamps(value: &mut Value) {
-    const FIELDS: &[&str] = &[
-        "created_at",
-        "updated_at",
-        "last_seen",
-        "expires_at",
-        "last_used",
-        "last_used_at",
-        "occurred_at",
-        "timestamp",
-    ];
-    match value {
-        Value::Object(fields) => {
-            for (name, value) in fields {
-                if FIELDS.contains(&name.as_str()) {
-                    if let Some(epoch) = value.as_i64() {
-                        *value = json!(timestamp(Some(epoch)));
-                    }
-                } else {
-                    normalize_api_timestamps(value);
-                }
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(normalize_api_timestamps),
-        _ => {}
-    }
 }
 
 fn unauthorized() -> ApiError {
@@ -566,7 +535,8 @@ impl FromRequestParts<St> for Authed {
             } else {
                 *required
             };
-            if !scopes::grants(granted, required) {
+            // `a|b` accepts either scope; the handler checks the one the request needs.
+            if !required.split('|').any(|scope| scopes::grants(granted, scope)) {
                 let remote = resolved_client_address(parts, st);
                 let request_id = parts
                     .headers
@@ -3256,9 +3226,6 @@ async fn submit_command(
             "request_id must be 1-128 characters of letters, digits, '.', '_' or '-'",
         ));
     }
-    // The command id is generated: it carries nothing derived from the caller or from the client's key.
-    let new_request_id = format!("cmd-{}", auth::random_token());
-    request.insert("request_id".into(), json!(new_request_id));
     if !valid_name(target) || matches!(target, "all" | "local") {
         return Err(err(StatusCode::BAD_REQUEST, "invalid-target", "target must be a worker name"));
     }
@@ -3266,7 +3233,8 @@ async fn submit_command(
         .db
         .worker_get(target)?
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "unknown-target", format!("no worker named {target:?}")))?;
-    let operation = request["operation"].as_str().expect("checked");
+    let operation_name = request["operation"].as_str().expect("checked").to_string();
+    let operation = operation_name.as_str();
     let mutating = worker.capability(operation).ok_or_else(|| {
         err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -3296,6 +3264,12 @@ async fn submit_command(
         }
     }
     let client_key = if mutating { client_key } else { None };
+    // The command id is generated. A keyed write derives it from the principal and the key, so a retry after the
+    // row was pruned reaches the worker's own journal under the same id and two principals' keys do not collide.
+    let new_request_id = match &client_key {
+        Some(key) => derived_command_id(&st.cursor_key, &p.actor(), key),
+        None => format!("cmd-{}", auth::random_token()),
+    };
     if !mutating && !st.hub.online(target) {
         return Err(err(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -3303,6 +3277,7 @@ async fn submit_command(
             format!("worker {target:?} is offline; read-only commands are not queued, so try again when it is back"),
         ));
     }
+    request.insert("request_id".into(), json!(new_request_id));
     let request_value = Value::Object(request.clone());
     // A new mutating command and its audit entry are stored in one transaction (FIND-004): a failed audit write
     // fails the submission with a 5xx and leaves no command behind.
@@ -3468,8 +3443,6 @@ fn command_response_json(st: &St, row: &CommandRow, view: CommandView) -> Value 
         }
         CommandView::Record(viewer) => command_view::command_record(row, row.creator.as_deref(), viewer),
     };
-    value["created_at"] = json!(timestamp(Some(row.created_at)).expect("command timestamps are present"));
-    value["updated_at"] = json!(timestamp(Some(row.updated_at)).expect("command timestamps are present"));
     if value.get("result").is_some() {
         add_next_page_cursor(st, row, &mut value);
     }
@@ -3523,18 +3496,31 @@ fn redact_private_api_fields(value: &mut Value) {
     }
 }
 
+/// `cmd-` and an HMAC of the principal and its idempotency key under the database's stable key.
+fn derived_command_id(secret: &str, principal: &str, key: &str) -> String {
+    use base64::Engine as _;
+    let secret = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+    let tag = ring::hmac::sign(&secret, format!("command\0{principal}\0{key}").as_bytes());
+    format!("cmd-{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tag.as_ref()))
+}
+
 /// The meta key of a placement answer: per creator, so another principal's identical key cannot read it.
 fn placement_key(p: &Principal, key: &str) -> String {
     format!("{}:{key}", p.actor())
 }
 
+/// Sessions and `admin` tokens see every command.
+fn is_admin(p: &Principal) -> bool {
+    match p {
+        Principal::Session { .. } => true,
+        Principal::Token { scopes: granted, .. } => scopes::grants(granted, scopes::ADMIN),
+    }
+}
+
 async fn get_command(State(st): State<St>, Authed(p, _): Authed, Path(id): Path<String>) -> ApiResult {
     // An admin reads any command (as the projection); everyone else only the commands they created. Another
     // principal's command does not exist as far as they can tell.
-    let admin = match &p {
-        Principal::Session { .. } => true,
-        Principal::Token { scopes: granted, .. } => scopes::grants(granted, scopes::ADMIN),
-    };
+    let admin = is_admin(&p);
     let Some(row) = st.db.command_get_visible(&id, &p.actor(), admin)? else {
         return Err(err(StatusCode::NOT_FOUND, "unknown-command", "no such request_id"));
     };
@@ -4008,6 +3994,7 @@ async fn stream(State(st): State<St>, Authed(p, _): Authed, headers: HeaderMap, 
     };
     let shutdown = st.shutdown.clone();
     let hub = st.hub.clone();
+    let viewer = (p.actor(), is_admin(&p));
     let keepalive = (
         Duration::from_secs(st.cfg.ws_ping_interval_secs),
         Duration::from_secs(st.cfg.ws_idle_timeout_secs),
@@ -4017,7 +4004,7 @@ async fn stream(State(st): State<St>, Authed(p, _): Authed, headers: HeaderMap, 
         .max_frame_size(64 * 1024)
         .on_upgrade(move |s| async move {
             let _open = open;
-            stream_session(s, rx, shutdown, keepalive, hub).await
+            stream_session(s, rx, shutdown, keepalive, hub, viewer).await
         })
         .into_response())
 }
@@ -4026,10 +4013,11 @@ async fn stream(State(st): State<St>, Authed(p, _): Authed, headers: HeaderMap, 
 /// (no pong, no message) was received for `idle` (NET-010).
 async fn stream_session(
     mut socket: WebSocket,
-    mut rx: broadcast::Receiver<Arc<str>>,
+    mut rx: broadcast::Receiver<(Option<Arc<str>>, Arc<str>)>,
     mut shutdown: watch::Receiver<bool>,
     (ping, idle): (Duration, Duration),
     hub: Arc<crate::hub::Hub>,
+    (actor, admin): (String, bool),
 ) {
     let mut tick = tokio::time::interval(ping);
     tick.tick().await;
@@ -4038,7 +4026,8 @@ async fn stream_session(
     loop {
         tokio::select! {
             m = rx.recv() => match m {
-                Ok(text) => {
+                Ok((audience, text)) => {
+                    if !admin && audience.is_some_and(|creator| *creator != *actor) { continue }
                     hub.count_message("browser_out", &text);
                     if socket.send(WsMessage::Text(text.to_string().into())).await.is_err() { return }
                 }
@@ -4185,7 +4174,7 @@ pub const ROUTES: &[(&str, &[&str], Access, &str)] = &[
     ("/api/v1/missions/{id}/tasks/{n}", &["PATCH"], Access::Authed, "operate"),
     ("/api/v1/missions/{id}/tasks/{n}/verify", &["POST"], Access::Authed, "operate"),
     ("/api/v1/missions/{id}/tasks/{n}/{action}", &["POST"], Access::Authed, "operate"),
-    ("/api/v1/commands", &["POST"], Access::Authed, "read"),
+    ("/api/v1/commands", &["POST"], Access::Authed, "read|operate"),
     ("/api/v1/commands/{id}", &["GET"], Access::Authed, "read"),
     ("/api/v1/events", &["GET"], Access::Authed, "read"),
     ("/api/v1/stream", &["GET"], Access::Authed, "read"),
@@ -4280,21 +4269,6 @@ mod problem_tests {
             ("sec-fetch-dest".parse().unwrap(), "empty".parse().unwrap()),
         ]);
         assert!(!fetch_metadata_allowed(&Method::GET, "/api/v1/tokens", &same_site));
-    }
-
-    #[test]
-    fn public_json_timestamp_normalization_is_recursive_and_bounded() {
-        let mut value = json!({
-            "session":{"expires_at":0},
-            "worker":{"last_seen":1},
-            "created_at":i64::MAX,
-            "unrelated_number":123
-        });
-        normalize_api_timestamps(&mut value);
-        assert_eq!(value["session"]["expires_at"], "1970-01-01T00:00:00Z");
-        assert_eq!(value["worker"]["last_seen"], "1970-01-01T00:00:01Z");
-        assert!(value["created_at"].is_null(), "out-of-range epochs are never formatted");
-        assert_eq!(value["unrelated_number"], 123);
     }
 
     #[tokio::test]

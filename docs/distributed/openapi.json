@@ -183,8 +183,7 @@
       "CommandOutcome": {
         "properties": {
           "created_at": {
-            "format": "date-time",
-            "type": "string"
+            "type": "integer"
           },
           "mutating": {
             "type": "boolean"
@@ -227,8 +226,7 @@
             "type": "string"
           },
           "updated_at": {
-            "format": "date-time",
-            "type": "string"
+            "type": "integer"
           }
         },
         "required": [
@@ -3407,8 +3405,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "expires_at": {
-                          "format": "date-time",
-                          "type": "string"
+                          "type": "integer"
                         },
                         "idle_timeout_secs": {
                           "minimum": 1,
@@ -3946,7 +3943,8 @@
         ],
         "summary": "POST /api/v1/commands",
         "x-required-scope": [
-          "read"
+          "read",
+          "operate"
         ]
       }
     },
@@ -12061,8 +12059,7 @@
                             "type": "string"
                           },
                           "created_at": {
-                            "format": "date-time",
-                            "type": "string"
+                            "type": "integer"
                           },
                           "id": {
                             "type": "string"
@@ -14255,9 +14252,8 @@
                             ]
                           },
                           "last_seen": {
-                            "format": "date-time",
                             "type": [
-                              "string",
+                              "integer",
                               "null"
                             ]
                           },
@@ -15173,9 +15169,8 @@
                       ]
                     },
                     "last_seen": {
-                      "format": "date-time",
                       "type": [
-                        "string",
+                        "integer",
                         "null"
                       ]
                     },

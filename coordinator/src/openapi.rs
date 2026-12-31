@@ -35,8 +35,8 @@ struct CommandOutcome {
     operation: String,
     #[schema(value_type = Option<Object>)]
     result: Option<Value>,
-    created_at: String,
-    updated_at: String,
+    created_at: i64,
+    updated_at: i64,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -144,7 +144,7 @@ fn response_schema(path: &str, method: &str) -> Value {
                 "passkey_canonical_origin":{"type":["string","null"],"format":"uri"},
                 "session":{"type":"object","required":["remember","expires_at","idle_timeout_secs"],"properties":{
                     "remember":{"type":"boolean"},
-                    "expires_at":{"type":"string","format":"date-time"},
+                    "expires_at":{"type":"integer"},
                     "idle_timeout_secs":{"type":"integer","minimum":1}
                 },"additionalProperties":false}
             },
@@ -155,20 +155,20 @@ fn response_schema(path: &str, method: &str) -> Value {
         return json!({"type":"object","required":["workers"],"properties":{"workers":{"type":"array","items":{
             "type":"object","required":["name","state","last_seen"],"properties":{
                 "name":{"type":"string"},"state":{"type":"string","enum":["online","offline"]},
-                "last_seen":{"type":["string","null"],"format":"date-time"}
+                "last_seen":{"type":["integer","null"]}
             },"additionalProperties":true
         }}},"additionalProperties":false});
     }
     if path == "/api/v1/workers/{name}" && method == "GET" {
         return json!({"type":"object","required":["name","state","last_seen"],"properties":{
             "name":{"type":"string"},"state":{"type":"string","enum":["online","offline"]},
-            "last_seen":{"type":["string","null"],"format":"date-time"}
+            "last_seen":{"type":["integer","null"]}
         },"additionalProperties":true});
     }
     if path == "/api/v1/security/notifications" && method == "GET" {
         return json!({"type":"object","required":["notifications"],"properties":{"notifications":{"type":"array","items":{
             "type":"object","required":["id","category","created_at"],"properties":{
-                "id":{"type":"string"},"category":{"type":"string"},"created_at":{"type":"string","format":"date-time"}
+                "id":{"type":"string"},"category":{"type":"string"},"created_at":{"type":"integer"}
             },"additionalProperties":false
         }}},"additionalProperties":false});
     }
@@ -554,7 +554,7 @@ fn operation(path: &str, method: &str, access: Access, scope: &str) -> Value {
         op["x-required-scope"] = if scope == "terminal:conditional" {
             json!(["terminal:view", "terminal:write"])
         } else {
-            json!([scope])
+            json!(scope.split('|').collect::<Vec<_>>())
         };
     } else if access == Access::Session {
         op["security"] = json!([{"cookieSession":[]}]);
@@ -676,7 +676,7 @@ pub fn openapi_value() -> Value {
         "properties":{"next_cursor":{"type":["string","null"],"maxLength":2048,"description":"Opaque continuation cursor for task, event, or operation list results."}}
     });
     for field in ["created_at", "updated_at"] {
-        doc["components"]["schemas"]["CommandOutcome"]["properties"][field] = json!({"type":"string","format":"date-time"});
+        doc["components"]["schemas"]["CommandOutcome"]["properties"][field] = json!({"type":"integer"});
     }
     for field in ["created_at", "last_used", "expires_at"] {
         doc["components"]["schemas"]["TokenInfo"]["properties"][field] = if field == "created_at" {
@@ -745,7 +745,7 @@ mod tests {
                     let expected = if *scope == "terminal:conditional" {
                         json!(["terminal:view", "terminal:write"])
                     } else {
-                        json!([*scope])
+                        json!(scope.split('|').collect::<Vec<_>>())
                     };
                     assert_eq!(operation["x-required-scope"], expected);
                     assert!(operation["security"][0]["bearerAuth"].as_array().unwrap().is_empty());
@@ -764,8 +764,7 @@ mod tests {
         }
         assert!(doc["components"]["schemas"]["ProblemDetails"].is_object());
         for field in ["created_at", "updated_at"] {
-            assert_eq!(doc["components"]["schemas"]["CommandOutcome"]["properties"][field]["type"], "string");
-            assert_eq!(doc["components"]["schemas"]["CommandOutcome"]["properties"][field]["format"], "date-time");
+            assert_eq!(doc["components"]["schemas"]["CommandOutcome"]["properties"][field]["type"], "integer");
         }
         let mission_list = &doc["paths"]["/api/v1/missions"]["get"];
         let params = mission_list["parameters"].as_array().expect("mission list query parameters");
@@ -866,17 +865,20 @@ mod tests {
     }
 
     #[test]
-    fn public_timestamp_fields_are_declared_as_rfc3339_date_time() {
+    fn timestamp_fields_are_declared_as_they_are_served() {
         let auth = response_schema("/api/v1/auth/state", "GET");
-        assert_eq!(auth["properties"]["session"]["properties"]["expires_at"]["format"], "date-time");
+        assert_eq!(auth["properties"]["session"]["properties"]["expires_at"]["type"], "integer");
         let workers = response_schema("/api/v1/workers", "GET");
-        assert_eq!(workers["properties"]["workers"]["items"]["properties"]["last_seen"]["format"], "date-time");
+        assert_eq!(
+            workers["properties"]["workers"]["items"]["properties"]["last_seen"]["type"],
+            json!(["integer", "null"])
+        );
         let worker = response_schema("/api/v1/workers/{name}", "GET");
-        assert_eq!(worker["properties"]["last_seen"]["format"], "date-time");
+        assert_eq!(worker["properties"]["last_seen"]["type"], json!(["integer", "null"]));
         let notifications = response_schema("/api/v1/security/notifications", "GET");
         assert_eq!(
-            notifications["properties"]["notifications"]["items"]["properties"]["created_at"]["format"],
-            "date-time"
+            notifications["properties"]["notifications"]["items"]["properties"]["created_at"]["type"],
+            "integer"
         );
         let document = openapi_value();
         for field in ["created_at", "last_used", "expires_at"] {

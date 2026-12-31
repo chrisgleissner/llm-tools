@@ -39,8 +39,7 @@ async fn worker_authentication() {
     env.srv.state.db.worker_age("w1", 1).unwrap();
     let (_, list) = api.get("/api/v1/workers").await;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-    let last_seen = epoch_from_rfc3339(list["workers"][0]["last_seen"].as_str().expect("last_seen is RFC 3339 text"));
-    assert!(now - last_seen <= 5, "{list}");
+    assert!(now - list["workers"][0]["last_seen"].as_i64().unwrap() <= 5, "{list}");
     let (_, missions) = api.get("/api/v1/missions").await;
     assert_eq!(missions["missions"][0]["mission"]["id"], "m1");
     assert_eq!(missions["missions"][0]["stale"], false);
@@ -618,12 +617,13 @@ async fn request_id_idempotence_and_refusals() {
     other["request"]["params"] = json!({"title": "different"});
     let (st, body) = api.post("/api/v1/commands", other).await;
     assert_eq!((st, body["error"]["code"].as_str()), (409, Some("request-id-conflict")));
-    // unsupported operation is refused without sending
+    // unsupported operation is refused without sending or journaling
+    let stored = env.command_rows();
     let (st, body) = api
         .post("/api/v1/commands", json!({"target": "w1", "request": request("u1", "mission.teleport")}))
         .await;
     assert_eq!((st, body["error"]["code"].as_str()), (422, Some("unsupported-operation")));
-    assert_eq!(api.get("/api/v1/commands/u1").await.0, 404);
+    assert_eq!(env.command_rows(), stored);
     // unknown and malformed targets and requests
     let (st, body) = api
         .post("/api/v1/commands", json!({"target": "nobody", "request": request("u2", "task.add")}))
@@ -759,6 +759,90 @@ async fn stream_broadcast() {
     env.stop().await;
 }
 
+fn token_api(env: &Env, name: &str, scope: &str) -> Api {
+    let secret = bridge_coordinator::auth::random_token();
+    let hash = bridge_coordinator::auth::sha256_hex(&secret);
+    assert!(env.srv.state.db.token_create_scoped(name, &hash, None, &[scope.to_string()]).unwrap());
+    let mut api = env.api();
+    api.bearer = Some(secret);
+    api
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operate_only_token_submits_writes_but_not_reads() {
+    let env = boot().await;
+    let admin = env.admin().await;
+    let token = admin.add_worker("w1").await;
+    let (_worker, _) = Fw::connect_settled(&env, &token, "wid1", 0).await; // the hello advertises the operations
+    let operator = token_api(&env, "operator", "operate");
+    let (status, body) = operator.post("/api/v1/commands", submit("op-write")).await;
+    assert_eq!(status, 202, "{body}");
+    let (status, body) = operator
+        .post("/api/v1/commands", json!({"target": "w1", "request": request("op-read", "task.list")}))
+        .await;
+    assert_eq!((status, body["error"]["code"].as_str()), (403, Some("insufficient-scope")), "{body}");
+    env.stop().await;
+}
+
+/// The worker keeps its own journal of command ids. A retry after the coordinator pruned its row must reach it
+/// under the same id, and another principal's identical key under a different one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_after_pruning_keeps_the_command_id() {
+    let env = boot().await;
+    let admin = env.admin().await;
+    let token = admin.add_worker("w1").await;
+    let (_worker, _) = Fw::connect_settled(&env, &token, "wid1", 0).await; // the hello advertises the operations
+    let operator = token_api(&env, "operator", "operate");
+    let (_, first) = admin.post("/api/v1/commands", submit("same-key")).await;
+    let (_, other) = operator.post("/api/v1/commands", submit("same-key")).await;
+    rusqlite::Connection::open(bridge_coordinator::db_path(&env.dir))
+        .unwrap()
+        .execute("DELETE FROM commands", [])
+        .unwrap();
+    let (status, retried) = admin.post("/api/v1/commands", submit("same-key")).await;
+    assert_eq!(status, 202, "{retried}");
+    assert_eq!(retried["request_id"], first["request_id"]);
+    assert_ne!(other["request_id"], first["request_id"]);
+    env.stop().await;
+}
+
+/// `/stream` names a command only to its creator and to admins, as `GET /commands/{id}` does.
+#[tokio::test(flavor = "multi_thread")]
+async fn stream_shows_commands_only_to_their_creator_and_admins() {
+    let env = boot().await;
+    let admin = env.admin().await;
+    let token = admin.add_worker("w1").await;
+    let reader = token_api(&env, "reader", "read");
+    let (mut fw, _) = Fw::connect_settled(&env, &token, "wid1", 0).await;
+    let origin = env.origin();
+    let cookie = format!("__Host-bridge_session={}", admin.cookie.as_ref().unwrap());
+    let bearer = format!("Bearer {}", reader.bearer.as_ref().unwrap());
+    let mut admin_stream = env.ws("/api/v1/stream", &[("cookie", &cookie), ("origin", &origin)]).await.unwrap();
+    let mut reader_stream = env.ws("/api/v1/stream", &[("authorization", &bearer)]).await.unwrap();
+    let (_, hidden) = admin.post("/api/v1/commands", submit("admin-write")).await;
+    fw.recv().await;
+    let (status, own) = reader
+        .post("/api/v1/commands", json!({"target": "w1", "request": request("own-read", "task.list")}))
+        .await;
+    assert_eq!(status, 202, "{own}");
+    loop {
+        let m = next(&mut reader_stream).await;
+        if m["type"] == "command" {
+            assert_eq!(m["command"]["request_id"], own["request_id"], "{m}");
+            assert!(m["command"].get("creator").is_none(), "{m}");
+            break;
+        }
+    }
+    let mut seen = Vec::new();
+    while !(seen.contains(&hidden["request_id"]) && seen.contains(&own["request_id"])) {
+        let m = next(&mut admin_stream).await;
+        if m["type"] == "command" {
+            seen.push(m["command"]["request_id"].clone());
+        }
+    }
+    env.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn oversized_command_request_is_refused_with_documented_problem() {
     let env = boot().await;
@@ -844,14 +928,14 @@ fn hub_fanout_keeps_only_small_change_notifications_for_multiple_browsers() {
     let mut browser_two = hub.stream.subscribe();
     hub.publish(json!({"type": "event", "worker": "w1", "cursor": 7, "events": [{"data": "x".repeat(200_000)}]}));
     for browser in [&mut browser_one, &mut browser_two] {
-        let message = browser.try_recv().unwrap();
+        let (_, message) = browser.try_recv().unwrap();
         assert!(message.len() <= MAX_STREAM_MESSAGE_BYTES);
         let value: Value = serde_json::from_str(&message).unwrap();
         assert!(value.get("events").is_none());
         assert_eq!(value["cursor"], 7);
     }
     hub.publish(json!({"type": "command", "command": {"request": {"params": "x".repeat(200_000)}, "result": {"result": "x".repeat(200_000)}}}));
-    let message = browser_one.try_recv().unwrap();
+    let (_, message) = browser_one.try_recv().unwrap();
     assert!(message.len() <= MAX_STREAM_MESSAGE_BYTES);
     let value: Value = serde_json::from_str(&message).unwrap();
     assert!(value["command"].get("request").is_none());
@@ -955,7 +1039,7 @@ async fn reads_for_an_offline_worker_are_refused_and_writes_stay_queued() {
     for (id, op) in [("read-1", "mission.list"), ("read-2", "mission.status")] {
         let (st, body) = api.post("/api/v1/commands", json!({"target": "w1", "request": request(id, op)})).await;
         assert_eq!((st, body["error"]["code"].as_str()), (503, Some("worker-offline")), "{body}");
-        assert_eq!(api.get(&format!("/api/v1/commands/{id}")).await.0, 404, "a refused read must not be journaled");
+        assert_eq!(env.command_rows(), 0, "a refused read must not be journaled");
     }
     assert_eq!(
         api.get("/api/v1/diagnostics").await.1["command_queue_depths"]
@@ -977,7 +1061,7 @@ async fn reads_for_an_offline_worker_are_refused_and_writes_stay_queued() {
     let delivered = fw.recv().await;
     assert_eq!(delivered["payload"]["request_id"], posted["request_id"]);
     fw.barrier().await; // anything else queued would have arrived before the pong
-    assert_eq!(api.get("/api/v1/commands/read-1").await.0, 404);
+    assert_eq!(env.command_rows(), 1, "only the write is journaled");
     env.stop().await;
 }
 
@@ -1252,20 +1336,4 @@ async fn a_replay_after_reconnect_restarts_the_idle_clock_of_sent_and_acked_comm
         "a replayed command was sent a second time within the idle time"
     );
     env.stop().await;
-}
-
-/// Seconds since the epoch of a `YYYY-MM-DDTHH:MM:SSZ` timestamp, as the API serves public times (API-004).
-fn epoch_from_rfc3339(text: &str) -> i64 {
-    let number = |range: std::ops::Range<usize>| text[range].parse::<i64>().expect("numeric timestamp field");
-    assert!(text.len() == 20 && text.ends_with('Z'), "not an RFC 3339 UTC timestamp: {text}");
-    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
-    let (hour, minute, second) = (number(11..13), number(14..16), number(17..19));
-    // Days from civil date (Howard Hinnant's algorithm).
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146097 + doe - 719468;
-    days * 86400 + hour * 3600 + minute * 60 + second
 }

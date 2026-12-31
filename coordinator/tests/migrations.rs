@@ -135,6 +135,12 @@ fn backup_is_taken_before_migrating_an_older_database() {
         Some(8),
         "the helper must not migrate the live database"
     );
+    // A database written since that backup gets a new one, which never replaces the first.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    Connection::open(&path)
+        .unwrap()
+        .execute("INSERT INTO workers(name, token_hash, created_at) VALUES('later', 'later-hash', 1)", [])
+        .unwrap();
     let second = migration_backup::backup_before_migration(&dir, &cfg, &path, 1_800_000_000).unwrap().unwrap();
     assert_ne!(backup, second);
     assert_eq!(
@@ -274,4 +280,74 @@ async fn starting_on_a_current_database_takes_no_migration_backup() {
         }
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn pre_migration_backups(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir.join("backups")) else {
+        return Vec::new();
+    };
+    entries
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.file_name().unwrap().to_str().unwrap().starts_with("pre-migration-"))
+        .collect()
+}
+
+fn old_data_dir() -> PathBuf {
+    let dir = common::tmp_dir();
+    bridge_coordinator::init::init_with(&dir, &common::sans(), None).unwrap();
+    std::fs::copy(fixture(8), db_path(&dir)).unwrap();
+    for suffix in ["-wal", "-shm"] {
+        let mut name = db_path(&dir).into_os_string();
+        name.push(suffix);
+        let _ = std::fs::remove_file(name);
+    }
+    dir
+}
+
+#[test]
+fn command_line_tools_back_up_before_they_migrate() {
+    let cli = |dir: &Path| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_bridge-coordinator"))
+            .args(["worker", "revoke", "nobody", "--data-dir"])
+            .arg(dir)
+            .output()
+            .unwrap();
+        // There is no such worker; the command says so after it has opened the database.
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("unknown command"), "{output:?}");
+    };
+    let report = |dir: &Path| drop(bridge_coordinator::ops::report(dir, false).unwrap());
+    // The seeded database has an administrator, so the command refuses after opening it.
+    let setup_token = |dir: &Path| drop(bridge_coordinator::ops::setup_token(dir).unwrap_err());
+    for (name, run) in [("worker revoke", &cli as &dyn Fn(&Path)), ("info", &report), ("setup-token", &setup_token)] {
+        let dir = old_data_dir();
+        run(&dir);
+        assert_eq!(pre_migration_backups(&dir).len(), 1, "{name}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn a_repeated_start_reuses_the_valid_backup_of_an_unchanged_database() {
+    let dir = old_data_dir();
+    let cfg = bridge_coordinator::config::Config::load(&dir).unwrap();
+    let backup = |now: i64| {
+        bridge_coordinator::migration_backup::backup_before_migration(&dir, &cfg, &db_path(&dir), now)
+            .unwrap()
+            .expect("a backup of the old database")
+    };
+    let first = backup(1_800_000_000);
+    assert_eq!(backup(1_800_000_100), first);
+    assert_eq!(pre_migration_backups(&dir).len(), 1);
+    // A truncated file is not a backup.
+    std::fs::write(&first, b"partial").unwrap();
+    let second = backup(1_800_000_200);
+    assert_ne!(second, first);
+    // A database written since the backup needs a new one.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    Connection::open(db_path(&dir))
+        .unwrap()
+        .execute("INSERT INTO workers(name, token_hash, created_at) VALUES('later', 'later-hash', 1)", [])
+        .unwrap();
+    assert_ne!(backup(1_800_000_300), second);
+    let _ = std::fs::remove_dir_all(dir);
 }

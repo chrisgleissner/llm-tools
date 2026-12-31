@@ -280,7 +280,7 @@ def test_commands_submitted_while_the_link_flaps_are_applied_exactly_once(link):
              message="not every command completed after the link recovered")
     with link.store() as store:
         stored = [row[0] for row in store.db.execute("SELECT id FROM commands WHERE id LIKE 'cmd-%' ORDER BY id")]
-        assert set(generated) <= set(stored) and len(stored) == len(set(stored))  # one worker row per generated id
+        assert stored == sorted(generated), [tuple(row) for row in store.db.execute("SELECT * FROM commands") if row[0] not in generated]
         prompts = [task["prompt"] for task in store.list_tasks(link.mission_id)][tasks_before:]
     assert sorted(prompts) == sorted(f"flap task {index}" for index in range(count)), "a command was applied twice or not at all"
     for index, command_id in enumerate(generated):

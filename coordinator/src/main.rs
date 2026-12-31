@@ -4,7 +4,7 @@ use bridge_coordinator::admin_reset;
 use bridge_coordinator::certs::{self, Sans};
 use bridge_coordinator::config;
 use bridge_coordinator::db::Db;
-use bridge_coordinator::{auth, db_path, ops, protocol, scopes, server};
+use bridge_coordinator::{auth, ops, protocol, scopes, server};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -180,7 +180,7 @@ fn open_db(dir: &std::path::Path) -> Result<Db, String> {
     if !dir.join("config.toml").exists() {
         return Err(format!("{} is not an initialised data directory (run `init`)", dir.display()));
     }
-    Db::open(&db_path(dir)).map_err(|e| format!("cannot open database: {e}"))
+    bridge_coordinator::migration_backup::open_migrating(dir)
 }
 
 fn journal_lines() -> Vec<String> {

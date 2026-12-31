@@ -18,7 +18,7 @@ fn worker_schema() -> Value {
             "state":{"type":"string","enum":["online","offline"]},
             "host_name":{"type":["string","null"]},
             "remote_address":{"type":["string","null"]},
-            "last_seen":{"type":["string","null"],"format":"date-time"},
+            "last_seen":{"type":["integer","null"]},
             "generation":{"type":"integer","minimum":0},
             "event_cursor":{"type":"integer","minimum":0},
             "versions":{
@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn worker_projection_and_enrollment_match_handler_fields() {
         let worker = response("/api/v1/workers/{name}", "GET").unwrap();
-        assert_eq!(worker["properties"]["last_seen"], json!({"type":["string","null"],"format":"date-time"}));
+        assert_eq!(worker["properties"]["last_seen"], json!({"type":["integer","null"]}));
         assert_eq!(worker["required"].as_array().unwrap().len(), worker["properties"].as_object().unwrap().len());
         let list = response("/api/v1/workers", "GET").unwrap();
         assert_eq!(list["properties"]["workers"]["items"], worker);

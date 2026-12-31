@@ -500,7 +500,8 @@ impl CommandRow {
     pub fn to_notice(&self) -> Value {
         let outcome = self.result.as_ref().and_then(|r| r.get("outcome")).cloned().unwrap_or(Value::Null);
         json!({"request_id": self.request_id, "target": self.worker, "operation": self.operation, "mutating": self.mutating,
-               "state": self.state, "outcome": outcome, "created_at": self.created_at, "updated_at": self.updated_at})
+               "state": self.state, "outcome": outcome, "created_at": self.created_at, "updated_at": self.updated_at,
+               "creator": self.creator})
     }
 }
 

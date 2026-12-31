@@ -126,11 +126,7 @@ Details: docs/distributed/install.md";
 pub fn report(dir: &Path, with_trust_steps: bool) -> Result<String, String> {
     let cfg = Config::load(dir)?;
     let mut out = String::new();
-    let admin_exists = Db::open(&db_path(dir))
-        .map_err(|e| e.to_string())?
-        .admin_get()
-        .map_err(|e| e.to_string())?
-        .is_some();
+    let admin_exists = crate::migration_backup::open_migrating(dir)?.admin_get().map_err(|e| e.to_string())?.is_some();
     out += "Coordinator address(es):\n";
     for (u, covered) in urls(dir, &cfg)? {
         out += &format!(
@@ -285,7 +281,7 @@ pub fn setup_token(dir: &Path) -> Result<PathBuf, String> {
     if !dir.join("config.toml").exists() {
         return Err(format!("{} is not an initialised data directory (run `init`)", dir.display()));
     }
-    let db = Db::open(&db_path(dir)).map_err(|e| e.to_string())?;
+    let db = crate::migration_backup::open_migrating(dir)?;
     if db.admin_get().map_err(|e| e.to_string())?.is_some() {
         return Err("an administrator already exists; use `admin reset-password` instead".into());
     }

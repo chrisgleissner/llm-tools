@@ -330,7 +330,8 @@ async fn every_authenticated_route_enforces_its_declared_token_scope() {
                 } else {
                     declared_scope
                 };
-                let has_scope = bridge_coordinator::scopes::grants(granted, required);
+                // `a|b` accepts either scope.
+                let has_scope = required.split('|').any(|scope| bridge_coordinator::scopes::grants(granted, scope));
                 let mut url = concrete(path);
                 if *path == "/api/v1/terminal" {
                     url.push_str(if required == "terminal:write" {

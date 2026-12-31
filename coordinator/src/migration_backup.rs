@@ -52,6 +52,34 @@ pub fn check_not_newer(data_dir: &Path, cfg: &Config, db_file: &Path) -> Result<
     ))
 }
 
+/// [`crate::db::Db::open`] for command-line tools: the same refusal of a newer database and backup before a
+/// migration as `serve`.
+pub fn open_migrating(data_dir: &Path) -> Result<crate::db::Db, String> {
+    let cfg = Config::load(data_dir)?;
+    let db_file = crate::db_path(data_dir);
+    check_not_newer(data_dir, &cfg, &db_file)?;
+    backup_before_migration(data_dir, &cfg, &db_file, crate::now())?;
+    crate::db::Db::open(&db_file).map_err(|e| format!("cannot open database: {e}"))
+}
+
+/// A complete pre-migration backup of schema `from` to `to` that is at least as new as the database. Backups take
+/// their final name only when finished; the integrity check also rejects a file damaged since.
+fn reusable_backup(dir: &Path, db_file: &Path, from: i64, to: i64) -> Option<PathBuf> {
+    let modified = |path: &Path| std::fs::metadata(path).ok().filter(|m| m.len() > 0).and_then(|m| m.modified().ok());
+    let mut wal = db_file.as_os_str().to_owned();
+    wal.push("-wal");
+    let changed = modified(db_file)?.max(modified(Path::new(&wal)).unwrap_or(std::time::SystemTime::UNIX_EPOCH));
+    let prefix = format!("pre-migration-v{from}-to-v{to}-");
+    std::fs::read_dir(dir).ok()?.filter_map(Result::ok).map(|entry| entry.path()).find(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".sqlite3"))
+            && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+            && modified(path).is_some_and(|time| time >= changed)
+            && crate::ops::integrity_ok_cancellable(path, None) == Ok(from)
+    })
+}
+
 /// Back up an existing nonzero older schema before migration, without rotating or deleting backups.
 /// `db_file` must be `crate::db_path(data_dir)`, the source used by `ops::backup_with`.
 pub fn backup_before_migration(data_dir: &Path, cfg: &Config, db_file: &Path, now: i64) -> Result<Option<PathBuf>, String> {
@@ -59,6 +87,13 @@ pub fn backup_before_migration(data_dir: &Path, cfg: &Config, db_file: &Path, no
         return Ok(None);
     };
     let to = crate::db::SCHEMA_VERSION;
+    if let Some(existing) = reusable_backup(&cfg.backup_directory(data_dir), db_file, from, to) {
+        eprintln!(
+            "bridge-coordinator: database schema {from} will be migrated to {to}; backup already at {}",
+            existing.display()
+        );
+        return Ok(Some(existing));
+    }
     let result = (|| {
         let dir = cfg.backup_directory(data_dir);
         crate::backups::ensure_dir(&dir)?;

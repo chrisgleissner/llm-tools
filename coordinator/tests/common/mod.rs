@@ -87,6 +87,12 @@ pub async fn boot() -> Env {
 }
 
 impl Env {
+    /// Rows in the command journal. Command ids are generated, so "nothing was stored" is a count.
+    pub fn command_rows(&self) -> i64 {
+        let db = rusqlite::Connection::open(bridge_coordinator::db_path(&self.dir)).unwrap();
+        db.query_row("SELECT COUNT(*) FROM commands", [], |r| r.get(0)).unwrap()
+    }
+
     pub fn base(&self) -> String {
         format!("https://127.0.0.1:{}", self.addr.port())
     }
