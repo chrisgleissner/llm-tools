@@ -1,5 +1,5 @@
 import * as api from "../api";
-import { errorBlock, h, deferSkeleton } from "../dom";
+import { errorBlock, h, deferSkeleton, hc } from "../dom";
 import { apiMsg, facts } from "../kit-b";
 import { store, subscribe } from "../store";
 import { answerLine, plural } from "./remote";
@@ -62,8 +62,8 @@ export function diagnostics(root: HTMLElement): () => void {
         "dg-queue",
         "Command queues",
         counts.length > 0
-          ? h("ul", { class: "plain" }, ...Object.entries(depths).map(([w, s]) => h("li", {}, h("strong", { class: "nowrap" }, w), ` ${Object.entries(s).map(([k, v]) => `${v} ${k}`).join(", ")}`)))
-          : h("p", { class: "muted" }, "No unfinished commands."),
+          ? hc("ul", "plain", ...Object.entries(depths).map(([w, s]) => h("li", {}, hc("strong", "nowrap", w), ` ${Object.entries(s).map(([k, v]) => `${v} ${k}`).join(", ")}`)))
+          : hc("p", "muted", "No unfinished commands."),
       ),
       section("dg-client", "This browser", grid("Browser", [["Live stream", store.conn], ["Workers known", store.workers.length], ["Missions known", store.missions.length]])),
     );

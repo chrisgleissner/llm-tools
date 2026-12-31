@@ -1,5 +1,5 @@
 import * as api from "../api";
-import { button, copyButton, copyText, emptyState, field, h, hooks, idChip, patch, statePill } from "../dom";
+import { button, copyButton, copyText, emptyState, field, h, hooks, idChip, patch, statePill, hc } from "../dom";
 import { btn } from "../kit-b";
 import { menu } from "../menu";
 import { refresh, store, subscribe, workerDerived } from "../store";
@@ -128,17 +128,17 @@ export function workers(root: HTMLElement): () => void {
               action: h(
                 "div",
                 {},
-                h("ol", { class: "steps" },
+                hc("ol", "steps",
                   h("li", {}, "Add a worker. Its token is shown once."),
                   h("li", {}, "Copy the coordinator's ca.pem to the worker machine and run this there. Paste the token, press Enter, Ctrl-D, then run llm-bridge worker run."),
                   h("li", {}, "It appears in this list with an Online mark."),
                 ),
                 el("div", "actions", button("Add worker", addDialog, { kind: "primary", icon: "plus" })),
-                h("div", { class: "actions" }, h("pre", { class: "cmd", tabindex: "0", "aria-label": "Worker enrolment command" }, emptyCommand), copyButton(emptyCommand, "command")),
+                hc("div", "actions", h("pre", { class: "cmd", tabindex: "0", "aria-label": "Worker enrolment command" }, emptyCommand), copyButton(emptyCommand, "command")),
                 h("p", {}, h("a", { href: "https://github.com/chrisgleissner/llm-tools/blob/main/docs/distributed/operations.md#worker-service", target: "_blank", rel: "noreferrer" }, "Installation and operations guide")),
               ),
             })
-          : h("p", { class: "muted" }, "Loading..."),
+          : hc("p", "muted", "Loading..."),
       ]);
       return;
     }

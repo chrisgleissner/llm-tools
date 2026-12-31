@@ -2,7 +2,7 @@
 // through the worker's typed operations `mission.rotation.get/put` and `mission.settings.get/patch`. The block reads only when it is opened, and every change can be undone
 // from its toast by writing the earlier value back, but only while the worker still has the value this change wrote. Neither operation has a revision or etag, so that comparison is the only guard.
 import * as api from "../../api";
-import { h } from "../../dom";
+import { h, hc } from "../../dom";
 import { reportOutcome, type ToastAction } from "../../ui";
 import { record } from "./kit";
 
@@ -62,7 +62,7 @@ export function controlBlock(ctx: ControlCtx): Control {
   let loaded = false;
   let rotation: string[] = [];
   let settings: Settings = { auto_continue: false, suspend_when_rate_limited: false, teams: null, token_spend: "" };
-  const body = h("div", { class: "disclosure-body stack" }, h("p", { class: "muted" }, "Loading..."));
+  const body = hc("div", "disclosure-body stack", hc("p", "muted", "Loading..."));
   const el = h("details", { class: "disclosure", id: "mission-control" }, h("summary", {}, h("span", {}, "Rotation and settings")), body);
 
   async function load(): Promise<void> {
@@ -141,11 +141,11 @@ export function controlBlock(ctx: ControlCtx): Control {
       reportOutcome(r, "Settings saved", "save the settings", undo);
       if (r.outcome === "applied") settings = { ...settings, ...(patch as Partial<Settings>) };
     });
-    const check = (input: HTMLElement, label: string): HTMLElement => h("label", { class: "check" }, input, ` ${label}`);
+    const check = (input: HTMLElement, label: string): HTMLElement => hc("label", "check", input, ` ${label}`);
 
     body.replaceChildren(
-      h("div", { class: "field" }, h("label", { for: "rotation-input" }, "Provider rotation"), rotationInput, rotationNote, saveRotation),
-      h("div", { class: "stack" }, check(auto, "Continue with the next task automatically"), check(suspend, "Suspend the machine while every provider is rate-limited"), check(teams, "Allow agent teams"), h("div", { class: "field" }, h("label", { for: "setting-spend" }, "Token spend"), spend), saveSettings),
+      hc("div", "field", h("label", { for: "rotation-input" }, "Provider rotation"), rotationInput, rotationNote, saveRotation),
+      hc("div", "stack", check(auto, "Continue with the next task automatically"), check(suspend, "Suspend the machine while every provider is rate-limited"), check(teams, "Allow agent teams"), hc("div", "field", h("label", { for: "setting-spend" }, "Token spend"), spend), saveSettings),
     );
     sync();
   }

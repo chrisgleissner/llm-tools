@@ -1,7 +1,7 @@
 // Task actions shared by the task rows, the evidence block and the header: Approve and Reject (with evidence and a reason),
 // Retry, Pause, Resume and Cancel. Each sends one request; the page toasts the outcome once and reloads.
 import * as api from "../../api";
-import { h } from "../../dom";
+import { h, hc } from "../../dom";
 import { announce, confirmDialog as confirm, reportOutcome, type ConfirmOptions, type ToastAction } from "../../ui";
 import { evidenceBody } from "./evidence";
 import { record, refused, taskTitle } from "./kit";
@@ -9,7 +9,7 @@ import type { PageCtx, Task } from "./types";
 
 export type TaskActions = Record<"approve" | "reject" | "retry" | "resume" | "pause" | "cancel" | "priority" | "depend" | "amend", (t: Task) => Promise<void>>;
 
-const field = (id: string, label: string, control: HTMLElement, hint = ""): HTMLElement => h("div", { class: "field" }, h("label", { for: id }, label), control, hint ? h("p", { class: "muted small" }, hint) : null);
+const field = (id: string, label: string, control: HTMLElement, hint = ""): HTMLElement => hc("div", "field", h("label", { for: id }, label), control, hint ? hc("p", "muted small", hint) : null);
 
 export function taskActions(ctx: PageCtx): TaskActions {
   const quote = (t: Task) => `"${taskTitle(t)}"`;
@@ -81,7 +81,7 @@ export function taskActions(ctx: PageCtx): TaskActions {
       box.value = prompt;
       const requeue = t.status === "VERIFYING";
       const again = h("input", { id: "task-requeue", type: "checkbox", checked: requeue });
-      const body = h("div", { class: "stack" }, field("task-prompt", "Prompt", box), requeue ? h("label", { class: "check" }, again, " Run the task again with the new prompt") : null);
+      const body = hc("div", "stack", field("task-prompt", "Prompt", box), requeue ? hc("label", "check", again, " Run the task again with the new prompt") : null);
       const reason = await confirm({ title: `Amend task ${t.ordinal}`, message: `The change creates a new revision of the prompt${on}; the earlier text stays in the task history.`, confirmLabel: "Amend task", details: body });
       if (reason === null) return;
       const next = box.value.trim();
