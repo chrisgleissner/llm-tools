@@ -505,5 +505,3 @@ def test_issue_to_merged_pull_request_through_a_real_controller(gh, state, repo,
     assert git(remote, "show", f"{branch}:runs.txt") == "run\nrun"
     assert len(gh.calls("pr", "create")) == 1 and not gh.calls("pr", "merge")
     assert bridge_publish.git(mission["worktree_path"], "rev-parse", "HEAD").out == git(remote, "rev-parse", f"refs/heads/{branch}")
-
-

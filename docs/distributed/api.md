@@ -332,6 +332,7 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `remote logout` | Exclusion: deletes local remote-client configuration; run locally. |
 | `finish` | Typed `mission.finish`; operate-scoped resource `POST /api/v1/missions/{id}/finish`; the worker checks its native provider state and sends the provider's known exit command. |
 | `doctor` | Typed `worker.doctor`; read-scoped resource `GET /api/v1/workers/{name}/doctor` returns bounded diagnostics without host paths. |
+| `mission pr` | Exclusion: reads the pull request through the local `gh` CLI. |
 | `theme` | Exclusion: previews local terminal colors; no REST operation. |
 | `console` | Exclusion: opens local curses control station; remote web UI is the replacement. |
 | `control` | Exclusion: opens local curses control station; remote web UI is the replacement. |
@@ -430,6 +431,8 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `--background` | Internal controller launch flag; never remote. |
 | `--bundle` | Local `doctor` diagnostic archive written to this host; no remote equivalent. |
 | `--capabilities` | Local `doctor` provider capability matrix from the registry and the evidence files on this host; no remote equivalent. |
+| `--issue`, `--issue-repo` | Local `mission create` input read through the `gh` CLI; no remote equivalent. |
+| `--pr`, `--pr-feedback`, `--pr-feedback-limit`, `--pr-poll-seconds` | Local `mission create` publication policy, as for `--commit` and `--push`; no remote equivalent. |
 | `--colour` | Local terminal rendering for `theme`; no API field. |
 | `--hold` | `task.reject` typed field `hold`. |
 | `--mode` | `mission.create` and `mission.start` typed fields `headless` and `native_tui`, set by the client from the one choice. |
