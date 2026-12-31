@@ -146,8 +146,10 @@ class Walkthrough:
         return any(item.get("name") == self.node.name and item.get("state") == "online" for item in self.coordinator.api.workers())
 
     def mission_events(self) -> bool:
-        return any(str(item.get("mission_id") or item.get("mission") or "") == self.mission_id or self.mission_id in json.dumps(item)
-                   for item in self.coordinator.api.events_after(self.node.name, 0))
+        """True once the coordinator has seen the mission running, not merely created."""
+        events = (item.get("event") or {} for item in self.coordinator.api.events_after(self.node.name, 0))
+        return any(event.get("kind") == "mission-status" and event.get("mission_id") == self.mission_id
+                   and (event.get("data") or {}).get("to") == "RUNNING" for event in events)
 
     def install_wheel(self) -> None:
         assert self.wheel is not None
@@ -181,7 +183,7 @@ class Walkthrough:
                     node.start_mission(self.mission_id)
 
                 self.step("mission", mission)
-                self.step("visible", lambda: self.wait("mission events in the coordinator", self.mission_events, 120))
+                self.step("visible", lambda: self.wait("the running mission in the coordinator", self.mission_events, 120))
         except Exception as exc:  # noqa: BLE001 - the report names the failed step
             error = f"{type(exc).__name__}: {exc}"
         finally:

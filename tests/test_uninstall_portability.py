@@ -436,3 +436,19 @@ def test_windows_uninstall_matches_the_install_guide():
     uninstall_windows = re.search(r"^## Windows\s*$([\s\S]*?)(?=^## |\Z)", uninstall, re.M)[1]
     data_dir = re.search(r"--data-dir\s+([^\s`]+)", install_windows)[1]
     assert data_dir in uninstall_windows
+
+
+def test_uninstall_data_deletes_are_in_their_own_blocks():
+    # Pasting a whole block must never delete data on the way to removing the program.
+    guide = COORDINATOR_UNINSTALL.read_text(encoding="utf-8")
+    deletes = ("--volumes", "rm -rf /var/lib/bridge-coordinator", "Remove-Item -Recurse", "userdel", "rm -f tailscale.env")
+    seen, mixed = 0, []
+    for block in re.findall(r"^```\w*\n(.*?)^```", guide, re.M | re.S):
+        commands = [line for line in block.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        deleting = [line for line in commands if any(mark in line for mark in deletes)]
+        seen += bool(deleting)
+        if deleting and len(deleting) != len(commands):
+            mixed.append(block)
+    assert not mixed, mixed
+    assert seen >= 4  # container, Tailscale, systemd, Windows
+    assert re.search(r"--profile tailscale down\s*$", guide, re.M)

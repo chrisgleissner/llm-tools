@@ -98,7 +98,7 @@ jobs:
           driver-opts: network=host
       - name: Start throw-away local registry
         run: |
-          docker run -d --name dry-run-registry -p 127.0.0.1:5000:5000 registry:2
+          docker run -d --name dry-run-registry -p 127.0.0.1:5000:5000 registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
           for attempt in $(seq 1 30); do
             if curl -fsS http://localhost:5000/v2/ >/dev/null; then
               exit 0

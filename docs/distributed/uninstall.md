@@ -32,17 +32,37 @@ Run these in the folder that holds `compose.yaml`.
 
 ```sh
 docker compose down                      # stops and removes the container and its network; keeps the volume
-docker compose down --volumes            # also removes the data volume (bridge-data): the database, CA and keys are gone
 docker image rm llm-bridge-coordinator:latest    # or the image named in BRIDGE_IMAGE
 rm -f .env                               # only if you created one
 ```
 
-If you started the Tailscale profile, add the profile flags to `down` so its containers
-and volumes are removed too:
+The next command permanently deletes the `bridge-data` volume: the database, the CA,
+the server keys and every backup stored in it.
+
+```sh
+docker compose down --volumes
+```
+
+If you started the Tailscale profile, stop it with the profile flags:
+
+```sh
+docker compose --env-file tailscale.env --profile tailscale down
+```
+
+The next commands permanently delete `bridge-data` and the Tailscale volumes (the
+node's identity and certificates), and `tailscale.env` with its auth key.
 
 ```sh
 docker compose --env-file tailscale.env --profile tailscale down --volumes
 rm -f tailscale.env
+```
+
+If you installed the `llm-bridge-coordinator` command with `install-cli.sh`, remove it
+and its record of the compose folder:
+
+```sh
+sudo rm -f /usr/local/bin/llm-bridge-coordinator /etc/llm-bridge-coordinator/compose-dir
+sudo rmdir /etc/llm-bridge-coordinator
 ```
 
 Check:
@@ -62,10 +82,16 @@ ss -ltn | grep :8443                     # nothing listening
 ```sh
 sudo systemctl disable --now bridge-coordinator
 sudo rm -f /etc/systemd/system/bridge-coordinator.service
+sudo rm -rf /etc/systemd/system/bridge-coordinator.service.d    # drop-ins from `systemctl edit`
 sudo systemctl daemon-reload
 sudo rm -f /usr/local/bin/bridge-coordinator /usr/local/bin/llm-bridge-coordinator
 sudo rm -rf /usr/share/bridge-coordinator
-# Only when you no longer want the data (database, CA, keys, backups in /var/lib/bridge-coordinator):
+```
+
+The next commands permanently delete `/var/lib/bridge-coordinator` (database, CA, keys
+and backups) and the `bridge` user that owns it.
+
+```sh
 sudo rm -rf /var/lib/bridge-coordinator
 sudo userdel bridge
 ```
@@ -92,12 +118,29 @@ in a service with your own tool.
 Stop-Service bridge-coordinator              # only if you registered a service under this name
 sc.exe delete bridge-coordinator             # removes that service registration
 Remove-Item .\bridge-coordinator.exe
-# Only when you no longer want the data (database, CA, keys):
+```
+
+The next command permanently deletes the data directory: database, CA, keys and backups.
+
+```powershell
 Remove-Item -Recurse -Force $env:LOCALAPPDATA\bridge-coordinator
 ```
 
 Check: `Get-NetTCPConnection -LocalPort 8443` reports no listener, and
 `Get-Service bridge-coordinator` reports that the service does not exist.
+
+## Firewall rules
+
+If you added the port 8443 rules from [Network placement](install.md#network-placement),
+remove them. With ufw (use the source range you allowed):
+
+```sh
+sudo ufw delete allow from 192.168.1.0/24 to any port 8443 proto tcp
+sudo ufw delete deny 8443/tcp
+```
+
+With nftables, delete the lines for port 8443 from `/etc/nftables.conf`, then run
+`sudo nft -f /etc/nftables.conf`.
 
 ## After removal
 

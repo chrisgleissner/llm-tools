@@ -48,6 +48,19 @@ def test_a_failed_step_is_timed_and_reported(tmp_path, monkeypatch) -> None:
     assert report["total_seconds"] == round(sum(step["seconds"] for step in report["steps"]), 2)
 
 
+def test_visible_needs_the_mission_to_have_run(tmp_path, monkeypatch) -> None:
+    # A created but never started mission also produces events; only a running one counts.
+    run = walkthrough.Walkthrough(tmp_path / "none", tmp_path, budget=300.0)
+    run.mission_id = "m1"
+    events = [{"worker": "w", "id": 1, "event": {"kind": "mission-created", "mission_id": "m1", "data": {}}}]
+    monkeypatch.setattr(walkthrough.h.Coordinator, "api", property(lambda _self: type("Api", (), {"events_after": lambda *a: events})()))
+    assert not run.mission_events()
+    events.append({"worker": "w", "id": 2, "event": {"kind": "mission-status", "mission_id": "other", "data": {"to": "RUNNING"}}})
+    assert not run.mission_events()
+    events.append({"worker": "w", "id": 3, "event": {"kind": "mission-status", "mission_id": "m1", "data": {"to": "RUNNING"}}})
+    assert run.mission_events()
+
+
 def test_wheel_file_accepts_a_wheel_or_a_directory_with_one(tmp_path) -> None:
     wheel = tmp_path / "a-1.0-py3-none-any.whl"
     wheel.touch()

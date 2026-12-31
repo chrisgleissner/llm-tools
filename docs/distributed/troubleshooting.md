@@ -26,7 +26,7 @@ HTTP 403: an API token lacks the scope required by the requested route. Use a to
 
 ### invalid-credentials
 
-HTTP 401: the supplied username/password is invalid, or the current password supplied for a password change is wrong. Check the credentials and retry.
+HTTP 401: the supplied username/password is invalid. HTTP 403: the current password supplied for a password change is wrong. Check the credentials and retry.
 
 ### invalid-cursor
 

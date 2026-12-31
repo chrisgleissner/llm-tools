@@ -23,6 +23,8 @@ test.describe("workers page", () => {
     await expect(page.getByRole("heading", { name: "No workers enrolled" })).toBeVisible();
     const coordinatorHost = new URL(page.url()).host;
     await expect(page.getByText(`llm-bridge worker enroll --name NAME --coordinator wss://${coordinatorHost}`)).toBeVisible();
+    // One line only: a second line in the paste would be read by `--token-file -` as part of the token.
+    await expect(page.locator('pre[aria-label="Worker enrolment command"]')).not.toContainText("worker run");
     await expect(page.getByRole("link", { name: "Installation and operations guide" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Installation and operations guide" })).toHaveAttribute("href", /operations\.md#worker-service$/);
     await expect(page.getByText("appears in this list with an Online mark")).toBeVisible();
@@ -36,6 +38,7 @@ test.describe("workers page", () => {
     const result = page.getByRole("dialog", { name: "Worker added" });
     await expect(result.locator("#worker-token")).toHaveText(/^[A-Za-z0-9_-]{43}$/);
     await expect(result).toContainText("llm-bridge worker enroll --name build-1");
+    await expect(result.locator("pre.cmd")).not.toContainText("worker run");
     await expect(page.locator(".toast.applied")).toContainText("Worker build-1 added");
     await expectAccessible(page, "worker added dialog");
     // Escape and the close button do not discard a token that is shown once without asking first.

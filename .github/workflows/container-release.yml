@@ -77,10 +77,17 @@ jobs:
           IMAGE: ${{ steps.build.outputs.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign attest --yes --type cyclonedx --predicate container.cdx.json "$IMAGE@$DIGEST"
-      - name: Attach the SBOM to the GitHub release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          files: container.cdx.json
+      - name: Attach the SBOM to the existing GitHub release
+        # Upload only: creating the release is left to release.yml, which checks the tag and version first.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 60); do
+            gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break
+            sleep 30
+          done
+          sha256sum container.cdx.json > container.cdx.json.sha256
+          gh release upload "$GITHUB_REF_NAME" container.cdx.json container.cdx.json.sha256 --clobber
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coordinator-container-cyclonedx-${{ github.ref_name }}

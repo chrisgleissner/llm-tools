@@ -48,8 +48,10 @@ def test_container_release_publishes_the_sbom_with_the_image_and_the_release() -
     # PRD-002: a workflow artifact expires, so the SBOM is attested to the image digest and attached to the release.
     workflow = (ROOT / ".github" / "workflows" / "container-release.yml").read_text()
     assert 'cosign attest --yes --type cyclonedx --predicate container.cdx.json "$IMAGE@$DIGEST"' in workflow
-    assert "softprops/action-gh-release@" in workflow
-    assert "files: container.cdx.json" in workflow
+    # release.yml owns the release: this workflow only uploads to one that exists.
+    assert "softprops/action-gh-release@" not in workflow and "gh release create" not in workflow
+    assert 'gh release upload "$GITHUB_REF_NAME" container.cdx.json container.cdx.json.sha256' in workflow
+    assert "sha256sum container.cdx.json > container.cdx.json.sha256" in workflow
     assert "contents: write" in workflow
 
 
