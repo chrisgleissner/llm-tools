@@ -191,9 +191,10 @@ def test_remote_commands_match_local_semantics_and_are_idempotent(system):
     assert first["result"]["outcome"] == "applied"
     again = _submit(coordinator, cancel)
     assert again["result"] == first["result"]
+    assert again["request_id"] == first["request_id"] != "remote-cancel"  # a replay by the same principal returns the generated id
     with BridgeStore(state / "bridge.sqlite3") as store:
         assert store.get_mission(mission_id)["status"] == "CANCELLED"
-        assert store.db.execute("SELECT COUNT(*) FROM commands WHERE id='remote-cancel'").fetchone()[0] == 1
+        assert store.db.execute("SELECT COUNT(*) FROM commands WHERE id=?", (first["request_id"],)).fetchone()[0] == 1
 
     status, missions = coordinator.request("GET", "/api/v1/missions")
     assert status == 200 and mission_id in json.dumps(missions)

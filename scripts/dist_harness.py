@@ -949,6 +949,12 @@ class Issued:
     attempts: int = 0
     last_status: int = 0
     duplicate_posts: int = 0
+    command_ids: set[str] = field(default_factory=set)  # ids the coordinator generated for this idempotency key (must stay a single one)
+
+    @property
+    def lookup_id(self) -> str:
+        """The coordinator's generated command id once it answered; ``request_id`` is only the client's idempotency key."""
+        return next(iter(self.command_ids)) if len(self.command_ids) == 1 else self.request_id
 
 
 @dataclass
@@ -1005,12 +1011,19 @@ class Ledger:
             return [item for item in self.items.values() if item.marker is not None]
 
 
+def record_command_id(issued: Issued, body: dict[str, Any]) -> None:
+    """Remember the generated id the coordinator returned for the client's idempotency key."""
+    generated = body.get("request_id") if isinstance(body, dict) else None
+    if isinstance(generated, str) and generated:
+        issued.command_ids.add(generated)
+
+
 def submit_until_accepted(api: ApiClient, issued: Issued, request: dict[str, Any], *, wait_ms: int = 0, deadline: float, stop: threading.Event | None = None,
                           pause: float = 0.25) -> tuple[int, dict[str, Any]]:
-    """POST the same request ID until the coordinator accepts it (2xx) or ``deadline`` passes.
+    """POST the same idempotency key until the coordinator accepts it (2xx) or ``deadline`` passes.
 
-    Retrying under the same ID is safe by design: the coordinator answers a repeat with the existing
-    journal entry, so a lost response never turns into a second command.
+    Retrying under the same key from the same API token is safe by design: the coordinator answers a repeat
+    with the existing journal entry and its generated id, so a lost response never turns into a second command.
     """
     status: int = 0
     body: dict[str, Any] = {}
@@ -1020,6 +1033,7 @@ def submit_until_accepted(api: ApiClient, issued: Issued, request: dict[str, Any
         issued.last_status = status
         if status in (200, 202):
             issued.accepted = True
+            record_command_id(issued, body)
             return status, body
         if status in (400, 404, 409, 422, 429):  # a definite refusal: the command was not queued
             return status, body
@@ -1050,11 +1064,11 @@ def verify_exactly_once(ledger: Ledger, api: ApiClient, nodes: dict[str, WorkerN
     while pending:  # at least one pass, so a zero settle time still looks at every command once
         still = []
         for item in pending:
-            status, entry = api.get_command(item.request_id)
+            status, entry = api.get_command(item.lookup_id)
             if status == 200 and entry.get("state") == "done":
-                entries[item.request_id] = entry
+                entries[item.lookup_id] = entry
             elif status == 404:
-                gone.add(item.request_id)
+                gone.add(item.lookup_id)
             else:
                 still.append(item)
         pending = still
@@ -1063,24 +1077,26 @@ def verify_exactly_once(ledger: Ledger, api: ApiClient, nodes: dict[str, WorkerN
         time.sleep(1.0)
     for item in items:
         report.accepted += int(item.accepted)
+        if len(item.command_ids) > 1:
+            report.violations.append(f"{item.request_id}: one idempotency key produced {len(item.command_ids)} command ids {sorted(item.command_ids)} (duplicate submission)")
         node = nodes[item.worker]
         count = node.marker_count(item.marker or "")
-        if item.request_id in gone:
+        if item.lookup_id in gone:
             # The coordinator deletes old finished commands (row cap, read commands included) and old audit rows. The worker database is not
             # pruned, so the effect there is the proof: exactly one marker and exactly one command row. Anything else is a lost command.
-            rows = node.command_status(item.request_id)
+            rows = node.command_status(item.lookup_id)
             if count == 1 and len(rows) == 1:
                 report.pruned_by_retention += 1
             else:
                 report.violations.append(f"{item.request_id}: accepted but missing from the journal (lost): effect present {count} times, {len(rows)} command rows on the worker")
             continue
-        submits = audit.get(item.request_id, 0) if audit is not None else 1
-        if audit is not None and item.accepted and submits != 1 and not (submits == 0 and count == 1 and len(node.command_status(item.request_id)) == 1):
+        submits = audit.get(item.lookup_id, 0) if audit is not None else 1
+        if audit is not None and item.accepted and submits != 1 and not (submits == 0 and count == 1 and len(node.command_status(item.lookup_id)) == 1):
             report.violations.append(f"{item.request_id}: {submits} submit audit entries, expected 1")
-        journal = entries.get(item.request_id)
+        journal = entries.get(item.lookup_id)
         if journal is None:
             # Not done: either never accepted (a transport failure before any journal entry) or still in flight.
-            status, current = api.get_command(item.request_id)
+            status, current = api.get_command(item.lookup_id)
             if item.accepted or status == 200:
                 if status == 404:
                     report.violations.append(f"{item.request_id}: accepted but missing from the journal (lost)")
@@ -1097,7 +1113,7 @@ def verify_exactly_once(ledger: Ledger, api: ApiClient, nodes: dict[str, WorkerN
                 report.violations.append(f"{item.request_id}: reported applied but the task is missing (silent loss)")
             elif count > 1:
                 report.violations.append(f"{item.request_id}: applied {count} times (duplicate)")
-            rows = node.command_status(item.request_id)
+            rows = node.command_status(item.lookup_id)
             if len(rows) != 1:
                 report.violations.append(f"{item.request_id}: {len(rows)} command rows on the worker, expected 1")
         elif outcome == "uncertain":

@@ -218,21 +218,23 @@ def test_command_executed_but_unacknowledged_is_redelivered_and_applied_once(lin
         tasks_before = len(store.list_tasks(link.mission_id))
     link.proxy.stall(UP)  # worker to coordinator: results and acks are held, commands still arrive
     request = CommandRequest("task.add", mission_id=link.mission_id, target="ws", request_id="dup-1", params={"prompt": "added once"})
-    status, _ = link.submit(request)
+    status, posted = link.submit(request)
     assert status in {200, 202}
+    command_id = posted["request_id"]
+    assert command_id != "dup-1" and command_id.startswith("cmd-"), posted
     with link.store() as probe:
-        wait_for(lambda: probe.command_exists("dup-1"), timeout=10, interval=0.02, message="worker never executed the command")
-    assert link.command_state("dup-1") in {"pending", "sent"}  # the coordinator has no result yet
+        wait_for(lambda: probe.command_exists(command_id), timeout=10, interval=0.02, message="worker never executed the command")
+    assert link.command_state(command_id) in {"pending", "sent"}  # the coordinator has no result yet
     accepted = link.proxy.accepted
     link.proxy.reset_all()
     link.proxy.restore()
     wait_for(lambda: link.reconnected_since(accepted), timeout=RECONNECT_BOUND, interval=0.05, message="worker did not reconnect")
-    wait_for(lambda: link.command_state("dup-1") == "done", timeout=10, interval=0.05, message="redelivered command did not complete")
-    assert "dup-1" in link.duplicate_deliveries()  # the worker saw the same request id again and did not run it again
+    wait_for(lambda: link.command_state(command_id) == "done", timeout=10, interval=0.05, message="redelivered command did not complete")
+    assert command_id in link.duplicate_deliveries()  # the worker saw the same request id again and did not run it again
     with link.store() as store:
         assert len(store.list_tasks(link.mission_id)) == tasks_before + 1
-        assert store.db.execute("SELECT COUNT(*) FROM commands WHERE id='dup-1'").fetchone()[0] == 1
-    status, body = link.coordinator.request("GET", "/api/v1/commands/dup-1")
+        assert store.db.execute("SELECT COUNT(*) FROM commands WHERE id=?", (command_id,)).fetchone()[0] == 1
+    status, body = link.coordinator.request("GET", f"/api/v1/commands/{command_id}")
     assert body["result"]["outcome"] == "applied"
 
 
@@ -258,28 +260,33 @@ def test_commands_submitted_while_the_link_flaps_are_applied_exactly_once(link):
         tasks_before = len(store.list_tasks(link.mission_id))
     flapper.start()
     try:
-        def submit(index: int) -> int:
+        def submit(index: int) -> tuple[int, str]:
             request = CommandRequest("task.add", mission_id=link.mission_id, target="ws", request_id=ids[index], params={"prompt": f"flap task {index}"})
-            return link.submit(request, token=tokens[index % len(tokens)])[0]
+            status, body = link.submit(request, token=tokens[index % len(tokens)])
+            return status, str(body.get("request_id"))
 
         with ThreadPoolExecutor(6) as pool:
-            statuses = list(pool.map(submit, range(count)))
+            answers = list(pool.map(submit, range(count)))
+        statuses = [status for status, _ in answers]
         assert set(statuses) <= {200, 202}, statuses
+        generated = [command_id for _, command_id in answers]
+        assert len(set(generated)) == count and not set(generated) & set(ids), "each key must get its own generated id"
         wait_for(lambda: link.proxy.resets >= 8, timeout=20, interval=0.1, message="the link did not flap enough")
     finally:
         stop.set()
         flapper.join(5)
         link.proxy.restore()
-    wait_for(lambda: all(link.command_state(request_id) == "done" for request_id in ids), timeout=40, interval=0.2,
+    wait_for(lambda: all(link.command_state(command_id) == "done" for command_id in generated), timeout=40, interval=0.2,
              message="not every command completed after the link recovered")
     with link.store() as store:
-        stored = [row[0] for row in store.db.execute("SELECT id FROM commands WHERE id LIKE 'flap-%' ORDER BY id")]
-        assert sorted(stored) == sorted(ids)
+        stored = [row[0] for row in store.db.execute("SELECT id FROM commands WHERE id LIKE 'cmd-%' ORDER BY id")]
+        assert set(generated) <= set(stored) and len(stored) == len(set(stored))  # one worker row per generated id
         prompts = [task["prompt"] for task in store.list_tasks(link.mission_id)][tasks_before:]
     assert sorted(prompts) == sorted(f"flap task {index}" for index in range(count)), "a command was applied twice or not at all"
-    for request_id in ids:
-        status, body = link.coordinator.request("GET", f"/api/v1/commands/{request_id}")
-        assert body["result"]["outcome"] == "applied", (request_id, body)
+    for index, command_id in enumerate(generated):
+        # Only the creating principal sees the stored result; an admin who did not create the command gets a projection.
+        status, body = link.coordinator.request("GET", f"/api/v1/commands/{command_id}", token=tokens[index % len(tokens)])
+        assert body["result"]["outcome"] == "applied", (command_id, body)
     print(f"resets={link.proxy.resets} connections={link.proxy.accepted} duplicate deliveries absorbed={len(link.duplicate_deliveries())}")
 
 

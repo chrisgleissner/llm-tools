@@ -1,6 +1,7 @@
 //! HTTP API under `/api/v1`, authentication extractor and WebSocket `/stream`.
 
 use crate::auth::{self, MutationLimiter, RateLimiter};
+use crate::command_view;
 use crate::config::Config;
 use crate::db::{CommandRow, Db, InsertOutcome};
 use crate::hub::{Hub, SendResult};
@@ -2174,7 +2175,7 @@ async fn create_mission_resource(State(st): State<St>, Authed(p, ip): Authed, he
             // usage snapshots say now.
             let key = headers.get("idempotency-key").and_then(|value| value.to_str().ok()).filter(|key| valid_id(key));
             let earlier = match key {
-                Some(key) => st.db.command_get(key)?.filter(|row| row.operation == "mission.create"),
+                Some(key) => st.db.command_get_by_key(&p.actor(), key)?.filter(|row| row.operation == "mission.create"),
                 None => None,
             };
             if let Some(row) = earlier {
@@ -2186,14 +2187,14 @@ async fn create_mission_resource(State(st): State<St>, Authed(p, ip): Authed, he
                     ));
                 }
                 let placement = key
-                    .and_then(|key| st.db.placement_get(key).transpose())
+                    .and_then(|key| st.db.placement_get(&placement_key(&p, key)).transpose())
                     .transpose()?
                     .unwrap_or_else(|| json!({"worker": row.worker, "reason": "placed by an earlier request with this key"}));
                 (row.worker, Some(("placement", placement)))
             } else {
                 let (name, placement) = place_worker(&st, &p, &params).await?;
                 if let Some(key) = key {
-                    st.db.placement_put(key, &placement)?;
+                    st.db.placement_put(&placement_key(&p, key), &placement)?;
                 }
                 (name, Some(("placement", placement)))
             }
@@ -2812,6 +2813,10 @@ async fn worker_resource(st: St, p: Principal, ip: String, request: WorkerResour
         headers,
         body,
     } = request;
+    // `mission` reaches the worker and, joined with `;`, the page cursor filters, so it must be an id.
+    if matches!(action.as_str(), "doctor" | "agents" | "sessions") && q.get("mission").is_some_and(|mission| !valid_id(mission)) {
+        return Err(err(StatusCode::BAD_REQUEST, "invalid-request", "mission must be a mission id"));
+    }
     let mut params = Map::new();
     let mut body_wait_ms = 0;
     let operation = match action.as_str() {
@@ -3214,7 +3219,7 @@ async fn submit_command(
     headers: HeaderMap,
     m: Map<String, Value>,
     extra: Option<(&'static str, Value)>,
-    redact_content: bool,
+    record_view: bool,
 ) -> ApiResult {
     no_extra(&m, &["target", "request", "wait_ms"])?;
     let target = str_field(&m, "target")?;
@@ -3222,6 +3227,9 @@ async fn submit_command(
         return Err(err(StatusCode::BAD_REQUEST, "invalid-request", "request must be a JSON object"));
     };
     let mut request = request.clone();
+    // The client-supplied idempotency key: the `Idempotency-Key` header, else the body's `request_id`. Only a
+    // mutating command uses it (checked below); it is stored per creator and never becomes the command id.
+    let mut client_key: Option<String> = request.get("request_id").and_then(Value::as_str).map(str::to_string);
     if let Some(key) = headers.get("idempotency-key") {
         let key = key
             .to_str()
@@ -3233,7 +3241,7 @@ async fn submit_command(
                 "Idempotency-Key must be 1-128 characters of letters, digits, '.', '_' or '-'",
             ));
         }
-        request.insert("request_id".into(), json!(key));
+        client_key = Some(key.to_string());
     }
     let wait_ms = match m.get("wait_ms") {
         None | Some(Value::Null) => 0,
@@ -3243,14 +3251,16 @@ async fn submit_command(
             .ok_or_else(|| err(StatusCode::BAD_REQUEST, "invalid-request", "wait_ms must be an integer of at most 30000"))?,
     };
     protocol::check_command_request(&request).map_err(|e| err(StatusCode::BAD_REQUEST, e.code, e.message))?;
-    let request_id = request["request_id"].as_str().expect("checked");
-    if !valid_id(request_id) {
+    if !client_key.as_deref().is_some_and(valid_id) {
         return Err(err(
             StatusCode::BAD_REQUEST,
             "invalid-request",
             "request_id must be 1-128 characters of letters, digits, '.', '_' or '-'",
         ));
     }
+    // The command id is generated: it carries nothing derived from the caller or from the client's key.
+    let new_request_id = format!("cmd-{}", auth::random_token());
+    request.insert("request_id".into(), json!(new_request_id));
     if !valid_name(target) || matches!(target, "all" | "local") {
         return Err(err(StatusCode::BAD_REQUEST, "invalid-target", "target must be a worker name"));
     }
@@ -3269,7 +3279,26 @@ async fn submit_command(
     // A read is only useful while its client waits for the answer, so it is not queued for a worker
     // that is offline: it would be replayed, with its large result, long after nobody wants it
     // (DOG-021). Writes are queued as before. An already journaled read keeps its stored answer.
-    if !mutating && !st.hub.online(target) && st.db.command_get(request_id)?.is_none() {
+    // Every operation names the scope it needs (`command_scopes`); an operation the table does not know is refused,
+    // so a new operation cannot be reachable before it has been given a scope.
+    let required = crate::command_scopes::required_scope(operation).ok_or_else(|| {
+        err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported-operation",
+            format!("operation {operation:?} has no declared scope"),
+        )
+    })?;
+    if let Principal::Token { scopes: granted, .. } = &p {
+        if !scopes::grants(granted, required) {
+            return Err(err(
+                StatusCode::FORBIDDEN,
+                "insufficient-scope",
+                format!("operation {operation:?} needs the {required} scope"),
+            ));
+        }
+    }
+    let client_key = if mutating { client_key } else { None };
+    if !mutating && !st.hub.online(target) {
         return Err(err(
             StatusCode::SERVICE_UNAVAILABLE,
             "worker-offline",
@@ -3280,12 +3309,15 @@ async fn submit_command(
     // A new mutating command and its audit entry are stored in one transaction (FIND-004): a failed audit write
     // fails the submission with a 5xx and leaves no command behind.
     let detail = format!(
-        "worker={target} operation={operation} request_id={request_id} mission={}",
+        "worker={target} operation={operation} request_id={new_request_id} mission={}",
         clean(request.get("mission_id").and_then(Value::as_str).unwrap_or(""))
     );
     let actor = p.actor();
     let audit = mutating.then_some((actor.as_str(), "command.submit", detail.as_str(), ip.as_str()));
-    let row = match st.db.command_insert_audited(target, operation, mutating, &request_value, audit)? {
+    let row = match st
+        .db
+        .command_insert_for(target, operation, mutating, &request_value, audit, Some(actor.as_str()), client_key.as_deref())?
+    {
         InsertOutcome::Conflict => {
             return Err(err(
                 StatusCode::CONFLICT,
@@ -3309,10 +3341,13 @@ async fn submit_command(
             payload.entry("params").or_insert_with(|| json!({}));
             payload.entry("mission_id").or_insert(Value::Null);
             // Offline or a full queue is fine: the journal entry is redelivered after the next welcome.
-            let _ = matches!(st.hub.send_command(target, Value::Object(payload), request_id), SendResult::Queued);
+            let _ = matches!(st.hub.send_command(target, Value::Object(payload), &new_request_id), SendResult::Queued);
             row
         }
     };
+    // A replay by the same creator returns the original command, whose id is not the one generated above.
+    let request_id = row.request_id.clone();
+    let request_id = request_id.as_str();
     let mut row = row;
     if wait_ms > 0 && row.state != "done" {
         let deadline = Instant::now() + Duration::from_millis(wait_ms);
@@ -3353,7 +3388,14 @@ async fn submit_command(
         return Ok(response);
     }
     let status = if row.state == "done" { StatusCode::OK } else { StatusCode::ACCEPTED };
-    let mut value = command_response_json(&st, &row, redact_content);
+    // The submitter holds the scope the operation needs (checked above), so a record view gives them the full
+    // record; resources serve the mission content they exist to show.
+    let viewer = command_view::Viewer {
+        principal_id: &actor,
+        admin: false,
+        holds_operation_scope: true,
+    };
+    let mut value = command_response_json(&st, &row, if record_view { CommandView::Record(&viewer) } else { CommandView::Resource });
     if let Some((key, extra)) = extra {
         value[key] = extra;
     }
@@ -3410,22 +3452,35 @@ fn add_next_page_cursor(st: &St, row: &CommandRow, response: &mut Value) {
     result.insert("next_cursor".into(), json!(next_cursor));
 }
 
-/// `redact_content` is true for the generic command record (`/commands`), which must not duplicate mission
-/// content, and false for the mission and worker resources, which serve it to the `read` scope.
-fn command_response_json(st: &St, row: &CommandRow, redact_content: bool) -> Value {
-    let mut value = row.to_json();
-    redact_private_api_fields(&mut value, redact_content);
+/// How a stored command is serialised. Every path that returns a command (POST and GET `/commands`, the replay of
+/// an idempotent request, the mission and worker resources) goes through [`command_response_json`].
+enum CommandView<'a> {
+    /// A mission or worker resource: the caller created the command and asked for its content.
+    Resource,
+    /// The generic command record: the allow-listed projection, or the full redacted record for its creator.
+    Record(&'a command_view::Viewer<'a>),
+}
+
+fn command_response_json(st: &St, row: &CommandRow, view: CommandView) -> Value {
+    let mut value = match view {
+        CommandView::Resource => {
+            let mut value = row.to_json();
+            redact_private_api_fields(&mut value);
+            value
+        }
+        CommandView::Record(viewer) => command_view::command_record(row, row.creator.as_deref(), viewer),
+    };
     value["created_at"] = json!(timestamp(Some(row.created_at)).expect("command timestamps are present"));
     value["updated_at"] = json!(timestamp(Some(row.updated_at)).expect("command timestamps are present"));
-    add_next_page_cursor(st, row, &mut value);
+    if value.get("result").is_some() {
+        add_next_page_cursor(st, row, &mut value);
+    }
     value
 }
 
-/// Command requests and worker results are durable internal records, not public API schemas.
-/// Remove known private fields recursively before exposing them through the generic command
-/// resource. Resource-specific endpoints remain the preferred, explicitly projected interface.
-fn redact_private_api_fields(value: &mut Value, redact_content: bool) {
-    const MISSION_CONTENT_FIELDS: &[&str] = &["cwd", "repo_identity", "objective", "config"];
+/// Worker results served by a resource are not public API schemas: remove fields that name secrets, credentials,
+/// environment variables or terminal content at any depth. The mission content a resource exists to show stays.
+fn redact_private_api_fields(value: &mut Value) {
     const PRIVATE_FIELDS: &[&str] = &[
         "environment",
         "env",
@@ -3456,28 +3511,46 @@ fn redact_private_api_fields(value: &mut Value, redact_content: bool) {
     ];
     match value {
         Value::Object(fields) => {
-            fields.retain(|key, _| {
-                !PRIVATE_FIELDS.iter().any(|private| key.eq_ignore_ascii_case(private))
-                    && !(redact_content && MISSION_CONTENT_FIELDS.iter().any(|private| key.eq_ignore_ascii_case(private)))
-            });
+            fields.retain(|key, _| !PRIVATE_FIELDS.iter().any(|private| key.eq_ignore_ascii_case(private)));
             for child in fields.values_mut() {
-                redact_private_api_fields(child, redact_content);
+                redact_private_api_fields(child);
             }
         }
         Value::Array(values) => {
             for child in values {
-                redact_private_api_fields(child, redact_content);
+                redact_private_api_fields(child);
             }
         }
         _ => {}
     }
 }
 
-async fn get_command(State(st): State<St>, _a: Authed, Path(id): Path<String>) -> ApiResult {
-    match st.db.command_get(&id)? {
-        Some(row) => Ok(json_ok(StatusCode::OK, command_response_json(&st, &row, true))),
-        None => Err(err(StatusCode::NOT_FOUND, "unknown-command", "no such request_id")),
-    }
+/// The meta key of a placement answer: per creator, so another principal's identical key cannot read it.
+fn placement_key(p: &Principal, key: &str) -> String {
+    format!("{}:{key}", p.actor())
+}
+
+async fn get_command(State(st): State<St>, Authed(p, _): Authed, Path(id): Path<String>) -> ApiResult {
+    // An admin reads any command (as the projection); everyone else only the commands they created. Another
+    // principal's command does not exist as far as they can tell.
+    let admin = match &p {
+        Principal::Session { .. } => true,
+        Principal::Token { scopes: granted, .. } => scopes::grants(granted, scopes::ADMIN),
+    };
+    let Some(row) = st.db.command_get_visible(&id, &p.actor(), admin)? else {
+        return Err(err(StatusCode::NOT_FOUND, "unknown-command", "no such request_id"));
+    };
+    let holds_operation_scope = match (&p, crate::command_scopes::required_scope(&row.operation)) {
+        (Principal::Session { .. }, Some(_)) => true,
+        (Principal::Token { scopes: granted, .. }, Some(required)) => scopes::grants(granted, required),
+        (_, None) => false,
+    };
+    let viewer = command_view::Viewer {
+        principal_id: &p.actor(),
+        admin,
+        holds_operation_scope,
+    };
+    Ok(json_ok(StatusCode::OK, command_response_json(&st, &row, CommandView::Record(&viewer))))
 }
 
 struct ResourceCommand {
@@ -4111,7 +4184,7 @@ pub const ROUTES: &[(&str, &[&str], Access, &str)] = &[
     ("/api/v1/missions/{id}/tasks/{n}", &["PATCH"], Access::Authed, "operate"),
     ("/api/v1/missions/{id}/tasks/{n}/verify", &["POST"], Access::Authed, "operate"),
     ("/api/v1/missions/{id}/tasks/{n}/{action}", &["POST"], Access::Authed, "operate"),
-    ("/api/v1/commands", &["POST"], Access::Authed, "operate"),
+    ("/api/v1/commands", &["POST"], Access::Authed, "read"),
     ("/api/v1/commands/{id}", &["GET"], Access::Authed, "read"),
     ("/api/v1/events", &["GET"], Access::Authed, "read"),
     ("/api/v1/stream", &["GET"], Access::Authed, "read"),

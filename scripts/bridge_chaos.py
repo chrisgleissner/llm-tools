@@ -274,7 +274,7 @@ def fault_worker_partition(fabric: Fabric) -> dict[str, Any]:
     expect(mine and all(item["stale"] for item in mine), "missions of a partitioned worker are not marked stale")
     queued = fabric.submit_tasks(20, workers=[name])
     fabric.add_events(name, 600, "during")  # three replication batches produced with no connection
-    states = {item.request_id: fabric.command_state(item.request_id) for item in queued}
+    states = {item.request_id: fabric.command_state(item.lookup_id) for item in queued}
     expect(all(state in ("pending", "sent") for state in states.values()), f"commands for the partitioned worker were not left unfinished: {set(states.values())}")
     other = fabric.submit_tasks(5, workers=["chaos-w2"])  # the healthy worker is unaffected
     accepted_before = proxy.accepted
@@ -302,6 +302,8 @@ def fault_disk_full(fabric: Fabric) -> dict[str, Any]:
         status, body = coordinator.api.timed_submit(name, request)
         issued.last_status = status
         issued.accepted = status in (200, 202)
+        if issued.accepted:
+            h.record_command_id(issued, body)
         statuses[status] = statuses.get(status, 0) + 1
         during.append(issued)
     expect(coordinator.pid is not None and not coordinator.log_has_panic(), "the coordinator crashed when its volume was full")
@@ -440,12 +442,12 @@ def fault_ws_dropped_frames(fabric: Fabric) -> dict[str, Any]:
     first, request = fabric.ledger.add_task_request(name, fabric.missions[name])
     h.submit_until_accepted(fabric.coordinator.api, first, request, deadline=time.monotonic() + 30)
     h.wait_until(lambda: rule.dropped, 10, message="the command frame to be dropped")
-    observed["lost_command_state"] = stuck_for(first.request_id, 3.0)
+    observed["lost_command_state"] = stuck_for(first.lookup_id, 3.0)
     expect(observed["lost_command_state"] in ("pending", "sent"), f"a lost command is {observed['lost_command_state']}, expected pending or sent")
     expect(node.marker_count(first.marker or "") == 0, "the worker applied a command whose frame was dropped")
     # FIND-003: the coordinator sends the command again on the same connection; no reconnect is needed.
     accepted = proxy.accepted
-    h.wait_until(lambda: fabric.command_state(first.request_id) == "done", REDELIVERY_SECONDS, message="the lost command to be re-sent and finish without a reconnect")
+    h.wait_until(lambda: fabric.command_state(first.lookup_id) == "done", REDELIVERY_SECONDS, message="the lost command to be re-sent and finish without a reconnect")
     expect(proxy.accepted == accepted, "the lost command only finished after a reconnect")
     expect(node.marker_count(first.marker or "") == 1, "the re-sent command was not applied exactly once")
     observed["lost_command_resent_without_reconnect"] = True
@@ -456,10 +458,10 @@ def fault_ws_dropped_frames(fabric: Fabric) -> dict[str, Any]:
     h.submit_until_accepted(fabric.coordinator.api, second, request, deadline=time.monotonic() + 30)
     h.wait_until(lambda: rule.dropped, 10, message="the result frame to be dropped")
     h.wait_until(lambda: node.marker_count(second.marker or "") == 1, 10, message="the worker to apply the command")
-    observed["lost_result_state"] = stuck_for(second.request_id, 3.0)
+    observed["lost_result_state"] = stuck_for(second.lookup_id, 3.0)
     expect(observed["lost_result_state"] in ("pending", "sent", "acked"), f"a command with a lost result is {observed['lost_result_state']}")
     accepted = proxy.accepted
-    h.wait_until(lambda: fabric.command_state(second.request_id) == "done", REDELIVERY_SECONDS, message="the command with the lost result to finish without a reconnect")
+    h.wait_until(lambda: fabric.command_state(second.lookup_id) == "done", REDELIVERY_SECONDS, message="the command with the lost result to finish without a reconnect")
     expect(proxy.accepted == accepted, "the command with the lost result only finished after a reconnect")
     expect(node.marker_count(second.marker or "") == 1, "redelivery applied the command a second time")
     observed["lost_result_resolved_without_reconnect"] = True
@@ -612,9 +614,10 @@ def fault_slow_link(fabric: Fabric) -> dict[str, Any]:
             with link_turn:
                 started = time.monotonic()
                 status, body = api.submit(name, request, wait_ms=30_000)  # the coordinator's longest wait; poll the journal after that
+                command_id = body.get("request_id", request["request_id"]) if isinstance(body, dict) else request["request_id"]  # generated id
                 while status == 200 and body.get("state") != "done" and time.monotonic() - started < 120 and not stop.is_set():
                     time.sleep(0.5)
-                    status, body = api.get_command(request["request_id"])
+                    status, body = api.get_command(command_id)
             with lock:
                 big_reads.append({"seconds": round(time.monotonic() - started, 2), "status": status, "state": body.get("state"),
                                   "bytes": len(json.dumps(body.get("result", "")))})

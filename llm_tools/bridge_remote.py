@@ -150,8 +150,9 @@ class Client:
         if status not in {200, 202}:
             raise RemoteError(_api_error(status, body))
         if not isinstance(body, dict) or body.get("state") != "done" or not isinstance(body.get("result"), dict):
+            command_id = body.get("request_id", request.request_id) if isinstance(body, dict) else request.request_id
             raise RemoteError(
-                f"target {target!r} did not answer within {wait:.0f}s; request {request.request_id} stays queued and is "
+                f"target {target!r} did not answer within {wait:.0f}s; request {command_id} stays queued and is "
                 "delivered when the worker reconnects",
                 exit_code=EXIT_UNAVAILABLE,
             )

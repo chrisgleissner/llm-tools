@@ -1418,6 +1418,16 @@ async fn worker_sessions_and_usage_are_readable_through_resource_routes() {
     assert_eq!(bad_station_query.0, 400);
 
     assert_eq!(api.get("/api/v1/workers/w1/sessions?limit=1001").await.0, 400);
+    for resource in ["sessions", "agents", "doctor"] {
+        for mission in ["a%3Blimit%3D1", "a%20b", ""] {
+            let (status, body) = api.get(&format!("/api/v1/workers/w1/{resource}?mission={mission}")).await;
+            assert_eq!(
+                (status, body["error"]["code"].as_str()),
+                (400, Some("invalid-request")),
+                "{resource} {mission:?}"
+            );
+        }
+    }
     env.stop().await;
 }
 

@@ -208,8 +208,10 @@ class Soak:
                 del recent[:-50]
             elif roll < 0.7 and recent:
                 issued, request = rng.choice(recent)  # a client retry after a lost response: must not run twice
-                status, _ = api.timed_submit(issued.worker, request)
+                status, again = api.timed_submit(issued.worker, request)
                 issued.duplicate_posts += 1
+                if status in (200, 202):
+                    h.record_command_id(issued, again)  # a second generated id for the same key fails the exactly-once check
             else:
                 operation = rng.choice(["mission.status", "task.list", "mission.list"])
                 request = self.ledger.read_request(name, None if operation == "mission.list" else mission_id, operation)

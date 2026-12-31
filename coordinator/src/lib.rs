@@ -7,6 +7,8 @@ pub mod auth;
 pub mod backups;
 pub mod certs;
 pub mod client_ip;
+pub mod command_scopes;
+pub mod command_view;
 pub mod config;
 pub mod config_check;
 pub mod cursor;
