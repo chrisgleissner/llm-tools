@@ -295,11 +295,16 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
     if (sig === headSignature) return;
     headSignature = sig;
     const active = document.activeElement as HTMLElement | null;
-    const focused = active && head.contains(active) ? (active.getAttribute("data-action") ?? (active.getAttribute("aria-haspopup") === "menu" ? "menu" : "")) : null;
+    const focused = active && head.contains(active) ? (active.getAttribute("data-action") ?? (active.getAttribute("aria-haspopup") === "menu" ? "menu" : active.tagName === "H1" ? "h1" : null)) : null;
     head.setAttribute("data-entity", `mission:${workerName}/${missionId}`);
     patch(head, buildHeader(m, handlers)); // in place: an open "More mission actions" menu stays
     document.title = `${/^\(\d+\)\s/.exec(document.title)?.[0] ?? ""}${m.name} - LLM Bridge`;
-    if (focused !== null) {
+    // The route change focuses the heading: a redraw keeps it there, so that the next Tab still reaches the first action.
+    if (focused === "h1") {
+      const heading = head.querySelector<HTMLElement>("h1");
+      if (heading) heading.tabIndex = -1;
+      heading?.focus({ preventScroll: true });
+    } else if (focused !== null) {
       const find = (selector: string) => head.querySelector<HTMLElement>(selector);
       const menuTrigger = '[aria-haspopup="menu"]';
       (find(focused === "menu" ? menuTrigger : `[data-action="${focused}"]`) ?? find(`[data-action="${focused === "pause" ? "resume" : "pause"}"]`) ?? find(menuTrigger))?.focus({ preventScroll: true });

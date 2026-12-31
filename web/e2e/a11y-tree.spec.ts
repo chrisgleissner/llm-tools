@@ -77,11 +77,12 @@ test("accessibility tree: Inbox", async ({ page }) => {
   `);
 });
 
-test("accessibility tree: a mission", async ({ page, isMobile }) => {
+test("accessibility tree: a mission", async ({ page }) => {
+  const phone = page.viewportSize()!.width < 600; // firefox-mobile has no `isMobile`
   await mockApp(page, { auth: "in", providerQuestion: true });
   await page.goto(`/missions/alpha/${MISSION.id}`);
   // A phone opens on the Session tab; a desktop shows the session beside the Tasks tab.
-  if (!isMobile) await expect(page.getByRole("main")).toMatchAriaSnapshot(`
+  if (!phone) await expect(page.getByRole("main")).toMatchAriaSnapshot(`
     - main:
       - navigation "Breadcrumb":
         - link "Missions"
@@ -123,7 +124,8 @@ test("accessibility tree: a mission", async ({ page, isMobile }) => {
   `);
 });
 
-test("accessibility tree: answering a question", async ({ page, isMobile }) => {
+test("accessibility tree: answering a question", async ({ page }) => {
+  const phone = page.viewportSize()!.width < 600; // firefox-mobile has no `isMobile`
   await mockApp(page, { auth: "in", providerQuestion: true, terminalScreen: true });
   await page.goto("/");
   await page.getByRole("link", { name: "Answer in Refactor the parser" }).click();
@@ -134,7 +136,7 @@ test("accessibility tree: answering a question", async ({ page, isMobile }) => {
       - paragraph: /.*Take control to answer.*/
       - region "Session":
         - region "Live session":
-          - ${isMobile ? 'button "Take control"' : 'textbox "Message Codex" [disabled]'}
+          - ${phone ? 'button "Take control"' : 'textbox "Message Codex" [disabled]'}
   `);
   await page.getByRole("button", { name: "Take control" }).first().click();
   await expect(page.locator("#terminal-status")).toHaveAttribute("data-mode", "write");

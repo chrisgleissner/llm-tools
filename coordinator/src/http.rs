@@ -3937,6 +3937,16 @@ mod problem_tests {
         ]);
         assert!(fetch_metadata_allowed(&Method::GET, "/app.css", &same_origin_style));
         assert!(fetch_metadata_allowed(&Method::GET, "/api/v1/tokens", &HeaderMap::new()));
+        // A WebSocket handshake: WebKit sends the destination `websocket` (the Fetch standard), Chromium and Firefox send `empty`.
+        for dest in ["websocket", "empty"] {
+            let mut socket = HeaderMap::new();
+            socket.insert("sec-fetch-site", "same-origin".parse().unwrap());
+            socket.insert("sec-fetch-mode", "websocket".parse().unwrap());
+            socket.insert("sec-fetch-dest", dest.parse().unwrap());
+            assert!(fetch_metadata_allowed(&Method::GET, "/api/v1/stream", &socket), "{dest}");
+            socket.insert("sec-fetch-site", "same-site".parse().unwrap());
+            assert!(!fetch_metadata_allowed(&Method::GET, "/api/v1/stream", &socket), "{dest}");
+        }
         let malformed_same_origin = HeaderMap::from_iter([
             ("sec-fetch-site".parse().unwrap(), "same-origin".parse().unwrap()),
             ("sec-fetch-mode".parse().unwrap(), "cors".parse().unwrap()),
@@ -4161,7 +4171,7 @@ fn fetch_metadata_allowed(method: &Method, path: &str, headers: &HeaderMap) -> b
         // Same-origin ES modules use mode=cors and dest=script. Rejecting every
         // destination except `empty` breaks the lazy terminal bundle.
         (Some("cors" | "same-origin"), Some("empty" | "script" | "style" | "font" | "image" | "worker" | "sharedworker")) => true,
-        (Some("websocket"), Some("empty")) => true,
+        (Some("websocket"), Some("empty" | "websocket")) => true,
         (Some("no-cors"), Some("image" | "script" | "style" | "font")) => true,
         (Some("navigate"), Some("document")) => top_level_console_navigation,
         _ => false,

@@ -162,7 +162,8 @@ test("static responses carry the security headers and the app logs no console er
   expect(h["strict-transport-security"]).toBeTruthy();
   // No console errors (including CSP violations) while using the app.
   const problems: string[] = [];
-  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  // WebKit reports the Chromium and Firefox viewport key `interactive-widget` as an error and ignores it.
+  page.on("console", (m) => m.type() === "error" && !m.text().startsWith('Viewport argument key "interactive-widget"') && problems.push(m.text()));
   page.on("pageerror", (e) => problems.push(String(e)));
   await setupViaUi(page, coord);
   await navTo(page, "Diagnostics");
