@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -432,12 +433,75 @@ def test_issue_name_is_qualified_unless_the_repository_is_the_same(tmp_path) -> 
 
 
 def test_result_for_another_head_is_discarded(gh, state, repo, tmp_path, origin) -> None:
-    gh.on("pr view", view("0" * 40, checks=[check("lint", "FAILURE")]))
+    gh.on("pr view", view(git(repo, "rev-parse", "main"), checks=[check("lint", "FAILURE")]))  # GitHub lags behind our push
     gh.on("run view", out="boom")
     with BridgeStore(tmp_path / "b.sqlite3") as store:
         mission_id = _watched(store, repo, tmp_path, pr_feedback=["checks"])
         assert _step(store, mission_id, bridge_github.PullRequestLoop()) == "wait"
         assert len(_tasks(store, mission_id)) == 1 and not store.get_mission(mission_id)["config"].get("pr_watch")
+
+
+def test_closed_pr_holds_instead_of_opening_another(gh, state, repo, tmp_path, origin) -> None:
+    gh.on("pr view", view(state="CLOSED"))
+    with BridgeStore(tmp_path / "b.sqlite3") as store:
+        mission_id = _watched(store, repo, tmp_path, pr_feedback=["checks"])
+        loop = bridge_github.PullRequestLoop()
+        assert bridge_github.ensure_pr(store, store.get_mission(mission_id))
+        store.add_task(mission_id, "feedback")  # a person closes the pull request while this runs
+        _finish_tasks(store, mission_id, tmp_path, "more.txt")
+        assert _step(store, mission_id, loop) == "again"
+        mission = store.get_mission(mission_id)
+        assert mission["status"] == "PAUSED" and mission["config"]["hold_reason"] == "pr-closed"
+    assert len(gh.calls("pr", "create")) == 1
+
+
+def test_a_commit_pushed_by_someone_else_holds_once(gh, state, repo, tmp_path, monkeypatch, origin) -> None:
+    clock = _Clock(monkeypatch)
+    gh.on("pr view", view(checks=[check("lint", "FAILURE")]))
+    with BridgeStore(tmp_path / "b.sqlite3") as store:
+        mission_id = _watched(store, repo, tmp_path, pr_feedback=["checks"])
+        branch = store.get_mission(mission_id)["branch"]
+        other = tmp_path / "other"
+        subprocess.run(["git", "clone", "-q", "-b", branch, str(origin), str(other)], check=True)
+        git(other, "-c", "user.name=o", "-c", "user.email=o@example.invalid", "commit", "-q", "--allow-empty", "-m", "Update branch")
+        git(other, "push", "-q", "origin", branch)
+        loop = bridge_github.PullRequestLoop()
+        assert _step(store, mission_id, loop) == "again"
+        mission = store.get_mission(mission_id)
+        assert mission["status"] == "PAUSED" and mission["config"]["hold_reason"] == "pr-foreign-commit"
+        assert f"pull --no-rebase origin {branch}" in mission["config"]["hold_detail"]
+        store.set_mission_status(mission_id, "RUNNING")
+        store.set_mission_config_values(mission_id, {"hold_reason": "", "hold_detail": ""}, event_kind="mission-hold-released")
+        for _ in range(3):
+            clock.now += 301
+            assert _step(store, mission_id, loop) == "wait"
+        assert len(_kinds(store, mission_id, "pr-foreign-head")) == 1 and len(_tasks(store, mission_id)) == 1
+
+
+def test_a_failed_read_after_new_commits_is_retried_before_holding(gh, state, repo, tmp_path, monkeypatch, origin) -> None:
+    clock = _Clock(monkeypatch)
+    down = {"code": 1, "err": "HTTP 502"}
+    gh.on("pr view", down, view(), down)
+    with BridgeStore(tmp_path / "b.sqlite3") as store:
+        mission_id = _watched(store, repo, tmp_path)
+        loop = bridge_github.PullRequestLoop()
+        assert bridge_github.ensure_pr(store, store.get_mission(mission_id))
+
+        def follow_up(name: str) -> None:
+            store.add_task(mission_id, name)
+            _finish_tasks(store, mission_id, tmp_path, name)
+
+        follow_up("one.txt")
+        assert _step(store, mission_id, loop) == "wait" and _step(store, mission_id, loop) == "wait"
+        assert len(gh.calls("pr", "view")) == 1  # not again before the delay
+        clock.now += 61
+        assert _step(store, mission_id, loop) == "complete"
+        follow_up("two.txt")
+        for _ in range(2):
+            assert _step(store, mission_id, loop) == "wait"
+            clock.now += 61
+        assert _step(store, mission_id, loop) == "again"
+        assert store.get_mission(mission_id)["config"]["hold_reason"] == "pr-failed"
 
 
 def test_cancelled_and_stale_checks_are_not_passed() -> None:

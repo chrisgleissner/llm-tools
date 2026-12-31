@@ -51,6 +51,9 @@ CHECK_ERROR_REPEAT_SECONDS = 3600
 HOLD_PR_FAILED = "pr-failed"
 HOLD_FEEDBACK_LIMIT = "pr-feedback-limit"
 HOLD_CHECKS_FAILING = "pr-checks-failing"
+HOLD_PR_CLOSED = "pr-closed"
+HOLD_FOREIGN_COMMIT = "pr-foreign-commit"
+HEAD_READ_ATTEMPTS = 3  # reads of the pull request after new commits, MIN_POLL_SECONDS apart, before holding
 _FAILED_CONCLUSIONS = frozenset({"FAILURE", "TIMED_OUT", "STARTUP_FAILURE"})
 _OTHER_CONCLUSIONS = ("CANCELLED", "ACTION_REQUIRED", "STALE")  # neither passed nor a reason for a task
 
@@ -519,6 +522,8 @@ class PullRequestLoop:
         # Kept in memory only, so a look that changes nothing writes nothing; a restart looks at once.
         self._checked: int | None = None
         self._reported: tuple[str, int] | None = None  # last recorded read failure and when
+        self._head_failures = 0
+        self._head_retry_at = 0
 
     def in_flight(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
@@ -561,13 +566,27 @@ class PullRequestLoop:
         head = bridge_publish.git(bridge_publish.work_tree(mission), "rev-parse", "HEAD").out if saved else ""
         if saved and saved.get("sha") != head:
             # Follow-up work: a pull request that was merged or closed meanwhile cannot take it.
+            if common.now_epoch() < self._head_retry_at:
+                return "wait"
             try:
                 state = view_pr(saved)["state"]
             except GithubError as exc:
+                self._head_failures += 1
+                if self._head_failures < HEAD_READ_ATTEMPTS:
+                    self._head_retry_at = common.now_epoch() + MIN_POLL_SECONDS
+                    store.record_runtime_event(mission_id, "pr-check-failed", {"reason": str(exc)[:500]})
+                    return "wait"
+                self._head_failures, self._head_retry_at = 0, 0
                 store.record_runtime_event(mission_id, "pr-failed", {"reason": str(exc)[:500]})
                 bridge_publish.hold_mission(store, mission_id, HOLD_PR_FAILED, str(exc))
                 return "again"
-            if state != "OPEN":
+            self._head_failures, self._head_retry_at = 0, 0
+            if state == "CLOSED":
+                store.record_runtime_event(mission_id, "pr-closed", {"url": saved["url"], "state": state})
+                bridge_publish.hold_mission(store, mission_id, HOLD_PR_CLOSED, (
+                    f"{saved['url']} was closed without merging and the mission has new commits; reopen it and resume, or stop the mission"))
+                return "again"
+            if state == "MERGED":
                 store.set_mission_config_values(mission_id, {"pr": None, "pr_watch": {}}, event_kind="pr-updated")
                 self._thread, self._checked, saved = None, None, None
                 mission = store.get_mission(mission_id)
@@ -600,6 +619,22 @@ class PullRequestLoop:
             self._start(saved, kinds, set(watch.get("shas") or []), set(watch.get("comments") or []))
         return "wait"
 
+    def _other_head(self, store: Any, mission_id: str, pr: dict[str, Any], watch: dict[str, Any], head: str) -> str:
+        """The pull request's head is not the commit Bridge pushed: an older one (GitHub lags) or someone else's."""
+        cwd = bridge_publish.work_tree(store.get_mission(mission_id))
+        if not head or head == watch.get("foreign") or bridge_publish.git(cwd, "merge-base", "--is-ancestor", head, pr["sha"]).code == 0:
+            return "wait"
+        branch = bridge_publish._repo_state(cwd)[0]
+        target = bridge_publish.push_target(cwd, branch) if branch else ""
+        remote = "origin" if isinstance(target, str) else target[0]
+        store.set_mission_config_values(mission_id, {"pr_watch": {**watch, "foreign": head}}, event_kind="pr-updated")
+        store.record_runtime_event(mission_id, "pr-foreign-head", {"url": pr["url"], "head": head})
+        self._checked = None
+        bridge_publish.hold_mission(store, mission_id, HOLD_FOREIGN_COMMIT, (
+            f"{pr['url']} has commit {head[:10]} that Bridge did not push, so its checks and reviews are not read; "
+            f"run git -C {cwd} pull --no-rebase {remote} {pr['branch']} and resume, or stop the mission"))
+        return "again"
+
     def _apply(self, store: Any, mission_id: str, pr: dict[str, Any], watch: dict[str, Any]) -> str:
         now = self._checked = common.now_epoch()
         result = self._result
@@ -609,10 +644,9 @@ class PullRequestLoop:
                 self._reported = (reason, now)
                 store.record_runtime_event(mission_id, "pr-check-failed", {"reason": reason})
             return "wait"
-        before = None
         if result["state"] == "OPEN" and result["head"] != pr["sha"]:
-            return "wait"  # GitHub has not caught up with the push, or someone else pushed: this result is not about our commit
-        before = dict(watch) if before is None else before
+            return self._other_head(store, mission_id, pr, watch, result["head"])  # not a result about our commit
+        before = dict(watch)
         watch.update(state=result["state"], checks=result["checks"], head=result["head"])
         limit = int(store.get_mission(mission_id)["config"].get("pr_feedback_limit") or DEFAULT_FEEDBACK_LIMIT)
         if result["ignored"]:
