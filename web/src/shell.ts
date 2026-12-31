@@ -6,7 +6,6 @@ import { capacityChips } from "./capacity";
 import { absTime, h } from "./dom";
 import { icon, type IconName } from "./icons";
 import { menu, type MenuItem } from "./menu";
-import type { PaletteAction } from "./palette";
 import type { DerivedState } from "./state";
 import { attentionCount, attentionGaps, hasStatus, loadStatuses, onDetails } from "./rows";
 import { missionState, store, subscribe } from "./store";
@@ -233,30 +232,12 @@ async function openPaletteLazy(): Promise<void> {
   document.addEventListener("keydown", grab, true);
   try {
     const { openPalette } = await import("./palette");
-    openPalette({ go: hooks.go, actions: paletteActions }, typed);
+    const { go, signOut } = live.hooks;
+    openPalette({ go, signOut, nav: NAV, theme: cycleTheme, density: toggleDensity, help: shortcutDialog, ask: canNotify() && notifyState() === "default" ? live.asks : undefined }, typed);
   } finally {
     document.removeEventListener("keydown", grab, true);
     palettePending = false;
   }
-}
-
-function paletteActions(): PaletteAction[] {
-  if (!live) return [];
-  const { hooks } = live;
-  const hint = (path: string): string => `g ${NAV.find((n) => n.path === path)?.key ?? ""}`.trim();
-  const out: PaletteAction[] = NAV.map((n) => ({ title: `Go to ${n.label}`, hint: hint(n.path), run: () => hooks.go(n.path) }));
-  const pause = mainEl()?.querySelector<HTMLElement>('[data-action="pause"]:not(:disabled)');
-  if (pause) out.push({ title: "Pause the open mission", hint: "p", run: () => pause.click() });
-  out.push(
-    { title: "Go to Diagnostics", run: () => hooks.go("/diagnostics") },
-    { title: "Go to Account", run: () => hooks.go("/account") },
-    { title: "Toggle theme", hint: "t", run: () => void cycleTheme() },
-    { title: "Toggle density", run: () => void toggleDensity() },
-    { title: "Keyboard shortcuts", hint: "?", run: shortcutDialog },
-  );
-  if (canNotify() && notifyState() === "default") out.push({ title: "Turn on browser notifications", run: live.asks });
-  out.push({ title: "Sign out", run: hooks.signOut });
-  return out;
 }
 
 /** While a text field has focus `body[data-typing]` is set, so a phone's bottom bar gives its height to the half of the screen the keyboard leaves. */

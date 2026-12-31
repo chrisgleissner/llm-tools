@@ -15,7 +15,30 @@ export interface PaletteAction {
 
 export interface PaletteContext {
   go(path: string): void;
-  actions(): PaletteAction[];
+  signOut(): void;
+  nav: ReadonlyArray<{ path: string; label: string; key: string }>;
+  theme(): void;
+  density(): void;
+  help(): void;
+  /** Set only while the browser can still be asked for notification permission. */
+  ask: (() => void) | undefined;
+}
+
+function pageActions(ctx: PaletteContext): PaletteAction[] {
+  const to = (path: string) => () => ctx.go(path);
+  const out: PaletteAction[] = ctx.nav.map((n) => ({ title: `Go to ${n.label}`, hint: `g ${n.key}`, run: to(n.path) }));
+  const pause = document.querySelector<HTMLElement>('#main [data-action="pause"]:not(:disabled)');
+  if (pause) out.push({ title: "Pause the open mission", hint: "p", run: () => pause.click() });
+  out.push(
+    { title: "Go to Diagnostics", run: to("/diagnostics") },
+    { title: "Go to Account", run: to("/account") },
+    { title: "Toggle theme", hint: "t", run: ctx.theme },
+    { title: "Toggle density", run: ctx.density },
+    { title: "Keyboard shortcuts", hint: "?", run: ctx.help },
+  );
+  if (ctx.ask) out.push({ title: "Turn on browser notifications", run: ctx.ask });
+  out.push({ title: "Sign out", run: ctx.signOut });
+  return out;
 }
 
 interface Entry {
@@ -61,7 +84,7 @@ export function openPalette(ctx: PaletteContext, initial = ""): void {
 
   const render = (): void => {
     const q = input.value.trim();
-    const actions: Entry[] = ctx.actions().map((a) => ({ kind: "Action", title: a.title, detail: a.hint ?? "", more: "", run: a.run }));
+    const actions: Entry[] = pageActions(ctx).map((a) => ({ kind: "Action", title: a.title, detail: a.hint ?? "", more: "", run: a.run }));
     const missions: Entry[] = store.missions.map((m) => ({
       kind: "Mission",
       title: m.mission.name,
