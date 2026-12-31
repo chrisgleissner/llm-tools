@@ -34,10 +34,11 @@ test("WUX-006: a mission on an offline worker shows the offline notice and no 'N
   const beta = MISSIONS.find((m) => m.worker === "beta")!.mission;
   await page.goto(`/missions/beta/${beta.id}`);
   await expect(page.getByRole("heading", { level: 1, name: beta.name })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Take control" }), "no control of a terminal that is not connected").toBeDisabled();
+  await page.getByRole("tab", { name: /^Tasks/ }).click(); // a phone opens on the Session tab
   await expect(page.getByText("The worker is offline, so tasks cannot be loaded.")).toBeVisible();
   await expect(page.getByText("No tasks match")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Clear search and filters" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Take control" }), "no control of a terminal that is not connected").toBeDisabled();
 });
 
 test("WUX-009: the tab title of a mission page is the mission name, not its id", async ({ page }) => {

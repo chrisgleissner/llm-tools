@@ -77,10 +77,11 @@ test("accessibility tree: Inbox", async ({ page }) => {
   `);
 });
 
-test("accessibility tree: a mission", async ({ page }) => {
+test("accessibility tree: a mission", async ({ page, isMobile }) => {
   await mockApp(page, { auth: "in", providerQuestion: true });
   await page.goto(`/missions/alpha/${MISSION.id}`);
-  await expect(page.getByRole("main")).toMatchAriaSnapshot(`
+  // A phone opens on the Session tab; a desktop shows the session beside the Tasks tab.
+  if (!isMobile) await expect(page.getByRole("main")).toMatchAriaSnapshot(`
     - main:
       - navigation "Breadcrumb":
         - link "Missions"
@@ -102,19 +103,38 @@ test("accessibility tree: a mission", async ({ page }) => {
         - heading "Tasks" [level=2]
         - list "Open tasks"
   `);
+  else await expect(page.getByRole("main")).toMatchAriaSnapshot(`
+    - main:
+      - navigation "Breadcrumb":
+        - link "Missions"
+      - heading "Refactor the parser" [level=1]
+      - group "Mission actions":
+        - button "Take control"
+        - button "Pause"
+        - button "Stop"
+      - tablist "Mission views":
+        - tab "Session" [selected]
+        - tab /Tasks/
+        - tab "Activity"
+      - region "Session":
+        - region "Live session":
+          - status
+          - button "Take control"
+  `);
 });
 
-test("accessibility tree: answering a question", async ({ page }) => {
+test("accessibility tree: answering a question", async ({ page, isMobile }) => {
   await mockApp(page, { auth: "in", providerQuestion: true, terminalScreen: true });
   await page.goto("/");
   await page.getByRole("link", { name: "Answer in Refactor the parser" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Refactor the parser" })).toBeVisible();
+  // A phone has no message field until the operator has control.
   await expect(page.getByRole("main")).toMatchAriaSnapshot(`
     - main:
       - paragraph: /.*Take control to answer.*/
       - region "Session":
         - region "Live session":
-          - textbox "Message Codex" [disabled]
+          - ${isMobile ? 'button "Take control"' : 'textbox "Message Codex" [disabled]'}
   `);
   await page.getByRole("button", { name: "Take control" }).first().click();
   await expect(page.locator("#terminal-status")).toHaveAttribute("data-mode", "write");
