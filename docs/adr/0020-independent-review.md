@@ -8,7 +8,7 @@ Status: Accepted
 
 ## Context
 
-The maintainer gave this instruction on 2026-12-31. The Decision section repeats it. The project already asked for a reviewer that is not the implementing model, once per release (D45).
+The maintainer gave this instruction on 2026-12-31. The Decision section repeats it.
 
 ## Decision
 
@@ -20,7 +20,7 @@ The maintainer gave this instruction on 2026-12-31. The Decision section repeats
 
 ## Consequences
 
-- The review of a release under D45 does not replace the review of a single change.
+- A finished change can wait for its reviewer.
 
 Not met yet:
 
@@ -35,4 +35,4 @@ No test checks this. The pull request template has a line for the verdict. It de
 
 - [Pull request template](../../.github/pull_request_template.md)
 - [Review findings](../distributed/review-findings.md)
-- [DECISIONS](../distributed/DECISIONS.md), D45, D48
+- [DECISIONS](../distributed/DECISIONS.md), D48

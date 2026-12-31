@@ -15,6 +15,7 @@ Prompts, provider output and usage data can hold secrets. `docs/distributed/safe
 - The Python tools listen on no network port. The usage sampler uses a Unix socket for its own user only. Workers connect outwards.
 - There is no telemetry.
 - The tools connect only to provider quota and sign-in services, to a coordinator the operator enrolled with, and to other destinations the operator configured.
+- The worker and the remote client connect to a coordinator only over TLS and check its certificate and host name. An address without TLS is refused. No option turns the checks off.
 - State, cache and log files are readable by the operator only.
 - Credentials are not written to logs, events or diagnostic files. The provider CLI keeps its own sign-in.
 
@@ -29,12 +30,13 @@ Not met yet:
 
 ## How it is checked
 
-`tests/test_safe_defaults.py` searches the package for network listeners and for unknown host names in URLs, and checks file permissions. A host name that is put together at run time is not found. `tests/test_bridge_bundle.py` covers the redaction of the diagnostic bundle. Secrets in new log lines depend on review.
+`tests/test_safe_defaults.py` searches the package for network listeners and for unknown host names in URLs, and checks file permissions, the certificate checks and the refusal of addresses without TLS. A host name that is put together at run time is not found. `tests/test_bridge_bundle.py` covers the redaction of the diagnostic bundle. Secrets in new log lines depend on review.
 
 ## Links
 
 - [Safe defaults](../distributed/safe-defaults.md)
 - [Safe defaults test](../../tests/test_safe_defaults.py)
 - [README](../../README.md), "Privacy and safety"
+- [Worker TLS settings](../../llm_tools/bridge_worker.py), `tls_context`
 - [Usage service](../../llm_tools/usage_service.py)
 - [DECISIONS](../distributed/DECISIONS.md), D4, D6, D57

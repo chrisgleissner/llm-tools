@@ -25,7 +25,7 @@ The operator runs other tmux sessions and provider CLIs on the same machine. The
 
 Not met yet:
 
-- When a forced stop happens before the new process is recorded, the controller ends its own child by number only, without comparing the start time.
+- When recording a new child process fails or a forced stop comes first, the program ends this child by number only, without comparing the start time. The places are `_record_process` in `bridge_runtime.py`, `_record_spawned_process` in `scheduler.py` and the terminal capture in `common.py`.
 
 ## How it is checked
 

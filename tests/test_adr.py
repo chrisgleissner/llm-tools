@@ -1,9 +1,8 @@
 """The decision records in docs/adr: numbering, format, overview, agent files and the interface check.
 
-Every check also runs on a damaged copy, which shows that it can fail. The interface check fails only
-once record 0018 is accepted; until then new elements are reported as a skip. To write the baseline
-from the current code while 0018 is Proposed:
-``UPDATE_INTERFACE_BASELINE=1 python -m pytest tests/test_adr.py -k new_interface_elements``.
+Every check also runs on a damaged copy, which shows that it can fail. Until the interface baseline is
+on ``main`` it can be written from the current code:
+``UPDATE_INTERFACE_BASELINE=1 python -m pytest tests/test_adr.py -k interface_elements_change``.
 """
 
 from __future__ import annotations
@@ -11,8 +10,10 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -140,6 +141,8 @@ def test_the_overview_check_can_fail(copy: Path, damage: Callable[[Path], None])
     ("AGENTS.md", "## Decisions that bind every change", "## Notes"),
     ("AGENTS.md", "# AGENTS.md\n", "# AGENTS.md\n" + "filler\n" * 5000),
     ("AGENTS.md", "subagents included", "if convenient"),
+    ("AGENTS.md", "Proposed records are treated the same way", "Proposed records are advice"),
+    ("AGENTS.md", "needs an independent review with PASS or BLOCK", "may get a review"),
     ("CLAUDE.md", "@AGENTS.md", "`@AGENTS.md`"),
     ("CLAUDE.md", "@docs/adr/0001-", "@docs/adr/0001x-"),
     ("GEMINI.md", "@./docs/adr/README.md", "docs/adr/README.md"),
@@ -147,7 +150,7 @@ def test_the_overview_check_can_fail(copy: Path, damage: Callable[[Path], None])
     ("CONTRIBUTING.md", "docs/adr/README.md#check-a-change", "docs/adr/README.md"),
     (".github/pull_request_template.md", "docs/adr/README.md#check-a-change", "docs"),
     ("README.md", "docs/adr/README.md", "docs/README.md"),
-], ids=["agents-section", "agents-too-late", "agents-subagents", "claude-code-span", "claude-dead-import", "gemini", "copilot", "contributing", "template", "readme"])
+], ids=["agents-section", "agents-too-late", "agents-subagents", "agents-proposed", "agents-review", "claude-code-span", "claude-dead-import", "gemini", "copilot", "contributing", "template", "readme"])
 def test_the_agent_file_check_can_fail(copy: Path, name: str, old: str, new: str) -> None:
     path = copy / name
     if name == ".github/copilot-instructions.md":  # the file links the records twice
@@ -160,15 +163,13 @@ def test_the_agent_file_check_can_fail(copy: Path, name: str, old: str, new: str
 
 # The interface check (record 0018) -------------------------------------------------------------
 
-def test_new_interface_elements_have_an_accepted_record(tmp_path: Path) -> None:
+def test_interface_elements_change_only_with_an_accepted_record(tmp_path: Path) -> None:
     elements = adr.interface_elements(tmp_path / "state")
     if os.environ.get("UPDATE_INTERFACE_BASELINE") == "1":
-        adr.write_baseline(elements, adr.ADR)
-    missing = adr.uncovered(elements, adr.ADR)
-    message = f"{len(missing)} interface element(s) without an accepted record (docs/adr/README.md): " + ", ".join(missing)
-    if missing and not adr.gate_is_active(adr.ADR):
-        pytest.skip(f"record 0018 is not accepted yet; {message}")
-    assert not missing, message
+        adr.write_baseline(elements, adr.ADR, published=adr.baseline_is_published(adr.ROOT))
+    assert (adr.uncovered(elements, adr.ADR), adr.disappeared(elements, adr.ADR)) == ([], []), (
+        "interface elements that are new or gone without an accepted record (docs/adr/README.md)"
+    )
 
 
 def test_the_baseline_matches_the_checksum_in_its_record() -> None:
@@ -185,41 +186,81 @@ def test_the_inventory_finds_every_kind_of_element(tmp_path: Path) -> None:
     } <= elements
 
 
-def _set_gate(folder: Path, status: str) -> None:
-    set_header(adr.gate_record(folder).path, "Status", status)
+def add_record(folder: Path, line: str, status: str) -> Path:
+    number = int(last(folder).name[:4]) + 1
+    text = (folder / "_TEMPLATE.md").read_text(encoding="utf-8").replace("# NNNN.", f"# {number:04d}.")
+    path = folder / f"{number:04d}-invented.md"
+    path.write_text(text.replace("## Decision\n", f"## Decision\n\n{line}\n"), encoding="utf-8")
+    set_header(path, "Topic", "Project")
+    set_header(path, "Status", status)
+    return path
 
 
-def test_a_new_element_is_reported_until_an_accepted_record_covers_it(copy: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize(("status", "enough"), [("Proposed", False), ("Rejected", False), ("Superseded by 0001", False), ("Accepted", True)])
+def test_a_new_element_fails_until_an_accepted_record_covers_it(copy: Path, status: str, enough: bool) -> None:
     folder = copy / "docs" / "adr"
     new = "command llm-bridge invented"
-    current = adr.interface_elements(tmp_path / "state")
-    _set_gate(folder, "Proposed")
-    adr.write_baseline(current, folder)
-    assert not adr.gate_is_active(folder)
-    _set_gate(folder, "Accepted")
-    assert adr.gate_is_active(folder)
+    current = adr.baseline_elements(folder)
     assert adr.uncovered(current, folder) == []
     assert adr.uncovered(current | {new}, folder) == [new]
-
-    number = int(last(folder).name[:4]) + 1
-    record = folder / f"{number:04d}-invented.md"
-    text = (folder / "_TEMPLATE.md").read_text(encoding="utf-8")
-    text = text.replace("# NNNN.", f"# {number:04d}.").replace("Topic: Direction | Architecture | Safety | Project", "Topic: Project")
-    text = text.replace("    - Covers: `command llm-bridge example`", f"- Covers: `{new}`")
-    header = "Status: Proposed | Accepted | Rejected | Superseded by NNNN"
-    for status, missing in (("Proposed", [new]), ("Rejected", [new]), ("Accepted", [])):
-        record.write_text(text.replace(header, f"Status: {status}"), encoding="utf-8")
-        assert adr.uncovered(current | {new}, folder) == missing, status
+    add_record(folder, f"- Covers: `{new}`", status)
+    assert adr.uncovered(current | {new}, folder) == ([] if enough else [new])
 
 
-def test_the_baseline_is_fixed_after_acceptance(copy: Path) -> None:
+@pytest.mark.parametrize(("status", "enough"), [("Proposed", False), ("Accepted", True)])
+def test_a_missing_element_fails_until_an_accepted_record_removes_it(copy: Path, status: str, enough: bool) -> None:
     folder = copy / "docs" / "adr"
-    _set_gate(folder, "Proposed")
-    adr.write_baseline({"command a"}, folder)
+    gone = "setting bridge.theme"
+    current = adr.baseline_elements(folder) - {gone}
+    assert adr.disappeared(current, folder) == [gone]
+    add_record(folder, f"- Removes: `{gone}`", status)
+    assert adr.disappeared(current, folder) == ([] if enough else [gone])
+
+
+def test_an_older_record_cannot_cover_an_element(copy: Path) -> None:
+    folder = copy / "docs" / "adr"
+    new = "command llm-bridge invented"
+    replace(first(folder), "## Decision\n", f"## Decision\n\n- Covers: `{new}`\n")
+    set_header(first(folder), "Status", "Accepted")
+    assert adr.uncovered(adr.baseline_elements(folder) | {new}, folder) == [new]
+    gate = adr.gate_record(folder).number
+    assert f"{first(folder).name}: only a record after {gate} may cover or remove interface elements" in adr.format_problems(folder)
+
+
+@pytest.mark.parametrize("value", [None, ("theme",)], ids=["renamed", "not-a-set"])
+def test_the_key_set_check_can_fail(value: object) -> None:
+    from llm_tools import bridge_templates, config
+
+    names = {name: item for name, item in vars(config).items() if name != "_BRIDGE_KEYS"}
+    if value is not None:
+        names["_BRIDGE_KEYS"] = value
+    problems = adr.key_set_problems({"config": SimpleNamespace(**names), "bridge_templates": bridge_templates})
+    assert problems == ["config._BRIDGE_KEYS is missing or not a set: the interface inventory reads it"]
+
+
+def test_the_baseline_is_fixed_once_it_is_on_main(copy: Path) -> None:
+    folder = copy / "docs" / "adr"
+    adr.write_baseline({"command a"}, folder, published=False)
     assert adr.baseline_problems(folder) == []
-    _set_gate(folder, "Accepted")
-    with pytest.raises(PermissionError, match="the baseline is fixed"):
-        adr.write_baseline({"command a", "command b"}, folder)
+    with pytest.raises(PermissionError, match="on main and fixed"):
+        adr.write_baseline({"command a", "command b"}, folder, published=True)
     with (folder / adr.BASELINE).open("a", encoding="utf-8") as stream:
         stream.write("command b\n")
     assert adr.baseline_problems(folder)
+
+
+def test_the_baseline_counts_as_published_when_main_has_it_or_is_unknown(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    assert adr.baseline_is_published(tmp_path)
+    git("commit", "-q", "--allow-empty", "-m", "empty")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert not adr.baseline_is_published(tmp_path)
+    (tmp_path / "docs" / "adr").mkdir(parents=True)
+    (tmp_path / "docs" / "adr" / adr.BASELINE).write_text("command a\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "baseline")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert adr.baseline_is_published(tmp_path)

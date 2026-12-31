@@ -12,9 +12,10 @@ What made a decision necessary, and the reason for it. If the reason is not know
 
 ## Decision
 
-What applies. For new interface elements, one line each:
+What applies. For new and removed interface elements (0018), one line each:
 
     - Covers: `command llm-bridge example`
+    - Removes: `option llm-bridge example --old`
 
 ## Consequences
 

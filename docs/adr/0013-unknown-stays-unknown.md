@@ -24,7 +24,7 @@ The operator plans paid work with these figures. Provider CLIs change their outp
 
 Not met yet:
 
-- None found.
+- When the Copilot plan is unknown, the billing fallback assumes the Pro allowance of 300 requests and shows the resulting percentage with the source `github billing`. The output does not say that the allowance was assumed (`_copilot_monthly_allowance_for_plan` in `llm_tools/common.py`).
 
 ## How it is checked
 
@@ -34,6 +34,7 @@ Not met yet:
 
 - [AGENTS.md](../../AGENTS.md), "Hard invariants" and "Scheduler invariants"
 - [Capacity model](../../llm_tools/capacity.py)
+- [Copilot billing fallback](../../llm_tools/common.py)
 - [Usage documentation](../llm-usage.md)
 - [Capability matrix code](../../llm_tools/bridge_capabilities.py)
 - [Provider parser tests](../../tests/test_provider_parsers.py)

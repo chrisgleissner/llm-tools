@@ -5,7 +5,7 @@
 Read all records in [`docs/adr/`](docs/adr/README.md) before you propose, write or review a change. This applies to every language model, subagents included; whoever starts a subagent passes this rule on.
 
 * If a change conflicts with a record, stop, name the record and ask the maintainer. Do not work around it, and do not change a record to fit the change.
-* Treat Proposed records like accepted ones until the maintainer decides. Only the maintainer accepts, rejects or supersedes a record.
+* Proposed records are treated the same way until the maintainer decides. Only the maintainer accepts, rejects or supersedes a record.
 * Answer the questions in ["Check a change"](docs/adr/README.md#check-a-change) for every change.
 * A change that touches a record needs an independent review with PASS or BLOCK before it is merged or reported as done.
 * If this file and an accepted record disagree, the record applies. Report the difference.

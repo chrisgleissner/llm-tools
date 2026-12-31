@@ -25,12 +25,19 @@ The maintainer gave this instruction on 2026-12-31: "Every important decision of
 
 Not met yet:
 
-- The records other than this one and 0020 wait for the maintainer's decision.
-- Codex reads only the first 32 KiB of its instruction files by default, and `AGENTS.md` is longer. The section about the records is therefore near the top.
+- The records other than 0018, 0019 and 0020 wait for the maintainer's decision.
+- The documentation of Codex gives 32 KiB as the default limit for instruction files, and `AGENTS.md` is longer. How Codex cuts a longer file was not tested here. The section about the records is near the top for this reason.
 
 ## How it is checked
 
-`tests/test_adr.py` checks numbering, format, overview and the references in the agent files. No test can check that a model read the records, that a status was set by the maintainer, or that an accepted record was not rewritten. This depends on review.
+`tests/test_adr.py` checks numbering, format, overview and the references in the agent files. The following passes the tests and depends on review:
+
+- a model that did not read the records;
+- an agent that accepts a record, or sets an accepted record back to Proposed;
+- an accepted record that was rewritten;
+- the last record deleted together with its row in the overview;
+- the interface baseline and its checksum in 0018 edited together;
+- a check in `tests/test_adr.py` or `tests/adr_records.py` that was weakened.
 
 ## Links
 

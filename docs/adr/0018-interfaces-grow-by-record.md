@@ -4,40 +4,37 @@ Date: 2026-12-31
 
 Topic: Project
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
-The maintainer asks: "Where a schema, public interface or format exists: a new element fails until an accepted record covers it" (2026-12-31).
-
-The rule is the maintainer's. The list of interfaces, the starting baseline and the moment when the test starts to fail are proposals. Several branches in review add commands and settings. If the test failed now, it would block them before the maintainer has accepted any record.
+The maintainer gave this instruction on 2026-12-31. The Decision section repeats it. How it is carried out was chosen by the author and is described under "How it is checked".
 
 ## Decision
 
-`docs/adr/interface-baseline.txt` lists every element that existed at the start. It covers the commands and options, the configuration keys, the mission template keys, the Bridge database tables and columns, the event kinds, the shared operations with their parameters, the worker protocol messages with their fields, and the coordinator routes.
-
-An element that is not in the baseline is allowed when an accepted record names it, on a line of its own in its Decision section:
-
-    - Covers: `command llm-bridge example`
-
-While this record is Proposed, the test reports new elements as a skipped test and does not fail. Right before the maintainer accepts it, the baseline is written once more from `main`, so that it holds what was merged until then. After acceptance a new element without an accepted record fails the test, and the test helper refuses to write the baseline.
-
-Baseline SHA-256: 5a22cebecbb2c6f2adf183e8d16f924136992e119e89b20a77ee5fff111b7127
+"Where a schema, public interface or format exists: a new element fails until an accepted record covers it."
 
 ## Consequences
 
-- A new command with five options needs a record with six `Covers` lines.
-- A record that supersedes another one repeats the `Covers` lines that stay valid.
-- A change of the baseline after acceptance also needs a change of the checksum in this accepted record, so a reviewer sees it.
+- A new command with five options needs a record that names six elements.
+- A change with a new element waits until the maintainer has accepted its record.
 
 Not met yet:
 
-- The rule is not active before acceptance.
 - Not covered: fields of JSON output, fields of API schemas, values of options and settings, environment variables, settings whose allowed keys are declared outside `llm_tools/config.py` (except `bridge.retention`), and the coordinator database.
 
 ## How it is checked
 
-`tests/test_adr.py` compares the code with the baseline and the accepted records. It also adds an invented element to the real inventory and checks that the comparison reports it. An agent that edits both the baseline and this record passes the test; that depends on review.
+`docs/adr/interface-baseline.txt` lists the elements that existed at the start: commands and options, configuration keys, mission template keys, tables and columns of the Bridge database, event kinds, shared operations with their parameters, worker protocol messages with their fields, and coordinator routes. `tests/test_adr.py` compares the code with it.
+
+- A new element fails until an accepted record names it in its Decision section, on a line `- Covers:` followed by the element in backticks.
+- An element of the baseline that disappears fails until an accepted record names it on a line `- Removes:`.
+- Only records with a higher number than this one may have such lines. A record that supersedes another one repeats the lines that stay valid.
+- The baseline can be written with the test helper only until it is on `main`. Its checksum is recorded here, so a later change of the baseline also changes this record.
+
+Baseline SHA-256: 5a22cebecbb2c6f2adf183e8d16f924136992e119e89b20a77ee5fff111b7127
+
+An agent that edits both passes the test. That depends on review.
 
 ## Links
 

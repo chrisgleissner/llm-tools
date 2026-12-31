@@ -12,14 +12,22 @@ import datetime
 import hashlib
 import json
 import re
+import subprocess
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 ADR = ROOT / "docs" / "adr"
 BASELINE = "interface-baseline.txt"
 GATE = "interfaces-grow-by-record"
+# The allowed-key sets that the inventory reads. A renamed set must fail, not shrink the inventory.
+KEY_SETS = {
+    "config": ("_TOP_LEVEL_KEYS", "_BRIDGE_KEYS", "_USAGE_KEYS", "_BUDGET_KEYS", "_COPILOT_KEYS", "_DEFAULTS_KEYS", "_PROVIDER_KEYS",
+               "_RALPH_KEYS", "_SCHEDULER_KEYS", "_ROUTE_KEYS", "_CAPACITY_POLICY_KEYS", "_COST_POLICY_KEYS", "_VERIFIER_KEYS"),
+    "bridge_templates": ("_TOP_KEYS", "_TASK_KEYS", "_VERIFIER_KEYS", "_ROTATION_KEYS", "_POLICY_KEYS"),
+}
 
 TOPICS = ("Direction", "Architecture", "Safety", "Project")
 STATUS = re.compile(r"Proposed|Accepted|Rejected|Superseded by (\d{4})")
@@ -30,7 +38,7 @@ HEADER = re.compile(
     r"# (?P<number>\d{4})\. (?P<title>\S[^\n]*)\n\nDate: (?P<date>[^\n]*)\n\nTopic: (?P<topic>[^\n]*)\n\nStatus: (?P<status>[^\n]*)\n\n## Context\n"
 )
 LINK = re.compile(r"\]\(([^)\s]+)\)")
-COVERS = re.compile(r"^- Covers: `([^`]+)`$", re.MULTILINE)
+COVERS = re.compile(r"^- (Covers|Removes): `([^`]+)`$", re.MULTILINE)
 CHECKSUM = re.compile(r"^Baseline SHA-256: ([0-9a-f]{64})$", re.MULTILINE)
 HELP_OPTIONS = {"-h", "--help"}  # every command has them
 # Codex reads 32 KiB of instruction files by default and drops the rest.
@@ -115,6 +123,8 @@ def format_problems(folder: Path) -> list[str]:
             problems.append(f"{path.name}: Consequences has no 'Not met yet:' list")
         targets = {link.split("#")[0] for link in LINK.findall(record.section("Links")) if not link.startswith("http")}
         problems += [f"{path.name}: link {target} does not exist" for target in sorted(targets) if not (folder / target).exists()]
+        if COVERS.search(record.text) and record.number <= gate_record(folder).number:
+            problems.append(f"{path.name}: only a record after {gate_record(folder).number} may cover or remove interface elements")
         if len(targets) < 2:
             problems.append(f"{path.name}: Links names fewer than two places in the project")
     return problems
@@ -160,7 +170,9 @@ def agent_file_problems(root: Path) -> list[str]:
     if "\n## Decisions that bind every change\n" not in top or len(section) < 2:
         problems.append("AGENTS.md has no complete section about the records in its first 32 KiB")
     else:
-        for phrase in ("docs/adr/README.md", "Read all records", "subagents included", "stop, name the record and ask", "Proposed records"):
+        for phrase in ("docs/adr/README.md", "Read all records", "subagents included", "stop, name the record and ask",
+                       "Proposed records are treated the same way until the maintainer decides", "Only the maintainer accepts, rejects or supersedes",
+                       "needs an independent review with PASS or BLOCK before it is merged"):
             if phrase not in section[0]:
                 problems.append(f"AGENTS.md: the section about the records lacks {phrase!r}")
     for name in ("CLAUDE.md", "GEMINI.md"):
@@ -207,6 +219,15 @@ def _tool_flags(tool: str, module: str) -> set[str]:
     }
 
 
+def key_set_problems(modules: dict[str, Any]) -> list[str]:
+    """Key sets of ``KEY_SETS`` that ``modules`` (name to module or namespace) does not define."""
+    return [
+        f"{module}.{name} is missing or not a set: the interface inventory reads it"
+        for module, names in KEY_SETS.items() for name in names
+        if not isinstance(getattr(modules[module], name, None), (set, frozenset))
+    ]
+
+
 def interface_elements(work: Path) -> set[str]:
     """Every interface element the code defines now. ``work`` is a private directory for a new database."""
     from llm_tools import bridge, bridge_commands, bridge_protocol, bridge_retention, bridge_templates, config
@@ -216,8 +237,11 @@ def interface_elements(work: Path) -> set[str]:
     found = _parser_elements(bridge._build_parser(), "llm-bridge")
     for tool, module in (("llm-usage", "usage"), ("llm-scheduler", "scheduler"), ("ralph-robin", "ralph_robin"), ("llm-sleep-soak", "sleep_soak")):
         found |= {f"command {tool}"} | _tool_flags(tool, module)
+    modules = {"config": config, "bridge_templates": bridge_templates}
+    problems = key_set_problems(modules)
+    assert not problems, "\n".join(problems)
     for prefix, module in (("setting", config), ("template", bridge_templates)):
-        for name, value in vars(module).items():
+        for name, value in vars(module).items():  # every such set, so a new one adds uncovered elements
             if re.fullmatch(r"_[A-Z_]+_KEYS", name) and isinstance(value, (set, frozenset)):
                 found |= {f"{prefix} {name[1:-5].lower()}.{key}" for key in value}
     found |= {f"setting bridge.retention.{key}" for key in bridge_retention.RETENTION_KEYS}
@@ -243,22 +267,28 @@ def baseline_elements(folder: Path) -> set[str]:
     return set((folder / BASELINE).read_text(encoding="utf-8").splitlines())
 
 
-def covered_elements(items: Iterable[Record]) -> set[str]:
-    return {element for record in items if record.status == "Accepted" for element in COVERS.findall(record.section("Decision"))}
+def _named(folder: Path, word: str) -> set[str]:
+    """What accepted records after the gate record name on ``- Covers:`` or ``- Removes:`` lines."""
+    first = gate_record(folder).number
+    return {
+        element
+        for record in records(folder) if record.status == "Accepted" and record.number > first
+        for kind, element in COVERS.findall(record.section("Decision")) if kind == word
+    }
 
 
 def uncovered(elements: Iterable[str], folder: Path) -> list[str]:
     """Elements that neither the baseline nor an accepted record names."""
-    return sorted(set(elements) - baseline_elements(folder) - covered_elements(records(folder)))
+    return sorted(set(elements) - baseline_elements(folder) - _named(folder, "Covers"))
+
+
+def disappeared(elements: Iterable[str], folder: Path) -> list[str]:
+    """Elements of the baseline or of an accepted record that the code lacks and no accepted record removes."""
+    return sorted((baseline_elements(folder) | _named(folder, "Covers")) - set(elements) - _named(folder, "Removes"))
 
 
 def gate_record(folder: Path) -> Record:
     return next(record for record in records(folder) if GATE in record.path.name)
-
-
-def gate_is_active(folder: Path) -> bool:
-    """The interface check fails from acceptance on, also when a later record supersedes the gate record."""
-    return gate_record(folder).status not in {"Proposed", "Rejected"}
 
 
 def baseline_checksum(folder: Path) -> str:
@@ -272,11 +302,19 @@ def baseline_problems(folder: Path) -> list[str]:
     return []
 
 
-def write_baseline(elements: Iterable[str], folder: Path) -> None:
-    """Write the baseline and its checksum. Only possible while the gate record is Proposed."""
-    record = gate_record(folder)
-    if record.status != "Proposed":
-        raise PermissionError(f"{record.path.name} is {record.status}: the baseline is fixed; a new element needs an accepted record")
+def baseline_is_published(root: Path) -> bool:
+    """Whether ``origin/main`` has the baseline. An unknown ``origin/main`` counts as published."""
+    def git(*args: str) -> bool:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=False).returncode == 0
+
+    return not git("rev-parse", "--verify", "--quiet", "origin/main") or git("cat-file", "-e", f"origin/main:docs/adr/{BASELINE}")
+
+
+def write_baseline(elements: Iterable[str], folder: Path, *, published: bool) -> None:
+    """Write the baseline and its checksum. Only possible until the baseline is on ``main``."""
+    if published:
+        raise PermissionError("the baseline is on main and fixed; a new element needs an accepted record")
     (folder / BASELINE).write_text("".join(f"{element}\n" for element in sorted(set(elements))), encoding="utf-8", newline="\n")
-    text = re.sub(r"^Baseline SHA-256: .*$", f"Baseline SHA-256: {baseline_checksum(folder)}", record.text, flags=re.MULTILINE)
+    record = gate_record(folder)
+    text = CHECKSUM.sub(f"Baseline SHA-256: {baseline_checksum(folder)}", record.text)
     record.path.write_text(text, encoding="utf-8", newline="\n")
