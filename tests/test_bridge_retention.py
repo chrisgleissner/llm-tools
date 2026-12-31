@@ -300,6 +300,21 @@ def test_operation_rows_are_kept_until_their_log_is_pruned_and_they_are_old_enou
     assert result["deleted"].get("operations") == 1 and log.exists()
 
 
+def test_pruning_a_log_keeps_the_time_the_operation_ended(store: BridgeStore, tmp_path: Path) -> None:
+    """The operation rule measures age from the end of the operation, so detaching a log must not restart it."""
+    mission_id = _seed_mission(store, "detach", tmp_path)
+    task = store.add_task(mission_id, "work")
+    log = str(tmp_path / "old.out")
+    with store._transaction():
+        store.db.execute(
+            "INSERT INTO operations(id,mission_id,task_id,iteration,station,status,logs_path,created_at,updated_at) VALUES('op',?,?,1,'s','EXITED',?,?,?)",
+            (mission_id, task, log, _stamp(500), _stamp(500)),
+        )
+    store.record_pruned_operation_log(mission_id, log, size_bytes=1, sha256="0" * 64)
+    row = store.db.execute("SELECT logs_path,updated_at FROM operations WHERE id='op'").fetchone()
+    assert tuple(row) == (None, _stamp(500))
+
+
 def test_a_zero_day_setting_turns_its_rule_off(store: BridgeStore, tmp_path: Path) -> None:
     mission_id = _seed_mission(store, "off", tmp_path)
     _finish(store, mission_id, days_ago=1000)
