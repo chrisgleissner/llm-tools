@@ -3763,7 +3763,7 @@ async fn security_headers(mut r: Response) -> Response {
     // The static handler sets its own Content-Security-Policy and cache policy.
     for (k, v) in [
         ("cache-control", "no-store"),
-        ("content-security-policy", "default-src 'none'; form-action 'none'; frame-ancestors 'none'"),
+        ("content-security-policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
     ] {
         if !h.contains_key(k) {
             h.insert(k, v.parse().expect("static header"));
