@@ -624,6 +624,19 @@ def test_merged_or_closed_ends_the_watching(gh, state, repo, tmp_path, ending, o
         assert not gh.calls("api") and not gh.calls("run")
 
 
+def test_a_reopened_pr_is_watched_again(gh, state, repo, tmp_path, origin) -> None:
+    gh.on("pr view", view(state="CLOSED"))
+    with BridgeStore(tmp_path / "b.sqlite3") as store:
+        mission_id = _watched(store, repo, tmp_path, pr_feedback=["checks"])
+        loop = bridge_github.PullRequestLoop()
+        assert _step(store, mission_id, loop) == "complete"
+        gh.on("pr view", view())  # a person reopens it and gives the mission more work
+        store.add_task(mission_id, "more")
+        _finish_tasks(store, mission_id, tmp_path, "more.txt")
+        assert loop.step(store, store.get_mission(mission_id)) == "wait" and loop.in_flight()
+        loop._thread.join(30)  # type: ignore[union-attr]
+
+
 def test_gh_timeout_is_harmless(gh, state, repo, tmp_path, monkeypatch, origin) -> None:
     clock = _Clock(monkeypatch)
     gh.on("pr view", {"sleep": 60}, view(state="MERGED"))

@@ -127,6 +127,7 @@ def wait_for_missions(
     read_at = started
     dead_once: set[str] = set()  # the status is read before the lock is probed: a run that just ended looks dead once
     confirmed: set[str] = set()
+    late = False  # one more look was already taken after the timeout
     try:
         while True:
             version = probe()
@@ -147,15 +148,18 @@ def wait_for_missions(
                                 confirmed.discard(mission_id)
                             dead_once.discard(mission_id)
                         entries[mission_id] = WaitEntry(current, matched_condition(current, wanted))
+                        if entries[mission_id].matched is not None:
+                            dead_once.discard(mission_id)  # it is not looked at again
             listed = list(entries.values())
             done = [entry.matched is not None for entry in listed]
             met = any(done) if any_ else all(done)
             expired = timeout is not None and clock() - started >= timeout
-            if met or (expired and not dead_once) or cancelled():
+            if met or (expired and (late or not dead_once)) or cancelled():
                 return WaitResult(tuple(conditions), met, expired and not met, listed)
             pause = CONFIRM_SECONDS if dead_once else probe_interval(clock(), started)
             if timeout is not None and not dead_once:
                 pause = min(pause, max(0.01, started + timeout - clock()))
+            late = expired
             sleep(pause)
     finally:
         probe.close()

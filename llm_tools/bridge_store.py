@@ -1896,21 +1896,35 @@ class BridgeStore:
             how, text = status.lower(), f"task {ordinal} is {status.lower()}"
         self._event(mission_id, "review-hold-released", {"task_ordinal": ordinal, "marker": marker, "how": how, "summary": f"hold released · {text}"}, task_id=task_id)
 
-    def verifier_running_tasks(self, mission_id: str) -> list[sqlite3.Row]:
+    def verifier_running_tasks(self, mission_id: str, *, earlier_owner: Mapping[str, Any] | None = None) -> list[sqlite3.Row]:
         """``id`` and ``ordinal`` of VERIFYING tasks whose verifier a live controller has yet to finish.
 
-        The controller writes ``verifier-due`` before a run can reach VERIFYING and ``verifier-done`` when
-        its verifier returns. A due event from before the current controller took over does not count, and
-        without a live controller nothing counts, so a crash never keeps the operator from deciding.
+        The controller writes ``verifier-due``, with its own identity, before a run can reach VERIFYING,
+        and ``verifier-done`` when its verifier returns. A due event counts only while that controller
+        holds the mission lock, so neither a crash nor a restart keeps the operator from deciding.
+        ``earlier_owner`` is the holder seen before a read transaction began: one that has exited
+        since is still the verifying controller in that older view.
         """
         rows = self.db.execute(
-            "SELECT t.id,t.ordinal FROM tasks t WHERE t.mission_id=? AND t.status='VERIFYING' AND "
-            "(SELECT COALESCE(MAX(e.id),0) FROM events e WHERE e.mission_id=t.mission_id AND e.kind='verifier-due' AND json_extract(e.data_json,'$.task_id')=t.id) > "
-            "MAX((SELECT COALESCE(MAX(e.id),0) FROM events e WHERE e.mission_id=t.mission_id AND e.kind='verifier-done' AND json_extract(e.data_json,'$.task_id')=t.id),"
-            "(SELECT COALESCE(MAX(e.id),0) FROM events e WHERE e.mission_id=t.mission_id AND e.kind='controller-ownership'))",
+            "SELECT t.id,t.ordinal,json_extract(e.data_json,'$.controller.pid') AS pid,"
+            "json_extract(e.data_json,'$.controller.process_start') AS process_start "
+            "FROM tasks t JOIN events e ON e.id="
+            "(SELECT MAX(d.id) FROM events d WHERE d.mission_id=t.mission_id AND d.kind='verifier-due' AND json_extract(d.data_json,'$.task_id')=t.id) "
+            "WHERE t.mission_id=? AND t.status='VERIFYING' AND NOT EXISTS "
+            "(SELECT 1 FROM events f WHERE f.mission_id=t.mission_id AND f.kind='verifier-done' AND json_extract(f.data_json,'$.task_id')=t.id AND f.id>e.id)",
             (mission_id,),
         ).fetchall()
-        return rows if rows and controller_running(mission_id, on_error=False) else []
+        if not rows:
+            return []
+        owners = [self.controller_owner(mission_id), earlier_owner or {}]
+        return [row for row in rows if any((row["pid"], row["process_start"]) == (owner.get("pid"), owner.get("process_start")) for owner in owners if owner)]
+
+    def controller_owner(self, mission_id: str) -> dict[str, Any]:
+        """The identity of the controller that holds the mission lock now, or ``{}``."""
+        try:
+            return MissionLock.read_owner(default_state_dir() / "locks", mission_id)
+        except (OSError, ValueError):
+            return {}
 
     def record_verification_attempt(self, task_id: int, result: dict[str, Any]) -> None:
         with self._transaction():

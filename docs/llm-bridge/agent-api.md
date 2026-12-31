@@ -26,7 +26,9 @@ condition, because Bridge has no single definition of an idle mission.
 
 While a running controller's verifier checks a task, the task does not count as
 `needs-you` and `task approve` is refused (exit status 4). A dead controller is
-reported after a second look one second later, also with `--timeout 0`.
+reported after a second look one second later, also with `--timeout 0`. A
+controller started after a crash does not run the unfinished verifier again: the
+task then waits for your decision.
 
 `wait` re-reads a mission when the database changes, and every 10 seconds for
 facts that are not stored there, such as a question on a native provider's screen.

@@ -525,8 +525,12 @@ class BridgeMissionHooks:
                 return int(ordinal), str(asked["question"])
         return 0, ""
 
+    def _record_verifier_due(self, task_id: int) -> None:
+        identity = {"pid": os.getpid(), "process_start": _process_start_token(os.getpid())}
+        self.store.record_runtime_event(self.mission_id, "verifier-due", {"task_id": task_id, "controller": identity})
+
     def _run_verifier(self, task_id: int) -> dict[str, Any]:
-        self.store.record_runtime_event(self.mission_id, "verifier-due", {"task_id": task_id})
+        self._record_verifier_due(task_id)
         try:
             return run_configured_verifier(self.store, self.mission_id, task_id, runtime=self.controller_logs.parent, progress=self.progress)
         finally:
@@ -1277,7 +1281,7 @@ class BridgeMissionHooks:
             # effort and must not turn a finished run into an uncertain one.
             if int(status) == 0 and self.store.get_mission(self.mission_id)["config"].get("verifier"):
                 # Before the task can read VERIFYING: no one is asked to approve it until the verifier returned.
-                self.store.record_runtime_event(self.mission_id, "verifier-due", {"task_id": int(operation["task_id"])})
+                self._record_verifier_due(int(operation["task_id"]))
             task = self.store.finish_operation(operation_id, exit_code=int(status), logs_path=logs_path)
             self._record_session_outcome_best_effort(
                 operation_id, str(selection.get("provider") or scheduler_config.provider), scheduler_config.cwd,

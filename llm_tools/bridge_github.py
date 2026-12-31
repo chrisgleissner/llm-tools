@@ -586,6 +586,13 @@ class PullRequestLoop:
                 bridge_publish.hold_mission(store, mission_id, HOLD_PR_CLOSED, (
                     f"{saved['url']} was closed without merging and the mission has new commits; reopen it and resume, or stop the mission"))
                 return "again"
+            if state == "OPEN" and (config.get("pr_watch") or {}).get("state") in {"MERGED", "CLOSED"}:
+                # Watching ended when it was closed; a reopened pull request is watched again.
+                watch = {key: value for key, value in config["pr_watch"].items() if key != "state"}
+                store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pr-updated")
+                self._thread, self._checked = None, None
+                mission = store.get_mission(mission_id)
+                config = mission["config"]
             if state == "MERGED":
                 store.set_mission_config_values(mission_id, {"pr": None, "pr_watch": {}}, event_kind="pr-updated")
                 self._thread, self._checked, saved = None, None, None
