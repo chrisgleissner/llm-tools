@@ -2546,7 +2546,10 @@ class BridgeStore:
         return self.get_mission(mission_id)
 
     def record_pruned_operation_log(self, mission_id: str, path: str, *, size_bytes: int, sha256: str) -> int:
-        """Detach an expired raw log reference while preserving its digest."""
+        """Detach an expired raw log reference while preserving its digest.
+
+        ``updated_at`` stays the time the operation ended, because the retention rule for operation rows measures age from it.
+        """
         with self._transaction():
             self._mission_row(mission_id)
             rows = self.db.execute(
@@ -2554,7 +2557,7 @@ class BridgeStore:
                 (mission_id, path),
             ).fetchall()
             for row in rows:
-                self.db.execute("UPDATE operations SET logs_path=NULL,updated_at=? WHERE id=?", (utc_now(), row["id"]))
+                self.db.execute("UPDATE operations SET logs_path=NULL WHERE id=?", (row["id"],))
                 self._event(mission_id, "operation-log-pruned", {
                     "operation_id": str(row["id"]),
                     "path": path,
