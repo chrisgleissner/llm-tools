@@ -1917,7 +1917,7 @@ class BridgeStore:
         if not rows:
             return []
         owners = [self.controller_owner(mission_id), earlier_owner or {}]
-        return [row for row in rows if any((row["pid"], row["process_start"]) == (owner.get("pid"), owner.get("process_start")) for owner in owners if owner)]
+        return [row for row in rows if row["pid"] is not None and any((row["pid"], row["process_start"]) == (owner.get("pid"), owner.get("process_start")) for owner in owners if owner)]
 
     def controller_owner(self, mission_id: str) -> dict[str, Any]:
         """The identity of the controller that holds the mission lock now, or ``{}``."""
