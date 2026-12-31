@@ -2871,7 +2871,7 @@ mod duplicate_key_tests {
             created_at: 1,
             last_used: None,
             aaguid: None,
-            transports: None,
+            transports: "[]".into(),
             backup_eligible: false,
             backed_up: false,
             sign_count: 0,
