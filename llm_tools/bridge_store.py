@@ -930,7 +930,9 @@ class BridgeStore:
         order: int | None = None,
         depends_on: list[int] | tuple[int, ...] = (),
         acceptance: list[str] | tuple[str, ...] = (),
+        config_values: dict[str, Any] | None = None,
     ) -> int:
+        """Add a task; ``config_values`` are saved in the same transaction (pull request feedback marks what it used)."""
         if not prompt:
             raise ValueError("task prompt must be non-empty")
         now = utc_now()
@@ -947,6 +949,8 @@ class BridgeStore:
             for dep in depends_on:
                 self._add_dependency_locked(mission_id, task_id, int(dep))
             self._event(mission_id, "task-added", {"title": title or derive_title(prompt), "priority": int(priority)}, task_id=task_id)
+            if config_values:
+                self.set_mission_config_values(mission_id, config_values, event_kind="pr-updated")
             if mission["status"] == "COMPLETED":
                 # A finished mission takes follow-up work: it goes back to the
                 # not-started state, which `start` continues from.  This is the one

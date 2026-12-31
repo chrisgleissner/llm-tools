@@ -892,6 +892,10 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     ]
     if mission.get("isolation") == "worktree":
         lines.insert(2, f"Isolation   worktree on branch {mission.get('branch')} from {str(mission.get('base_commit') or '')[:10]} in {home_relative(mission.get('origin_cwd') or '')} · merge it back with: git merge {mission.get('branch')}")
+    pr = config.get("pr") if isinstance(config.get("pr"), dict) else None
+    if pr:
+        watch = config.get("pr_watch") or {}
+        lines.append(f"PR          {printable(pr.get('url', ''))} · {watch.get('state') or 'OPEN'} · details: llm-bridge mission pr {short_id(mission['id'])}")
     rotation = rotation_names(config)
     if rotation:
         lines.append(f"Rotation    {' → '.join(rotation)}")

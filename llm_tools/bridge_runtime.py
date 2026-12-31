@@ -448,10 +448,16 @@ class BridgeMissionHooks:
             total = sum(counts.values())
             completed, cancelled = counts.get("COMPLETED", 0), counts.get("CANCELLED", 0)
             if completed and completed + cancelled == total:
-                from .bridge_publish import push_mission
+                if self._pr_loop is None:
+                    from .bridge_github import PullRequestLoop
 
-                if not push_mission(self.store, mission):
-                    continue  # the push failed or was refused: the mission is held PAUSED until the operator fixes it
+                    self._pr_loop = PullRequestLoop()
+                step = self._pr_loop.step(self.store, mission)
+                if step == "again":
+                    continue  # held (push or pull request failed, feedback limit) or a feedback task was added
+                if step == "wait":  # watching the pull request: the mission stays RUNNING
+                    time.sleep(IDLE_POLL_SECONDS if self._pr_loop.in_flight() else IDLE_POLL_MAX_SECONDS)
+                    continue
                 self.store.set_mission_status(self.mission_id, "COMPLETED")
                 return {"action": "stop", "reason": "all tasks verified", "exit_code": 0}
             if total and cancelled == total:
@@ -466,6 +472,7 @@ class BridgeMissionHooks:
             time.sleep(idle_delay)
 
     _operator_wait_state: tuple[Any, ...] | None = None
+    _pr_loop: Any = None  # bridge_github.PullRequestLoop, made when the last task has passed
 
     def _record_operator_wait(self, counts: dict[str, int]) -> tuple[Any, ...]:
         """Record ``mission-waiting-for-operator`` when the set of unfinished tasks changed; return that set."""

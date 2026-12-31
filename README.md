@@ -170,6 +170,8 @@ navigation remain explicit. Monitoring starts no model calls. See the
 
 Day one is in [Your first Bridge mission](#your-first-bridge-mission).
 
+**GitHub loop.** `mission create --issue 12 --pr draft --pr-feedback checks,reviews` (with `--isolate worktree`, a verifier, `--commit` and `--push`) takes the objective from an issue, opens a pull request and turns failed checks and trusted review comments into tasks. It uses the `gh` CLI and never merges or comments. See [GitHub issues and pull requests](./docs/llm-bridge/github.md).
+
 In a station, `Ctrl-]` is the prefix:
 
 | Keys | Action |

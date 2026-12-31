@@ -372,6 +372,18 @@ Options typed on the command line override the template. An unknown key, an unkn
 dependency id or a dependency cycle is refused before anything is saved. A verifier from
 a template is hashed at creation like any other, so a changed verifier file needs your
 approval. Export never overwrites a file without --force. Keys: docs/llm-bridge/templates.md.""",
+    "github": """GitHub issues and pull requests (needs the gh CLI, signed in)
+
+  llm-bridge mission create --issue 12 --isolate worktree --verifier "python -m pytest" \\
+      --commit per-task --push per-mission --pr draft --pr-feedback checks,reviews
+--issue takes a number, OWNER/REPO#N or a URL. The issue text is quoted to the provider as
+untrusted data. --pr opens one pull request after the last task passed and was pushed.
+--pr-feedback makes a task from failed checks, and from review comments by owners, members
+and collaborators; the mission stays RUNNING until the pull request is merged or closed.
+After --pr-feedback-limit rounds (default 3) new feedback holds the mission; resume allows
+as many again. Bridge never merges, approves, comments or force-pushes.
+  llm-bridge mission pr ID      URL, state, checks and rounds used
+Details: docs/llm-bridge/github.md.""",
     "recovery": """Recover without losing source or replaying mutations
 
 Rejected edit: retain/open the private draft path shown, export it, correct the
@@ -507,6 +519,7 @@ TOPIC_SUMMARIES: dict[str, str] = {
     "states": "what paused, running, blocked and active mean",
     "verification": "check finished work, set a verifier, approve or reject",
     "templates": "create a mission from a TOML template, or export one",
+    "github": "start from an issue, open a pull request, act on CI and review feedback",
     "recovery": "what to do after an error, a lost terminal or an unknown result",
     "remote": "use Bridge over SSH and share a window",
     "distributed": "run missions on other computers through a coordinator",
@@ -862,7 +875,7 @@ EFFECTS: dict[str, str] = {
 
 # Subcommand order on group pages, most common first; commands not named follow in registered order.
 _COMMAND_ORDER: dict[str, tuple[str, ...]] = {
-    "mission": ("create", "list", "set", "settings", "delete", "colour"),
+    "mission": ("create", "list", "set", "settings", "pr", "delete", "colour"),
     "task": ("add", "list", "show", "approve", "reject", "amend", "verify", "output", "diff", "pause", "resume", "cancel", "retry", "priority", "reorder", "dependencies"),
     "proposal": ("list", "accept", "reject", "create"),
 }

@@ -224,6 +224,16 @@ def _add_orchestration_args(parser: argparse.ArgumentParser, *, create: bool) ->
     parser.add_argument("--budget-currency", metavar="CODE", default=None, help="currency of --budget-spend, for example USD")
 
 
+def _add_github_args(parser: argparse.ArgumentParser) -> None:
+    """Issue intake, pull request and feedback options of ``mission create``."""
+    parser.add_argument("--issue", metavar="REF", default=None, help="take the objective from a GitHub issue: a number, OWNER/REPO#N or an issue URL, read once with gh; --prompt/--file text is kept and placed first; see help github")
+    parser.add_argument("--issue-repo", metavar="OWNER/REPO", default=None, help="allow --issue to name a repository that is not a GitHub remote of --cwd")
+    parser.add_argument("--pr", choices=("off", "draft", "ready"), default=None, help="open a pull request after the last task has passed and the branch is pushed (default: off); needs --push")
+    parser.add_argument("--pr-feedback", metavar="LIST", default=None, help="turn pull request feedback into tasks: checks, reviews, both (comma-separated) or off (default); the mission stays running until the pull request is merged or closed")
+    parser.add_argument("--pr-feedback-limit", metavar="N", type=_db_int, default=None, help="hold the mission when new feedback arrives after N feedback tasks (default: 3)")
+    parser.add_argument("--pr-poll-seconds", metavar="SECONDS", type=_db_int, default=None, help="seconds between looks at the pull request (default: 300, at least 60)")
+
+
 def _add_mission_create_args(create: argparse.ArgumentParser, *, legacy: bool = False) -> None:
     """Options shared by ``mission create`` and the legacy bare ``--prompt`` form."""
     import argparse
@@ -342,8 +352,9 @@ def _build_parser(
     mission_sub = mission.add_subparsers(dest="mission_action", required=True)
     create = mission_sub.add_parser("create", help="create a mission and its first task")
     # --template supplies the objective, so the prompt is checked after parsing (see _parse_arguments).
-    _read_prompt_args(create, "mission objective and first task", required=False)
+    _read_prompt_args(create, "mission objective and first task", required=False, aliases=("--objective",))
     _add_mission_create_args(create)
+    _add_github_args(create)
     create.add_argument("--template", metavar="NAME|PATH", default=None, help="create the mission from a template: a TOML file with objective, tasks, dependencies, verifier, rotation and policy. NAME is NAME.toml in the templates folder next to the llm-tools config; a value with '/' or ending .toml is a file path. Options on the command line override the template; --prompt/--file replaces its objective. See help templates")
     _add_json_arg(create)
     listing = mission_sub.add_parser("list", help="list every mission (the same listing as llm-bridge missions)")
@@ -379,6 +390,10 @@ def _build_parser(
     mission_set.add_argument("--suspend-when-rate-limited", choices=("on", "off"), help="on: suspend at an idle capacity wait when no Bridge operation is active; off: wait awake (default)")
     _add_orchestration_args(mission_set, create=False)
     _add_json_arg(mission_set)
+    mission_pr = mission_sub.add_parser("pr", help="show the mission's pull request: URL, state, checks and feedback rounds")
+    _add_mission_arg(mission_pr, default_mission)
+    mission_pr.add_argument("mission_ref", nargs="?", metavar="ID", action=_positional_into("mission"), help="the same as --mission ID")
+    _add_json_arg(mission_pr)
     mission_settings = mission_sub.add_parser("settings", help="show a mission's saved execution settings")
     _add_mission_arg(mission_settings, default_mission)
     _add_json_arg(mission_settings)
@@ -678,7 +693,7 @@ def _parse_arguments(arguments: list[str]) -> argparse.Namespace:
 
         if parsed.template is not None:
             parsed.explicit_options = explicit_options(arguments)  # only a template needs to know what was typed
-        if parsed.template is None and parsed.prompt is None and parsed.prompt_file is None:
+        if parsed.template is None and parsed.issue is None and parsed.prompt is None and parsed.prompt_file is None:
             _build_parser().error("one of the arguments --file/--prompt-file --prompt is required")
     return parsed
 
