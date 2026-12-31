@@ -44,6 +44,15 @@ def test_container_release_emits_sbom_signature_and_provenance() -> None:
     assert "coordinator-container-cyclonedx" in workflow
 
 
+def test_container_release_publishes_the_sbom_with_the_image_and_the_release() -> None:
+    # PRD-002: a workflow artifact expires, so the SBOM is attested to the image digest and attached to the release.
+    workflow = (ROOT / ".github" / "workflows" / "container-release.yml").read_text()
+    assert 'cosign attest --yes --type cyclonedx --predicate container.cdx.json "$IMAGE@$DIGEST"' in workflow
+    assert "softprops/action-gh-release@" in workflow
+    assert "files: container.cdx.json" in workflow
+    assert "contents: write" in workflow
+
+
 def test_release_workflow_tag_filter_matches_plain_semver_tags() -> None:
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
     assert '      - "*.*.*"' in workflow

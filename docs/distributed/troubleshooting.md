@@ -239,3 +239,12 @@ HTTP 412: the task changed since the supplied revision. Fetch the task again and
 ### cross-site-request
 
 HTTP 403: a cookie-authenticated request was not same-origin and was not exempt console document navigation. Send it from the same origin.
+
+### missions-over-cap
+
+Not an HTTP error: a warning in `GET /api/v1/diagnostics` and a `notice` message to the worker, whose `llm-bridge worker status` then reports how many missions the coordinator cap refused. The cause is that one worker has more than 10,000 active missions. The coordinator keeps at most 10,000 mission summaries per worker and drops finished ones first; when all stored summaries are active, it does not index the newest excess, so those missions are missing from the console and the API. Stop or finish missions on that worker, or delete them with `llm-bridge mission delete`, then restart `llm-bridge worker run` so that it sends its missions again.
+
+### too-many-workers
+
+HTTP 409: `POST /api/v1/workers` (adding a worker in the web interface or through the API) was refused because the coordinator already has 256 enrolled workers. Revoke a worker that is no longer used, in the web interface or with `bridge-coordinator worker revoke <name> --data-dir <dir>`, then enrol again.
+
