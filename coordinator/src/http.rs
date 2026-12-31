@@ -3347,6 +3347,14 @@ async fn submit_command(
             "the task changed since the supplied revision; fetch it again and retry",
         ));
     }
+    // The worker remembers a request longer than the pruned row did: same refusal as the insert above.
+    if row.state == "done" && row.result.as_ref().and_then(|result| result.pointer("/error/code")).and_then(Value::as_str) == Some("request-id-conflict") {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "request-id-conflict",
+            "request_id exists with a different request or target",
+        ));
+    }
     if row.state == "done" && row.result.as_ref().and_then(|result| result.get("outcome")).and_then(Value::as_str) == Some("uncertain") {
         let mut response = err(
             StatusCode::CONFLICT,

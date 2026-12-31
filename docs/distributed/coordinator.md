@@ -387,9 +387,10 @@ The schema version is `PRAGMA user_version`. Migrations are forward only and run
 Before the first migration of an older database, the coordinator copies the database to
 `pre-migration-v<from>-to-v<to>-<UTC time>.sqlite3` in the backup directory. The copy uses the same online
 backup code as `bridge-coordinator backup`, and its integrity is checked. The file name does not match the
-automatic rotation pattern, so the coordinator never deletes it. If the backup fails, the coordinator does
-not start. A later start reuses that file when it passes the integrity check and the database has not
-changed since. Command-line tools that open the database make the same backup before they migrate.
+automatic rotation pattern, so rotation never deletes it. If the backup fails, the coordinator does
+not start. A later start with the same database content reuses that file when it passes the integrity
+check. At most `backup_keep` (at least 2) files are kept for one migration, and the oldest is always one of
+them. Command-line tools that open the database make the same backup before they migrate.
 
 A database written by a newer coordinator is refused at start. The refusal message names both schema
 versions, the newest backup found in the backup directory, and the `bridge-coordinator restore` command.

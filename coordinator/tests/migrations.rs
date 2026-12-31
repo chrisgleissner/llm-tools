@@ -351,3 +351,51 @@ fn a_repeated_start_reuses_the_valid_backup_of_an_unchanged_database() {
     assert_ne!(backup(1_800_000_300), second);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_different_database_with_an_older_file_time_gets_its_own_backup_and_the_count_is_bounded() {
+    let dir = old_data_dir();
+    let cfg = bridge_coordinator::config::Config::load(&dir).unwrap();
+    let backup = |now: i64| {
+        bridge_coordinator::migration_backup::backup_before_migration(&dir, &cfg, &db_path(&dir), now)
+            .unwrap()
+            .expect("a backup of the old database")
+    };
+    let change = |name: &str| {
+        Connection::open(db_path(&dir))
+            .unwrap()
+            .execute("INSERT INTO workers(name, token_hash, created_at) VALUES(?1, ?1, 1)", [name])
+            .unwrap();
+        // As `cp -p` of another database would leave it: older than every backup.
+        let file = std::fs::OpenOptions::new().write(true).open(db_path(&dir)).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000)).unwrap();
+    };
+    let oldest = backup(1_800_000_000);
+    change("copied");
+    let second = backup(1_800_000_001);
+    assert_ne!(second, oldest);
+    let rows: i64 = Connection::open(&second)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM workers WHERE name='copied'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+    for index in 0..12 {
+        change(&format!("w{index}"));
+        backup(1_800_000_010 + index);
+    }
+    let kept = pre_migration_backups(&dir);
+    assert_eq!(kept.len(), cfg.backup_keep.max(2) as usize);
+    assert!(kept.contains(&oldest), "the backup of the database before the first attempt stays");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_current_database_is_opened_without_reading_the_configuration() {
+    let dir = common::tmp_dir();
+    bridge_coordinator::init::init_with(&dir, &common::sans(), None).unwrap();
+    drop(bridge_coordinator::db::Db::open(&db_path(&dir)).unwrap());
+    let mut config = std::fs::OpenOptions::new().append(true).open(dir.join("config.toml")).unwrap();
+    std::io::Write::write_all(&mut config, b"\nkey_of_a_newer_release = true\n").unwrap();
+    bridge_coordinator::migration_backup::open_migrating(&dir).map(drop).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}

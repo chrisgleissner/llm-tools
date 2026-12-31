@@ -1517,6 +1517,49 @@ async fn mission_resources_keep_mission_content_that_command_records_remove() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_worker_refusal_of_a_reused_id_is_the_409_of_the_coordinator() {
+    let env = boot().await;
+    let api = env.admin().await;
+    let token = api.add_worker("w1").await;
+    let (mut worker, _) = Fw::connect(&env, &token, "conflict-worker", 0).await;
+    let request_api = Api {
+        c: api.c.clone(),
+        base: api.base.clone(),
+        cookie: api.cookie.clone(),
+        csrf: api.csrf.clone(),
+        bearer: None,
+    };
+    let request = tokio::spawn(async move {
+        request_api
+            .rb(Method::PATCH, "/api/v1/missions/m1/tasks/2?worker=w1")
+            .header("idempotency-key", "pruned-retry-1")
+            .json(&json!({"prompt":"changed", "wait_ms":5000}))
+            .send()
+            .await
+            .unwrap()
+    });
+    let command = worker.recv().await;
+    worker
+        .send(
+            "command.result",
+            json!({
+                "schema_version":1,
+                "request_id":command["payload"]["request_id"],
+                "operation":"task.amend",
+                "outcome":"rejected",
+                "result":null,
+                "error":{"code":"request-id-conflict","message":"request_id exists with a different request or target"}
+            }),
+        )
+        .await;
+    let response = request.await.unwrap();
+    assert_eq!(response.status().as_u16(), 409);
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "request-id-conflict", "{body}");
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn uncertain_worker_result_is_a_problem_and_keeps_a_command_location() {
     let env = boot().await;
     let api = env.admin().await;

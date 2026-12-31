@@ -326,7 +326,7 @@ def test_queues_stay_bounded_while_the_worker_is_cut_off(link):
     wait_for(drained, timeout=60, interval=0.25, message="the command queue did not drain after recovery")
     queue_after_token = link.coordinator.run("token", "create", "queue-after", "--scope", "admin")
     status, _ = link.submit(
-        CommandRequest("mission.list", target="ws", request_id="queue-after"), wait_ms=int(scaled(10) * 1000),
+        CommandRequest("mission.list", target="ws", request_id="queue-after"), wait_ms=min(int(scaled(10) * 1000), 30_000),
         token=queue_after_token, source_ip="127.0.0.1",
     )
     assert status == 200  # the queue accepts work again
@@ -337,7 +337,7 @@ def test_slow_jittery_throttled_link_loses_nothing(link):
     link.proxy.set_throttle(up_bytes_per_second=64 * 1024, down_bytes_per_second=64 * 1024)
     link.add_events(500, "slow")
     request = CommandRequest("task.add", mission_id=link.mission_id, target="ws", request_id="slow-1", params={"prompt": "over a slow link"})
-    status, body = link.submit(request, wait_ms=int(scaled(20) * 1000))
+    status, body = link.submit(request, wait_ms=min(int(scaled(20) * 1000), 30_000))
     assert status == 200 and body["state"] == "done", body
     link.assert_replicated_exactly()
     assert link.proxy.forwarded[UP] > 100_000  # the events really crossed the throttled link
