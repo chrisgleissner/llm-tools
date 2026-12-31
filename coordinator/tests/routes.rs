@@ -230,26 +230,30 @@ async fn fetch_metadata_blocks_cross_site_cookie_requests_except_console_navigat
         headers.extend(origin.map(|o| ("origin".to_string(), o)));
         headers
     };
-    let connect = |headers: Vec<(String, String)>| {
+    let connect = |path: &'static str, headers: Vec<(String, String)>| {
         let env = &env;
         async move {
             let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-            env.ws("/api/v1/stream", &headers).await
+            env.ws(path, &headers).await
         }
     };
-    assert!(
-        connect(safari("same-origin", Some(origin.clone()))).await.is_ok(),
-        "same-origin Safari handshake"
-    );
-    refused_with(connect(safari("cross-site", Some(origin.clone()))).await.expect_err("cross-site"), 403);
-    refused_with(connect(safari("same-site", Some(origin.clone()))).await.expect_err("same-site"), 403);
-    refused_with(connect(safari("same-origin", None)).await.expect_err("no Origin"), 403);
-    refused_with(
-        connect(safari("same-origin", Some("https://evil.example".into())))
-            .await
-            .expect_err("foreign Origin"),
-        403,
-    );
+    for path in ["/api/v1/stream", "/api/v1/terminal?worker=w1&mission=m1"] {
+        assert!(
+            connect(path, safari("same-origin", Some(origin.clone()))).await.is_ok(),
+            "same-origin Safari handshake: {path}"
+        );
+        for (site, origin) in [
+            ("cross-site", Some(origin.clone())),
+            ("same-site", Some(origin.clone())),
+            ("none", Some(origin.clone())),
+            ("same-origin", None),
+            ("same-origin", Some("null".into())),
+            ("same-origin", Some("https://evil.example".into())),
+        ] {
+            let what = format!("{path} {site} {origin:?}");
+            refused_with(connect(path, safari(site, origin)).await.expect_err(&what), 403);
+        }
+    }
     let (status, problem) = admin
         .send(
             admin

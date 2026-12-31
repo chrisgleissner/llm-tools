@@ -168,3 +168,25 @@ test("500 missions: a jump of the page while the window is rebuilt is undone", a
   await expect(page.locator('[data-section="active"] .mrow[aria-posinset]').last()).toHaveAttribute("aria-posinset", "400");
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(await page.evaluate(() => window.innerHeight));
 });
+
+test("500 missions: a move of the page while the list gets shorter is kept", async ({ page }) => {
+  await openApp(page, { auth: "in", dataset: "dense" }, "/missions");
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(page.locator('[data-section="active"] .mrow[aria-posinset]').last()).toHaveAttribute("aria-posinset", "400");
+  await page.evaluate(() => {
+    const insert = Node.prototype.insertBefore;
+    Node.prototype.insertBefore = function <T extends Node>(this: Node, node: T, before: Node | null): T {
+      const out = insert.call(this, node, before) as T;
+      if ((this as Node as Element).closest?.('[data-section="active"]')) {
+        Node.prototype.insertBefore = insert;
+        window.scrollTo(0, 0);
+      }
+      return out;
+    };
+    const search = document.querySelector<HTMLInputElement>("[data-search]")!;
+    search.value = "Mission 1";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect.poll(() => page.locator('[data-section="active"] .mrow[aria-setsize="400"]').count()).toBe(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
