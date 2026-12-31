@@ -2880,7 +2880,9 @@ mod duplicate_key_tests {
         let error = db.passkey_put_at_origin(&row, "https://a.example").unwrap_err();
         assert!(is_duplicate_key(&error), "{error:?}");
         assert!(!is_duplicate_key(&busy("locked")));
-        std::fs::remove_dir_all(dir).unwrap();
+        // Windows refuses to delete an open database file.
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
