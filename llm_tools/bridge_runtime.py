@@ -380,6 +380,10 @@ class BridgeMissionHooks:
                 task = tasks[0]
                 from . import bridge_budget
 
+                if mission["config"].get("pr_watch_since"):
+                    from .bridge_github import end_watch
+
+                    end_watch(self.store, mission)
                 if bridge_budget.hold_if_reached(self.store, mission) is not None:
                     continue  # held as budget-exhausted; the PAUSED branch waits for the operator
                 current = self.store.begin_iteration(int(task["id"]))
