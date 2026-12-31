@@ -3,7 +3,7 @@
   "initial": {
     "jsRaw": 91000,
     "jsGzip": 32300,
-    "cssRaw": 34000,
+    "cssRaw": 34300,
     "cssGzip": 9000,
     "totalRaw": 124000,
     "totalGzip": 40000
@@ -18,10 +18,10 @@
     "jsGzip": 93000
   },
   "routes": {
-    "jsRaw": 98000,
-    "jsGzip": 39800,
-    "cssRaw": 18400,
-    "cssGzip": 4900
+    "jsRaw": 114900,
+    "jsGzip": 47000,
+    "cssRaw": 19800,
+    "cssGzip": 5200
   },
   "lazyRoutes": {
     "login": "Administrator created",
