@@ -966,3 +966,11 @@ Decided by the lead under the maintainer's delegation of 2026-12-31.
 - Routes `jsRaw`: 114900 to 117100 bytes (measured 117056). Routes `jsGzip`: 47000 to 47800 bytes (measured 47719). Each cap is the measured size, with the release-engineering enrolment steps and the other merged web work included, rounded up to the next 100 bytes, without reserve.
 - The growth is the diagnostics view: the overall status, one row per check with its fix, and the backup panel. It is lazily loaded.
 - Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000) and the 2.5 s LCP limit, because every visit pays for them.
+
+## D59 Route bundle caps for alerts, palette and shell features (2026-12-31)
+
+Decided by the lead under the maintainer's delegation of 2026-12-31.
+
+- Routes `jsRaw`: 117100 (D58) to 121500 bytes (measured 121494). Routes `jsGzip`: 47800 to 49900 bytes (measured 49855). Against main the caps move from 114900 and 47000. Each cap is the measured size rounded up to the next 100 bytes, without reserve.
+- The growth is lazily loaded feature code: the alerts chunk (worker offline and rate limit lifted alerts, browser notification opt-in and delivery) and the command palette and shortcut list, on top of the diagnostics view (D58).
+- Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000) and the 2.5 s LCP limit, because every visit pays for them. Initial JavaScript was 327 bytes over `jsGzip`; notification code and shortcut wording moved to lazy chunks, which the budget test counts in routes. It is now 31974 bytes.
