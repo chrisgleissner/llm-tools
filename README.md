@@ -347,5 +347,5 @@ No telemetry and no network listener. Quota reads use your existing provider cre
 
 - Docs: [Bridge user guide](./docs/llm-bridge/guide.md) · [Bridge troubleshooting](./docs/llm-bridge/troubleshooting.md) · [Bridge operations](./docs/llm-bridge/operations.md) · [llm-usage](./docs/llm-usage.md) · [llm-scheduler](./docs/llm-scheduler.md) · [ralph-robin](./docs/ralph-robin.md) · [Configuration](./docs/configuration.md) · [Reference](./docs/reference.md)
 - Needs Python 3.11+ and your provider CLIs; the Bridge console and missions need Linux and `tmux` (macOS runs the usage tools and the remote client; Windows runs the remote client). Suspend and wake (`ralph-robin`, `llm-sleep-soak`, Bridge sleep) are supported on Linux with systemd only. Changes are listed in the [changelog](./CHANGELOG.md), which follows semantic versioning; the version is in `pyproject.toml`.
-- Contributing: [small, focused PRs](./docs/reference.md#contributing).
+- Contributing: [small, focused PRs](./CONTRIBUTING.md). The decisions that every change follows are in the [decision records](./docs/adr/README.md).
 - License: Apache 2.0.
