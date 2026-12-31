@@ -30,6 +30,7 @@ DEFAULT_CONDITIONS: tuple[str, ...] = (NEEDS_YOU, FINISHED)
 CONDITIONS: tuple[str, ...] = (NEEDS_YOU, FINISHED, *sorted(status.lower() for status in MISSION_STATES))
 REFRESH_SECONDS = 10.0
 EXIT_TIMED_OUT = 124
+CONFIRM_SECONDS = 1.0  # between the two looks a dead controller takes to be believed
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Observation:
     status: str
     needs_you: bool
     next_step: str | None
+    controller_dead: bool = False
 
 
 @dataclass
@@ -87,7 +89,8 @@ def observe(mission_id: str) -> Observation:
     else:
         short = bridge_format.short_id(mission_id)
         next_step = finished_next(status, "cli", short) or controller_hint(status, "cli", short)
-    return Observation(mission_id, str(mission.get("name") or ""), status, attention is not None, next_step)
+    dead = attention is not None and attention.get("kind") == "controller"
+    return Observation(mission_id, str(mission.get("name") or ""), status, attention is not None, next_step, dead)
 
 
 def matched_condition(seen: Observation, conditions: Sequence[str]) -> str | None:
@@ -122,24 +125,36 @@ def wait_for_missions(
     entries: dict[str, WaitEntry] = {}
     seen_version: int | None = None
     read_at = started
+    dead_once: set[str] = set()  # the status is read before the lock is probed: a run that just ended looks dead once
+    confirmed: set[str] = set()
     try:
         while True:
             version = probe()
             now = clock()
-            if not entries or version is None or version != seen_version or now - read_at >= REFRESH_SECONDS:
+            if not entries or dead_once or version is None or version != seen_version or now - read_at >= REFRESH_SECONDS:
                 seen_version, read_at = version, now
                 for mission_id in mission_ids:
                     if mission_id not in entries or entries[mission_id].matched is None:
                         current = observe(mission_id)
-                        entries[mission_id] = WaitEntry(current, matched_condition(current, conditions))
+                        wanted = conditions
+                        if current.controller_dead and mission_id not in dead_once and mission_id not in confirmed:
+                            dead_once.add(mission_id)
+                            wanted = [name for name in conditions if name != NEEDS_YOU]
+                        else:
+                            if current.controller_dead:
+                                confirmed.add(mission_id)
+                            else:
+                                confirmed.discard(mission_id)
+                            dead_once.discard(mission_id)
+                        entries[mission_id] = WaitEntry(current, matched_condition(current, wanted))
             listed = list(entries.values())
             done = [entry.matched is not None for entry in listed]
             met = any(done) if any_ else all(done)
             expired = timeout is not None and clock() - started >= timeout
-            if met or expired or cancelled():
+            if met or (expired and not dead_once) or cancelled():
                 return WaitResult(tuple(conditions), met, expired and not met, listed)
-            pause = probe_interval(clock(), started)
-            if timeout is not None:
+            pause = CONFIRM_SECONDS if dead_once else probe_interval(clock(), started)
+            if timeout is not None and not dead_once:
                 pause = min(pause, max(0.01, started + timeout - clock()))
             sleep(pause)
     finally:

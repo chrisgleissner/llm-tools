@@ -304,6 +304,10 @@ def test_approval_needs_its_own_switch(state, monkeypatch, operation: str) -> No
 @pytest.mark.parametrize(("name", "arguments"), [
     ("task_amend", {"task_number": 1, "prompt": "p", "requeue": True}),
     ("mission_steer", {"kind": "verify", "task": 1}),
+    ("mission_steer", {"kind": "VERIFY", "task": 1}),
+    ("mission_steer", {"kind": " verify\n", "task": 1}),
+    ("mission_steer", {"kind": "replace", "task": 1, "prompt": "p"}),
+    ("mission_steer", {"kind": "Replace ", "task": 1, "prompt": "p"}),
 ])
 def test_approval_shaped_arguments_need_it_too(state, monkeypatch, name: str, arguments: dict[str, Any]) -> None:
     monkeypatch.setattr(bridge_commands, "dispatch", lambda request: pytest.fail("a refused call ran"))

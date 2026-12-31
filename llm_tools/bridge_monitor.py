@@ -416,6 +416,9 @@ def project_snapshot(
         if provider_wait is not None:
             snapshot["provider_wait"] = provider_wait
     snapshot["budget"] = budget_projection(store, mission_id, mission)
+    checking = [int(row["ordinal"]) for row in store.verifier_running_tasks(mission_id)]
+    if checking:
+        snapshot["verifying"] = checking  # tasks no one is asked to approve yet
     snapshot["needs_you"] = needs_attention(cast("dict[str, Any]", snapshot))  # a TypedDict is a plain dict at run time
     return snapshot
 

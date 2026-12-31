@@ -525,6 +525,13 @@ class BridgeMissionHooks:
                 return int(ordinal), str(asked["question"])
         return 0, ""
 
+    def _run_verifier(self, task_id: int) -> dict[str, Any]:
+        self.store.record_runtime_event(self.mission_id, "verifier-due", {"task_id": task_id})
+        try:
+            return run_configured_verifier(self.store, self.mission_id, task_id, runtime=self.controller_logs.parent, progress=self.progress)
+        finally:
+            self.store.record_runtime_event(self.mission_id, "verifier-done", {"task_id": task_id})
+
     def _apply_pending_boundary_requests(self) -> None:
         mission = self.store.get_mission(self.mission_id)
         config = mission["config"]
@@ -533,7 +540,7 @@ class BridgeMissionHooks:
         for task_id in requests:
             task = self.store.get_task(task_id)
             if task["status"] == "VERIFYING":
-                outcome = run_configured_verifier(self.store, self.mission_id, task_id, runtime=self.controller_logs.parent, progress=self.progress)
+                outcome = self._run_verifier(task_id)
                 if outcome.get("reason") in {"interrupted", "mission-cancelled"}:
                     remaining.append(task_id)  # not run to the end: the request stays for the operator's next start
                     continue
@@ -1268,6 +1275,9 @@ class BridgeMissionHooks:
             task_before = self.store.get_task(int(operation["task_id"]))
             # The exit is recorded first: the session bookkeeping below is best
             # effort and must not turn a finished run into an uncertain one.
+            if int(status) == 0 and self.store.get_mission(self.mission_id)["config"].get("verifier"):
+                # Before the task can read VERIFYING: no one is asked to approve it until the verifier returned.
+                self.store.record_runtime_event(self.mission_id, "verifier-due", {"task_id": int(operation["task_id"])})
             task = self.store.finish_operation(operation_id, exit_code=int(status), logs_path=logs_path)
             self._record_session_outcome_best_effort(
                 operation_id, str(selection.get("provider") or scheduler_config.provider), scheduler_config.cwd,
@@ -1399,7 +1409,7 @@ class BridgeMissionHooks:
                     })
             verify_requests = self.store.get_mission(self.mission_id)["config"].get("verification_requests", [])
             if status == 0 and task["status"] == "VERIFYING" and int(task["id"]) not in verify_requests:
-                run_configured_verifier(self.store, self.mission_id, int(task["id"]), runtime=self.controller_logs.parent, progress=self.progress)
+                self._run_verifier(int(task["id"]))
             self._apply_pending_boundary_requests()
             mission_config = self.store.get_mission(self.mission_id)["config"]
             log_root = getattr(scheduler_config, "log_dir", None)

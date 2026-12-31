@@ -804,6 +804,7 @@ def _h_station_observation(ctx: _EventContext) -> str:
     EventKind.STEERING_HANDOFF_CONSUMED, EventKind.STEERING_HANDOFF_REQUESTED, EventKind.STEERING_PAUSE_APPLIED,
     EventKind.STEERING_PAUSE_REQUESTED, EventKind.STEERING_STOP_TASK_APPLIED, EventKind.STEERING_STOP_TASK_REQUESTED,
     EventKind.STEERING_VERIFY_APPLIED, EventKind.STEERING_VERIFY_DRAINED, EventKind.STEERING_VERIFY_REQUESTED,
+    EventKind.VERIFIER_DONE, EventKind.VERIFIER_DUE,
 )
 def _h_steering(ctx: _EventContext) -> str:
     return "Steering " + ctx.kind[len("steering-"):].replace("-", " ")

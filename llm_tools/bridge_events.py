@@ -73,6 +73,8 @@ EVENTS.update({str(kind): spec for kind, spec in {
     K.STEERING_STOP_TASK_APPLIED: _PLUMBING,
     K.STEERING_VERIFY_APPLIED: _PLUMBING,
     K.STEERING_VERIFY_DRAINED: _PLUMBING,
+    K.VERIFIER_DONE: _PLUMBING,
+    K.VERIFIER_DUE: _PLUMBING,
 }.items()})
 
 # Kinds a stored event may carry that are not in ``EventKind``. ``after-verification-result`` was listed as

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 import threading
@@ -13,8 +14,8 @@ import pytest
 
 from llm_tools import bridge, bridge_format, bridge_missions, bridge_wait
 from llm_tools.bridge import main
-from llm_tools.bridge_store import BridgeStore
-from tests.conftest import scaled
+from llm_tools.bridge_store import BridgeStore, MissionLock
+from tests.conftest import scaled, wait_for
 
 
 @pytest.fixture()
@@ -192,3 +193,112 @@ def test_a_dead_controller_needs_you(state, capsys, status: str) -> None:
 def test_a_mission_the_operator_paused_is_left_alone(state, capsys) -> None:
     mission = _mission(state, "RUNNING", "PAUSED")
     _run(capsys, mission, "--timeout", "0", code=124)
+
+
+def test_a_controller_seen_dead_once_is_not_reported(monkeypatch, state) -> None:
+    """The status is read before the lock is probed, so a controller that just finished looks dead once."""
+    looks = [bridge_wait.Observation("m", "n", "RUNNING", True, "start", controller_dead=True),
+             bridge_wait.Observation("m", "n", "COMPLETED", False, "Done")]
+    monkeypatch.setattr(bridge_wait, "observe", lambda mission_id: looks.pop(0) if len(looks) > 1 else looks[0])
+    result = bridge_wait.wait_for_missions(["m"], bridge_wait.DEFAULT_CONDITIONS, timeout=0, sleep=lambda seconds: None)
+    assert result.met and result.missions[0].matched == "finished"
+
+
+def test_a_controller_dead_twice_is_reported_after_a_pause(monkeypatch, state) -> None:
+    seen = bridge_wait.Observation("m", "n", "RUNNING", True, "start", controller_dead=True)
+    monkeypatch.setattr(bridge_wait, "observe", lambda mission_id: seen)
+    pauses: list[float] = []
+    result = bridge_wait.wait_for_missions(["m"], bridge_wait.DEFAULT_CONDITIONS, timeout=0, sleep=pauses.append)
+    assert result.met and pauses == [bridge_wait.CONFIRM_SECONDS]
+
+
+def _verifying(state: Path) -> tuple[str, int]:
+    """A mission with a verifier whose task has just left the provider run."""
+    with BridgeStore(state / "bridge.sqlite3") as store:
+        mission = store.create_mission("v", "objective", cwd=state.parent, initial_prompt="do it",
+                                       config={"providers": "codex", "verifier": {"argv": ["true"]}})
+        store.set_mission_status(mission["id"], "RUNNING")
+        task = int(mission["initial_task_id"])
+        store.record_runtime_event(mission["id"], "controller-ownership", {"status": "active"})
+        store.record_runtime_event(mission["id"], "verifier-due", {"task_id": task})
+        operation = store.begin_operation(task, iteration=1, station="codex")
+        store.finish_operation(operation, exit_code=0)
+        return str(mission["id"]), task
+
+
+def test_no_approval_while_a_live_controller_verifies(state, capsys) -> None:
+    mission, task = _verifying(state)
+    lock = MissionLock(state / "locks", mission)
+    lock.acquire()
+    try:
+        assert bridge.status_snapshot(mission)["needs_you"] is None
+        _run(capsys, mission, "--timeout", "0", code=124)
+        assert main(["task", "approve", "--mission", mission, "--task", "1"]) == 4
+        assert "verifier is still running" in capsys.readouterr().err
+        with BridgeStore(state / "bridge.sqlite3") as store:
+            store.record_runtime_event(mission, "verifier-done", {"task_id": task})
+        assert bridge.status_snapshot(mission)["needs_you"]["kind"] == "approval"
+        assert main(["task", "approve", "--mission", mission, "--task", "1"]) == 0
+    finally:
+        lock.release()
+
+
+def test_a_dead_controller_does_not_lock_the_operator_out(state, capsys) -> None:
+    mission, _ = _verifying(state)
+    assert bridge.status_snapshot(mission)["needs_you"]["kind"] == "approval"
+    assert main(["task", "approve", "--mission", mission, "--task", "1"]) == 0
+
+
+def test_a_new_controller_does_not_lock_the_operator_out(state, capsys) -> None:
+    mission, _ = _verifying(state)
+    with BridgeStore(state / "bridge.sqlite3") as store:
+        store.record_runtime_event(mission, "controller-ownership", {"status": "active"})
+    lock = MissionLock(state / "locks", mission)
+    lock.acquire()
+    try:
+        assert main(["task", "approve", "--mission", mission, "--task", "1"]) == 0
+    finally:
+        lock.release()
+
+
+def test_a_slow_failing_verifier_cannot_be_approved_over(state, capsys, tmp_path, monkeypatch) -> None:
+    for name, value in {
+        "LLM_TOOLS_NO_INHIBIT": "1", "LLM_USAGE_NO_SERVICE": "1", "LLM_SCHEDULER_NO_ACTUAL_SUSPEND": "1",
+        "HOME": str(tmp_path / "home"), "XDG_CACHE_HOME": str(tmp_path / "home" / ".cache"),
+        "LLM_SCHEDULER_USAGE_JSON": json.dumps({"codex": {"available": True, "five_hour": {"remaining": 80, "resets_at": 4102444800},
+                                                          "week": {"remaining": 60, "resets_at": 4102444800}}}),
+    }.items():
+        monkeypatch.setenv(name, value)
+    folder = tmp_path / "work"
+    folder.mkdir()
+    release = tmp_path / "release"
+    provider = tmp_path / "provider.py"
+    provider.write_text("print('done')\n", encoding="utf-8")
+    verifier = tmp_path / "verifier.py"
+    verifier.write_text(
+        "import json, os, time\n"
+        f"deadline = time.time() + {scaled(60)}\n"
+        f"while not os.path.exists({str(release)!r}) and time.time() < deadline: time.sleep(0.05)\n"
+        "print(json.dumps({'passed': False, 'summary': 'bad'}))\n", encoding="utf-8")
+    assert main(["mission", "create", "--cwd", str(folder), "--providers", "codex", "--prompt", "do it", "--mode", "headless",
+                 "--verifier", shlex.join([sys.executable, str(verifier)]), "--command-template", shlex.join([sys.executable, str(provider)]), "--json"]) == 0
+    mission = json.loads(capsys.readouterr().out)["mission"]["id"]
+    controller = subprocess.Popen([sys.executable, "-m", "llm_tools.bridge", "start", "--mission", mission, "--mode", "headless"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def status() -> str:
+        with BridgeStore(state / "bridge.sqlite3", readonly=True) as store:
+            return str(store.list_tasks(mission)[0]["status"])
+
+    try:
+        wait_for(lambda: status() == "VERIFYING", timeout=scaled(30), interval=0.05, message="the task never reached the verifier")
+        _run(capsys, mission, "--timeout", "0", code=124)
+        assert main(["task", "approve", "--mission", mission, "--task", "1"]) == 4
+        release.touch()
+        [entry] = json.loads(_run(capsys, mission, "--timeout", str(scaled(30)), "--json"))["missions"]
+        assert entry["matched"] == "needs-you" and "review" in entry["next_step"]
+        assert status() == "VERIFYING"
+    finally:
+        release.touch()
+        main(["stop", "--mission", mission, "--force"])
+        controller.wait(timeout=scaled(30))

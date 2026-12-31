@@ -651,6 +651,8 @@ def _apply_operator_effect(store: BridgeStore, mission_id: str, payload: dict[st
             approved = bool(payload.get("approved", False))
             if not approved and not str(payload.get("evidence", "")).strip():
                 raise ValueError(fmt.verify_needs_message(verified.get("ordinal", task_id), mission_id))
+            if approved and any(row["id"] == task_id for row in store.verifier_running_tasks(mission_id)):
+                raise TransitionError(f"task {verified.get('ordinal', task_id)} cannot be approved yet: the verifier is still running · wait for it with: llm-bridge wait {mission_id[:8]}")
             # Without --approve, evidence is recorded and the task keeps awaiting approval.
             result = store.verify_task(task_id, evidence=str(payload.get("evidence", "")), approved=approved, record_only=not approved)
         elif action == "task.reject":

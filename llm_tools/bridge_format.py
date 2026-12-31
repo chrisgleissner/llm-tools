@@ -778,6 +778,11 @@ def _operator_wait(snapshot: dict[str, Any], mission: dict[str, Any], mid: str, 
     }
 
 
+def awaits_review(task: dict[str, Any], snapshot: dict[str, Any]) -> bool:
+    """Whether the operator is asked to decide about ``task``: VERIFYING, and no verifier still at work on it."""
+    return str(task.get("status") or "").upper() == "VERIFYING" and task_number(task) not in (snapshot.get("verifying") or ())
+
+
 def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     """What the operator has to do next, from a status snapshot, or ``None``.
 
@@ -789,7 +794,7 @@ def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     mission = snapshot.get("mission") or {}
     mid = short_id(mission.get("id", ""))
     tasks = [task for task in snapshot.get("tasks") or [] if isinstance(task, dict)]
-    awaiting = [int(task_number(task)) for task in tasks if task.get("status") == "VERIFYING" and task_number(task) is not None]
+    awaiting = [int(task_number(task)) for task in tasks if awaits_review(task, snapshot) and task_number(task) is not None]
     if awaiting:
         first = awaiting[0]
         command = f"llm-bridge task approve --mission {mid} --task {first}"

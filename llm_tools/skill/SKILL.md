@@ -52,6 +52,7 @@ llm-bridge task diff --mission MISSION --task 1
 ## Answer needs-you
 
 Read the output and the diff before deciding. Ask the user when the decision is theirs.
+While a verifier is still running, `task approve` is refused: wait again.
 
 ```bash
 llm-bridge task approve --mission MISSION --task 1 --evidence 'tests pass; diff reviewed'

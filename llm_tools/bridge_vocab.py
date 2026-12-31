@@ -247,6 +247,8 @@ class EventKind(StrEnum):
     STEERING_VERIFY_APPLIED = "steering-verify-applied"
     STEERING_VERIFY_DRAINED = "steering-verify-drained"
     STEERING_VERIFY_REQUESTED = "steering-verify-requested"
+    VERIFIER_DONE = "verifier-done"
+    VERIFIER_DUE = "verifier-due"
     TASK_ADDED = "task-added"
     TASK_AMENDED = "task-amended"
     TASK_AMENDMENT_APPLIED = "task-amendment-applied"

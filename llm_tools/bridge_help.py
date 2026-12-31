@@ -627,6 +627,9 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("control", "open the full control view"),
         ("agents", "live provider operations and native child agents"),
         ("screen", "read what the provider's terminal shows now"),
+        ("wait", "block until missions need you or finish (shell only)"),
+        ("mcp", "serve Bridge tools to an agent over MCP (shell only)"),
+        ("skill", "print or install the agent skill (shell only)"),
     )),
     ("Capacity and power", (
         ("usage", "capacity left for each provider"),
@@ -640,11 +643,6 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("backup", "copy the Bridge database to a file"),
         ("restore", "replace the Bridge database from a backup"),
         ("gc", "close the idle stations of finished missions"),
-    )),
-    ("Agents and scripts", (
-        ("wait", "block until missions need you or finish (shell only)"),
-        ("mcp", "serve Bridge tools to an agent over MCP (shell only)"),
-        ("skill", "print or install the agent skill (shell only)"),
     )),
     ("Distributed", (
         ("remote", "reach other computers through a coordinator"),
@@ -676,8 +674,7 @@ def root_help() -> str:
     lines = [
         "usage: llm-bridge [--target WORKER] [COMMAND] [ARGS]",
         "",
-        "Supervise AI work in your terminal. Run llm-bridge with no command to open the",
-        "home screen: your missions and a form for a new one. Opening it starts no provider.",
+        "Supervise AI work. llm-bridge alone opens your missions and starts no provider.",
     ]
     names = [name for _, entries in COMMAND_GROUPS for name, _ in entries]
     width = max(len(name) for name in names)
@@ -686,7 +683,7 @@ def root_help() -> str:
         lines += [f"  {name:<{width}}  {text}" for name, text in entries]
     lines += ["", "Global options"]
     lines += _rows(ROOT_GLOBAL_OPTIONS)
-    text = "\n".join(lines) + "\n\nllm-bridge COMMAND --help shows one command; llm-bridge help lists the topics.\n"
+    text = "\n".join(lines) + "\n"
     if ROOT_HELP_TRAILER:
         text += "\n" + ROOT_HELP_TRAILER.strip("\n") + "\n"
     return text
@@ -934,9 +931,8 @@ EXIT_STATUS_TEXT = """Exit status
   0  success or nothing to do         3  not found or ambiguous
   1  runtime failure                  4  wrong state
   2  usage error                        124  wait timed out
-  With --json an error is {"error": {"code", "message", "hint", "help"}} on
-  standard output, with the same status. help and the last "see:" line of an
-  error name the troubleshooting entry for that code."""
+  --json prints {"error": {"code", "message", "hint", "help"}} on stdout; help
+  and an error's last "see:" line name its troubleshooting entry."""
 ROOT_HELP_TRAILER = EXIT_STATUS_TEXT
 
 # Where every error message points. The troubleshooting page has one heading per error code, and

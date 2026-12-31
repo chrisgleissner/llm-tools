@@ -24,6 +24,10 @@ The default is `--for needs-you,finished`. A mission that was stopped by the
 operator matches neither; name `stopped` to wait for it. There is no `idle`
 condition, because Bridge has no single definition of an idle mission.
 
+While a running controller's verifier checks a task, the task does not count as
+`needs-you` and `task approve` is refused (exit status 4). A dead controller is
+reported after a second look one second later, also with `--timeout 0`.
+
 `wait` re-reads a mission when the database changes, and every 10 seconds for
 facts that are not stored there, such as a question on a native provider's screen.
 
@@ -79,7 +83,7 @@ Without `--allow-control` only reading tools are listed, and a call of a tool
 that changes state is refused. With it, the changing tools are available too,
 except those that decide about work. `task_verify`, `task_reject`,
 `proposal_accept`, `proposal_reject`, `proposal_decide`, `mission_steer` with
-`kind: verify` and `task_amend` with `requeue` need `--allow-approval`.
+`kind: verify` or `replace` and `task_amend` with `requeue` need `--allow-approval`.
 
 Never offered:
 

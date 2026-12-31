@@ -116,7 +116,8 @@ _WAIT_TOOL: dict[str, Any] = {
 
 def _switch_needed(operation: str, arguments: Mapping[str, Any]) -> str | None:
     """The server option a call needs, or ``None`` for a read."""
-    steered = operation == "mission.steer" and arguments.get("kind") == "verify"
+    # Normalised as the handler does; verify completes a task and replace sends a reviewed one back.
+    steered = operation == "mission.steer" and str(arguments.get("kind", "")).strip().lower() in {"verify", "replace"}
     requeued = operation == "task.amend" and bool(arguments.get("requeue"))  # sends a reviewed result back
     if operation in APPROVAL_OPERATIONS or steered or requeued:
         return "--allow-approval"

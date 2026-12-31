@@ -1896,6 +1896,22 @@ class BridgeStore:
             how, text = status.lower(), f"task {ordinal} is {status.lower()}"
         self._event(mission_id, "review-hold-released", {"task_ordinal": ordinal, "marker": marker, "how": how, "summary": f"hold released · {text}"}, task_id=task_id)
 
+    def verifier_running_tasks(self, mission_id: str) -> list[sqlite3.Row]:
+        """``id`` and ``ordinal`` of VERIFYING tasks whose verifier a live controller has yet to finish.
+
+        The controller writes ``verifier-due`` before a run can reach VERIFYING and ``verifier-done`` when
+        its verifier returns. A due event from before the current controller took over does not count, and
+        without a live controller nothing counts, so a crash never keeps the operator from deciding.
+        """
+        rows = self.db.execute(
+            "SELECT t.id,t.ordinal FROM tasks t WHERE t.mission_id=? AND t.status='VERIFYING' AND "
+            "(SELECT COALESCE(MAX(e.id),0) FROM events e WHERE e.mission_id=t.mission_id AND e.kind='verifier-due' AND json_extract(e.data_json,'$.task_id')=t.id) > "
+            "MAX((SELECT COALESCE(MAX(e.id),0) FROM events e WHERE e.mission_id=t.mission_id AND e.kind='verifier-done' AND json_extract(e.data_json,'$.task_id')=t.id),"
+            "(SELECT COALESCE(MAX(e.id),0) FROM events e WHERE e.mission_id=t.mission_id AND e.kind='controller-ownership'))",
+            (mission_id,),
+        ).fetchall()
+        return rows if rows and controller_running(mission_id, on_error=False) else []
+
     def record_verification_attempt(self, task_id: int, result: dict[str, Any]) -> None:
         with self._transaction():
             task = self._task_row(task_id)
