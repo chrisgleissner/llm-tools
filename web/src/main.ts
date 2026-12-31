@@ -218,6 +218,6 @@ const lacking = (
   ] as const
 ).find(([, t]) => t === "undefined")?.[0];
 if (lacking) {
-  app.replaceChildren(h("main", { id: "main", class: "auth", "data-unsupported": "" }, h("h1", {}, "This browser is not supported"), h("p", {}, `LLM Bridge needs ${lacking}, which this browser does not have. Open the console in a current version of Chrome, Edge, Firefox or Safari (or Chrome on Android).`)));
+  app.replaceChildren(h("main", { id: "main", class: "auth", "data-unsupported": "" }, h("h1", {}, "This browser is not supported"), h("p", {}, `LLM Bridge needs ${lacking}. Use a current Chrome, Edge, Firefox or Safari.`)));
   document.title = "Browser not supported - LLM Bridge";
 } else void route();

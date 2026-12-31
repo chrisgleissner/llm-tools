@@ -106,22 +106,22 @@ function faviconHref(dot: boolean): string {
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
-const canNotify = (): boolean => "Notification" in window;
-const notifyState = (): string => (canNotify() ? Notification.permission : "denied");
-const NOTIFY_GAP_MS = 5 * 60_000;
+/** True while the browser has notifications and the operator has not answered the permission question. */
+const canAsk = (): boolean => "Notification" in window && Notification.permission === "default";
 
 // ---- keyboard map: one table feeds the handlers and the `?` dialog
 interface Binding {
   keys: string[];
   /** Ctrl or Cmd plus the key. */
   mod?: boolean;
-  group: string;
-  label: string;
+  /** Only where the palette chunk, which words the list of shortcuts, cannot know it. */
+  label?: string;
   /** Return false when nothing was done, so the key keeps its normal behaviour. */
   run: () => boolean | void;
 }
 
 let navigate: (path: string) => void = () => {};
+let alerts: typeof import("./alerts") | null = null;
 let live: { hooks: ShellHooks; asks: () => void } | null = null;
 
 const mainEl = (): HTMLElement | null => document.getElementById("main");
@@ -166,26 +166,22 @@ function press(action: string): boolean {
 }
 
 const KEYMAP: Binding[] = [
-  ...NAV.map<Binding>((n) => ({ keys: ["g", n.key], group: "Go to", label: n.label, run: () => navigate(n.path) })),
-  { keys: ["j"], group: "Lists and items", label: "Next row", run: () => moveRow(1) },
-  { keys: ["k"], group: "Lists and items", label: "Previous row", run: () => moveRow(-1) },
+  ...NAV.map<Binding>((n) => ({ keys: ["g", n.key], label: n.label, run: () => navigate(n.path) })),
+  { keys: ["j"], run: () => moveRow(1) },
+  { keys: ["k"], run: () => moveRow(-1) },
   {
     keys: ["Enter"],
-    group: "Lists and items",
-    label: "Open the selected row",
     run: () => {
       const row = activeRow();
       if (!row || row !== document.activeElement) return false;
       (row.querySelector<HTMLElement>('[data-action="open"], a[href]') ?? row).click();
     },
   },
-  { keys: ["a"], group: "Lists and items", label: "Approve (selected row, or the page)", run: () => press("approve") },
-  { keys: ["r"], group: "Lists and items", label: "Reject (selected row, or the page)", run: () => press("reject") },
-  { keys: ["p"], group: "Lists and items", label: "Pause the open mission", run: () => press("pause") },
+  { keys: ["a"], run: () => press("approve") },
+  { keys: ["r"], run: () => press("reject") },
+  { keys: ["p"], run: () => press("pause") },
   {
     keys: ["c"],
-    group: "Lists and items",
-    label: "Focus the composer",
     run: () => {
       if (pageHandles("compose")) return true;
       const field = mainEl()?.querySelector<HTMLElement>("[data-composer] textarea, [data-composer] input");
@@ -195,17 +191,15 @@ const KEYMAP: Binding[] = [
   },
   {
     keys: ["/"],
-    group: "Anywhere",
-    label: "Search this page, or the palette",
     run: () => {
       const search = document.querySelector<HTMLElement>("[data-search]");
       if (search) search.focus();
       else void openPaletteLazy();
     },
   },
-  { keys: ["t"], group: "Anywhere", label: "Change the theme", run: () => void cycleTheme() },
-  { keys: ["?"], group: "Anywhere", label: "Show this list", run: () => shortcutDialog() },
-  { keys: ["Ctrl", "Cmd", "K"], mod: true, group: "Anywhere", label: "Command palette", run: () => void openPaletteLazy() },
+  { keys: ["t"], run: () => void cycleTheme() },
+  { keys: ["?"], run: () => shortcutDialog() },
+  { keys: ["Ctrl", "Cmd", "K"], mod: true, run: () => void openPaletteLazy() },
 ];
 
 /** The dialog is part of the lazily loaded palette chunk; the keymap that feeds it stays here. */
@@ -233,7 +227,7 @@ async function openPaletteLazy(): Promise<void> {
   try {
     const { openPalette } = await import("./palette");
     const { go, signOut } = live.hooks;
-    openPalette({ go, signOut, nav: NAV, theme: cycleTheme, density: toggleDensity, help: shortcutDialog, ask: canNotify() && notifyState() === "default" ? live.asks : undefined }, typed);
+    openPalette({ go, signOut, nav: NAV, theme: cycleTheme, density: toggleDensity, help: shortcutDialog, ask: canAsk() ? live.asks : undefined }, typed);
   } finally {
     document.removeEventListener("keydown", grab, true);
     palettePending = false;
@@ -307,14 +301,12 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
 
   // user menu
   const name = hooks.me()?.username ?? "admin";
-  const themeLabel = () => `Theme: ${savedTheme()}`;
-  const densityLabel = () => `Density: ${savedDensity()}`;
   const items: MenuItem[] = [
     { label: "Account", icon: "account", id: "menu-account", onSelect: () => hooks.go("/account") },
     { label: "Diagnostics", icon: "diagnostics", id: "menu-diagnostics", onSelect: () => hooks.go("/diagnostics") },
-    { get label() { return themeLabel(); }, icon: "sun", id: "menu-theme", onSelect: () => void cycleTheme() },
-    { get label() { return densityLabel(); }, icon: "overview", id: "menu-density", onSelect: () => void toggleDensity() },
-    ...(canNotify() && notifyState() === "default" ? [{ label: "Turn on browser notifications", icon: "alert" as const, id: "menu-notifications", onSelect: () => void askNotify() }] : []),
+    { get label() { return `Theme: ${savedTheme()}`; }, icon: "sun", id: "menu-theme", onSelect: () => void cycleTheme() },
+    { get label() { return `Density: ${savedDensity()}`; }, icon: "overview", id: "menu-density", onSelect: () => void toggleDensity() },
+    ...(canAsk() ? [{ label: "Turn on browser notifications", icon: "alert" as const, id: "menu-notifications", onSelect: () => void askNotify() }] : []),
     { label: "Keyboard shortcuts", icon: "keyboard", id: "menu-shortcuts", onSelect: shortcutDialog },
     { label: "Sign out", icon: "logout", id: "logout", danger: true, onSelect: hooks.signOut },
   ];
@@ -397,21 +389,12 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
 
   // browser notification opt-in (a button the operator presses; never on load)
   async function askNotify(): Promise<void> {
-    if (!canNotify() || notifyState() !== "default") return;
-    try {
-      await Notification.requestPermission();
-    } catch {
-      /* a browser without the promise form: nothing to do */
-    }
+    await alerts?.askNotify(); // loaded at mount, so the permission prompt still opens within the click
     offered = false; // answered or dismissed: the user menu still offers it again
     paintAttention();
   }
-  const offer = h(
-    "section",
-    { class: "panel notify-offer", "aria-label": "Browser notifications", hidden: true },
-    h("p", {}, "Get a browser notification when something needs you and this tab is in the background."),
-    h("div", { class: "actions" }, h("button", { type: "button", class: "btn primary small", onclick: () => void askNotify() }, "Turn on notifications"), h("button", { type: "button", class: "btn small", onclick: () => (setStored("bridge-notify-dismissed", "1"), paintAttention()) }, "Not now")),
-  );
+  // Filled by the alerts chunk: the offer is only shown for an item that arrives later.
+  const offer = h("section", { class: "panel notify-offer", "aria-label": "Browser notifications", hidden: true });
 
   // attention: badge, tab title, favicon, offer, notifications
   const iconLink = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
@@ -420,7 +403,6 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   let count = 0;
   let seen: Set<string> | null = null;
   let offered = false;
-  const notified = new Map<string, number>();
   const syncTitle = (): void => {
     const base = document.title.replace(prefix, "");
     const want = count > 0 ? `(${count}) ${base}` : base;
@@ -441,19 +423,8 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
     const keys = new Set(list.map((n) => n.key));
     // The offer follows the first needs-you item that arrives while the console is open; the user menu always has the same choice.
     if (seen && [...keys].some((k) => !seen?.has(k)) && count > 0 && getStored("bridge-notify-dismissed") !== "1") offered = true;
-    offer.hidden = !(offered && canNotify() && notifyState() === "default" && getStored("bridge-notify-dismissed") !== "1");
-    if (seen && notifyState() === "granted" && document.hidden) {
-      for (const n of list) {
-        if (seen.has(n.key) || Date.now() - (notified.get(n.key) ?? 0) < NOTIFY_GAP_MS) continue;
-        notified.set(n.key, Date.now());
-        try {
-          const note = new Notification(`${n.state.label}: ${n.name}`, { tag: n.key });
-          note.onclick = () => (window.focus(), hooks.go(n.path), note.close());
-        } catch {
-          /* the browser refused: the tab title and favicon still carry the count */
-        }
-      }
-    }
+    offer.hidden = !(offered && canAsk() && getStored("bridge-notify-dismissed") !== "1");
+    for (const n of list) if (seen && !seen.has(n.key)) alerts?.notify(n.key, `${n.state.label}: ${n.name}`, n.path, hooks.go);
     seen = keys;
   }
   const mo = titleEl ? new MutationObserver(syncTitle) : null;
@@ -492,6 +463,8 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   // The worker-offline and rate-limit-lifted notices are a chunk of their own, loaded once the shell is up.
   let stopAlerts = (): void => {};
   void import("./alerts").then((m) => {
+    alerts = m;
+    m.fillOffer(offer, () => void askNotify(), () => (setStored("bridge-notify-dismissed", "1"), paintAttention()));
     if (!shellDisposed) stopAlerts = m.mountAlerts(hooks.go);
   }).catch(() => {});
 

@@ -4,6 +4,7 @@
 import * as api from "./api";
 import { store, subscribe } from "./store";
 import { announce, say } from "./ui";
+import { h, hc } from "./dom";
 
 export const OFFLINE_MINUTES_CHOICES = [1, 5, 15, 30, 60];
 const OFFLINE_KEY = "bridge-notify-offline-min";
@@ -79,22 +80,44 @@ export function claim(key: string, now = Date.now()): boolean {
   }
 }
 
+const notified = new Map<string, number>();
+
+/** A browser notification for `key` while the tab is hidden and permission is granted, at most one per key in 5 minutes. The shell's "needs you" uses it too. */
+export function notify(key: string, text: string, path: string, go: (path: string) => void): void {
+  if (!("Notification" in window) || Notification.permission !== "granted" || !document.hidden || Date.now() - (notified.get(key) ?? 0) < NOTIFY_GAP_MS) return;
+  notified.set(key, Date.now());
+  try {
+    const note = new Notification(text, { tag: key });
+    note.onclick = () => (window.focus(), go(path), note.close());
+  } catch {
+    /* the browser refused: the toast, or the tab title and favicon, still show it */
+  }
+}
+
+export async function askNotify(): Promise<void> {
+  if (!("Notification" in window) || Notification.permission !== "default") return;
+  try {
+    await Notification.requestPermission();
+  } catch {
+    /* a browser without the promise form: nothing to do */
+  }
+}
+
+/** The opt-in panel under the header: a button the operator presses, never a prompt on load. */
+export function fillOffer(offer: HTMLElement, ask: () => void, dismiss: () => void): void {
+  offer.replaceChildren(
+    h("p", {}, "Get a browser notification when something needs you and this tab is in the background."),
+    hc("div", "actions", h("button", { type: "button", class: "btn primary small", onclick: ask }, "Turn on notifications"), h("button", { type: "button", class: "btn small", onclick: dismiss }, "Not now")),
+  );
+}
+
 export function mountAlerts(go: (path: string) => void): () => void {
-  const notified = new Map<string, number>();
   const alerted = new Set<string>();
   let baselined = false;
   const notice = (key: string, text: string, label: string, path: string): void => {
     if (!claim(key)) return;
     announce(text, "info", "", { action: { label, run: () => go(path) } });
-    if ("Notification" in window && Notification.permission === "granted" && document.hidden && Date.now() - (notified.get(key) ?? 0) >= NOTIFY_GAP_MS) {
-      notified.set(key, Date.now());
-      try {
-        const note = new Notification(text, { tag: key });
-        note.onclick = () => (window.focus(), go(path), note.close());
-      } catch {
-        /* the browser refused: the toast still shows */
-      }
-    }
+    notify(key, text, path, go);
   };
   const check = (): void => {
     if (!store.loaded || store.conn !== "live") return;
