@@ -171,6 +171,7 @@ test.describe("notifications for a worker that is offline and a rate limit that 
     await page.goto("/");
     await expect(page.locator("#conn")).toContainText("Live");
     await page.clock.runFor(2000);
+    await expect(page.locator("#capacity")).toContainText("Claude"); // the first read must have seen the provider waiting
     app.setProviderReady("claude", true);
     await page.clock.runFor(61_000);
     await expect.poll(() => page.evaluate(() => (window as unknown as { __notes: string[] }).__notes)).toContain("Claude has capacity again. The rate limit has lifted.");
