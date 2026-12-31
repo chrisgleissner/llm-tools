@@ -352,6 +352,8 @@ llm-bridge wait MISSION_ID --timeout 600 --json
 
 `llm-bridge wait` blocks until a mission needs you or finishes. See
 [agent-api.md](agent-api.md#waiting) for the conditions and the output.
+Coding agents can use `llm-bridge mcp` and `llm-bridge skill`; see
+[agent-api.md](agent-api.md).
 
 `status` reports the mission, tasks and their states, recent operations, pending
 commands and recent events. `--json` selects machine-readable output. It does not

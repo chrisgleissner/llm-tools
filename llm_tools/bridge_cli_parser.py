@@ -398,6 +398,9 @@ def _build_parser(
     wait.add_argument("--timeout", metavar="SECONDS", type=float, default=None, help="give up after SECONDS with exit status 124; 0 checks once (default: no limit)")
     _add_json_arg(wait)
 
+    mcp = sub.add_parser("mcp", help="serve Bridge tools to an agent over MCP on standard input and output")
+    mcp.add_argument("--allow-control", action="store_true", help="also offer the tools that change state (create, start, approve, stop and others); without it the server is read-only")
+
     screen = sub.add_parser("screen", help="read a bounded snapshot of a native provider's current screen")
     _add_mission_arg(screen, default_mission)
     _add_json_arg(screen)

@@ -44,3 +44,59 @@ With `--json`:
 `matched` is `null` for a mission that has not met a condition. `next_step` is the
 sentence `status` would show, or `null` when there is nothing to do. A provider
 session that Bridge launched cannot run `wait`.
+
+## MCP server
+
+```bash
+llm-bridge mcp [--allow-control]
+```
+
+`mcp` is a [Model Context Protocol](https://modelcontextprotocol.io/) server on
+standard input and output: newline-delimited JSON-RPC 2.0, no network listener.
+It implements the handshake revisions `2025-11-25`, `2025-06-18` and
+`2024-11-05` (`initialize`, `ping`, `tools/list`, `tools/call` and the
+`initialized` and `cancelled` notifications). A client of revision `2026-07-28`
+gets "method not found" for `server/discover` and falls back to `initialize`.
+Standard output carries protocol messages only; diagnostics go to standard
+error. The server ends at end of input.
+
+```bash
+claude mcp add llm-bridge -- llm-bridge mcp
+codex mcp add llm-bridge -- llm-bridge mcp
+```
+
+A client that does not pass its environment on to MCP servers needs
+`LLM_BRIDGE_STATE_DIR` set in the registration if you use one.
+
+### Tools
+
+Each tool is one operation of the command layer that the CLI and the remote
+worker use (`llm_tools/bridge_commands.py`), with dots written as underscores:
+`task.show` is `task_show`. `wait` is added; its `timeout_seconds` defaults to
+50 and is at most 600.
+
+Without `--allow-control` only reading tools are listed, and a call of a tool
+that changes state is refused. With it, the changing tools are available too.
+
+Never offered:
+
+| Operation or parameter | Reason |
+| --- | --- |
+| `mission.delete` | Deletes a mission. |
+| `mission.suspend_until_credits` | Suspends this computer. |
+| `worker.restore` | Replaces the mission database. |
+| `trust_folder` of `mission.create` | Answers a provider's trust question for a folder. |
+| `commit`, `push` of `mission.settings.patch` | Bridge commits and pushes with your git identity; refused as for a remote request. |
+| `isolate`, `unsupported_options`, `include_config`, `full` | Refused by the operation itself, or unbounded output. |
+
+Screen reading and terminal streaming (`llm-bridge screen`, `attach`) are not
+operations of the command layer and have no tool. `task_output`, `task_diff` and
+`mission_activity_line` return provider output, as the matching commands do.
+
+Results are limited to 64 KiB: long strings are shortened first. Every result
+with mission data starts with a note that the data is untrusted.
+
+`--allow-control` lets the client approve tasks and start paid provider work.
+A provider session that Bridge launched cannot start the server; this guard is
+advisory (the provider runs as your user) and relies on the client passing
+`LLM_BRIDGE_MANAGED` on to the server.

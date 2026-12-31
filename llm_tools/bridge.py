@@ -1043,8 +1043,8 @@ def dispatch_console_command(mission_id: str, command_line: str) -> str | Termin
                 return topic_text(" ".join(words[1:]))
             return topic_text("console")
 
-        if command == "wait" and "--help" not in words and "-h" not in words:
-            return "error: wait blocks, so it does not run in the console; run llm-bridge wait in a shell"
+        if command in {"wait", "mcp"} and "--help" not in words and "-h" not in words:
+            return f"error: {command} does not run in the console; run llm-bridge {command} in a shell"
         if command == "missions" and len(words) == 1:
             return TerminalAction(mission_id, None, "pick")
         if command == "leave":
@@ -2698,6 +2698,10 @@ def _main(argv: list[str] | None = None) -> int:
             from .bridge_wait import run_wait
 
             return run_wait(args)
+        if args.command == "mcp":
+            from .bridge_mcp import run_stdio
+
+            return run_stdio(allow_control=args.allow_control)
         if args.command == "agents":
             from .bridge_agents import format_agent_map
 

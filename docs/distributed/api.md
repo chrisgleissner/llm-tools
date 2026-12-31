@@ -283,6 +283,8 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `mission color` | Alias of `mission colour`; same typed settings field. |
 | `status` | Typed `mission.status`; resource `GET /api/v1/missions/{id}`. |
 | `screen` | Exclusion: raw pane snapshot is intentionally not exposed; replacement is scoped `GET /api/v1/terminal` WebSocket. |
+| `wait` | Exclusion: blocks on the local database; a REST client follows the mission events instead. |
+| `mcp` | Exclusion: local MCP server on standard input and output; not a coordinator operation. |
 | `agents` | Typed `mission.agents`; mission-filtered reads use `GET /api/v1/missions/{id}/agents`, while all-mission reads use `GET /api/v1/workers/{name}/agents`. |
 | `suspend-until-credits` | Typed `mission.suspend_until_credits`; admin-scoped resource `POST /api/v1/missions/{id}/suspend-until-credits`; worker requires `--allow-power`. |
 | `task add` | Typed `task.add`; resource `POST /api/v1/missions/{id}/tasks`. `--depends-on` numbers are resolved against that worker mission. |
@@ -406,7 +408,7 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `--from` | Local station-picker origin; no API parameter. |
 | `--output` | Local backup destination; `backup --target` is explicitly excluded because the coordinator has no streaming artifact route and must not journal backup prompts/evidence. |
 | `--input` | `worker.restore` resource body `input`; the path is checked against enrolled real-path roots by the worker. |
-| `--allow-control` | Local worker enrollment control policy; coordinator accepts worker token separately. |
+| `--allow-control` | Local worker enrollment control policy; coordinator accepts worker token separately. With `mcp`, a local choice of which MCP tools are offered. |
 | `--allow-create` | Local worker opt-in required for remote mission creation; no request can override the worker setting. |
 | `--allow-root` | Local repeatable real-path boundary for remote creation and restore input; paths are resolved and enforced by the worker. |
 | `--allow-power` | Local worker opt-in required for remote power operations; no request can override the worker setting. |
@@ -427,6 +429,9 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `--exclude-client` | Internal local tmux cleanup selector; never remote. |
 | `--startup-token` | Internal controller startup handoff; never remote. |
 | `--after-task` | Local `pause`/`stop` timing (steering intent `pause-after-iteration` or `stop-after-task`). Refused with `--target`; use `steer` remotely. |
+| `--for` | Local `wait` conditions. |
+| `--any` | Local `wait` completion rule. |
+| `--timeout` | Local `wait` limit. |
 | `--background` | Internal controller launch flag; never remote. |
 | `--bundle` | Local `doctor` diagnostic archive written to this host; no remote equivalent. |
 | `--capabilities` | Local `doctor` provider capability matrix from the registry and the evidence files on this host; no remote equivalent. |
