@@ -4,6 +4,24 @@ from __future__ import annotations
 import textwrap
 
 TOPICS: dict[str, str] = {
+    "notifications": """Notifications
+
+A mission's controller can tell you when the mission needs you. Everything is off
+until the config file (~/.config/llm-tools/config.toml) has a [bridge.notify] table:
+
+  [bridge.notify]
+  desktop = true                       # notify-send or osascript
+  command = ["my-notifier"]            # gets one JSON object on stdin, no shell
+  webhook_url = "https://..."          # https, or http to this computer
+  webhook_format = "ntfy"              # json, slack or ntfy
+  on = ["needs-you", "blocked", "finished", "failed"]   # also: "limit"
+
+Check it with llm-bridge notify --test; llm-bridge doctor lists the channels.
+Each event is sent once, and the same condition of a mission at most every 5
+minutes. Nothing is sent for what already holds when a controller starts, or
+after you stop or cancel a mission. A failing channel does not affect the
+mission; Activity records it at most once an hour. The webhook URL is kept out
+of saved missions, events, doctor output and the diagnostic bundle.""",
     "quickstart": """LLM Bridge — supervise AI work in your terminal
 
 Needs: Python 3.11+, tmux, and one provider CLI that is installed and signed in.
@@ -522,6 +540,7 @@ TOPIC_SUMMARIES: dict[str, str] = {
     "github": "start from an issue, open a pull request, act on CI and review feedback",
     "recovery": "what to do after an error, a lost terminal or an unknown result",
     "remote": "use Bridge over SSH and share a window",
+    "notifications": "be told when a mission needs you or finishes",
     "distributed": "run missions on other computers through a coordinator",
 }
 
@@ -616,6 +635,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     )),
     ("Data", (
         ("events", "recent mission events"),
+        ("notify", "send a test notification"),
         ("view", "read a text file in the pager"),
         ("backup", "copy the Bridge database to a file"),
         ("restore", "replace the Bridge database from a backup"),
@@ -794,6 +814,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "mission set": ("Change a saved mission setting: automatic continue, team guidance, token spend, or suspending when rate limited", "mission set --mission ID --auto-continue on"),
     "mission colour": ("Pin the mission's identity colour (1-8) or return to the automatic one", "mission colour --mission ID 3"),
     "mission delete": ("Permanently delete a mission that never started or has ended or been stopped, with its tasks, events and logs; asks first, and refuses a running one", "mission delete ID"),
+    "notify": ("Send a test message through each notification channel of [bridge.notify]; exits 1 when a channel fails or none is configured", "notify --test"),
     "theme": ("Show the detected terminal background, the active colour theme and a swatch per role", "theme --theme light"),
     "backup": ("Write a consistent copy of the Bridge database (missions, tasks, events); an existing file is never overwritten", "backup --output bridge-backup.db"),
     "restore": ("Replace the Bridge database with a backup; the current one is kept beside it", "restore --input bridge-backup.db"),

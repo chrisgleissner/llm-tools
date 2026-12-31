@@ -1372,9 +1372,12 @@ def _frozen_tool_config() -> str:
 
     path = toolconfig.config_path()
     try:
-        return path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
     except OSError:
         return ""
+    from .bridge_notify import strip_notify
+
+    return strip_notify(text)  # the webhook URL is a secret and is never stored with a mission
 
 
 
@@ -2821,6 +2824,14 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command == "theme":
             _print_theme(args)
             return 0
+        if args.command == "notify":
+            from . import bridge_notify
+
+            if not args.test:
+                return _fail("notify needs --test: llm-bridge notify --test", "usage", EXIT_USAGE, args.json)
+            results = bridge_notify.send_test(bridge_notify.load())
+            _print_result({"channels": results}, args.json, lambda value: bridge_notify.format_test_results(value["channels"]))
+            return 0 if results and all(item["ok"] for item in results) else 1
         if args.command == "doctor" and getattr(args, "capabilities", False):
             from . import bridge_capabilities
 
@@ -2833,7 +2844,7 @@ def _main(argv: list[str] | None = None) -> int:
                 import shutil
 
                 tmux_available = bool(shutil.which("tmux"))
-                from . import bridge_doctor
+                from . import bridge_doctor, bridge_notify
 
                 integrity = store.db.execute("PRAGMA integrity_check").fetchone()[0]
                 verdict = bridge_doctor.readiness(providers, integrity=integrity)
@@ -2845,6 +2856,7 @@ def _main(argv: list[str] | None = None) -> int:
                     "tmux_available": tmux_available,
                     "mission": mission,
                     "providers": providers,
+                    "notifications": bridge_notify.channel_reports(bridge_notify.load()),
                     **verdict,
                     "next_steps": bridge_doctor.next_steps(
                         tmux_available=tmux_available, providers=providers,

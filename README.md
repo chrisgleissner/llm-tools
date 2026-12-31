@@ -198,6 +198,10 @@ mission; older missions without saved policy keep their original prompts until
 explicitly configured. The [Bridge operations guide](./docs/llm-bridge/operations.md#provider-native-teams-and-token-spend-preference)
 covers the three preferences, provider fallback, and repeated-invocation prompt overhead.
 
+Bridge can notify you when a mission needs you, is blocked, finishes or fails: desktop notification,
+a command, or a webhook (JSON, Slack or ntfy). All are off until `[bridge.notify]` is set; check it
+with `llm-bridge notify --test`. See [Notifications](./docs/llm-bridge/operations.md#notifications).
+
 [User guide →](./docs/llm-bridge/guide.md) · [Go deeper →](./docs/llm-bridge/operations.md)
 
 ### Distributed use (optional)

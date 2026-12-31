@@ -57,6 +57,15 @@
 # Theme. `llm-bridge theme`
 # previews the result. Env overrides: LLM_BRIDGE_THEME, LLM_BRIDGE_BACKGROUND,
 # LLM_BRIDGE_COLOR_<ROLE>.
+# Notifications from the mission controller, all off without this table. See
+# "Notifications" in docs/llm-bridge/operations.md; test with `llm-bridge notify --test`.
+#[bridge.notify]
+#on = ["needs-you", "blocked", "finished", "failed"]   # also: "limit"
+#desktop = true                      # notify-send (Linux) or osascript (macOS)
+#command = ["/usr/local/bin/my-notifier"]   # no shell; one JSON object on stdin
+#webhook_url = "https://ntfy.sh/your-topic"  # secret; https, or http to loopback
+#webhook_format = "ntfy"             # json | slack | ntfy
+#
 #[bridge.theme]
 #name       = "dark"     # dark | light | high-contrast | neutral | mono
 #background = "dark"     # dark | light; used when `name` does not fix it

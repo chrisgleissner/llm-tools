@@ -654,6 +654,8 @@ def format_doctor(report: dict[str, Any]) -> str:
     ]
     for index, check in enumerate(report.get("providers") or []):
         lines.append(f"{'Providers' if index == 0 else '':<17}{provider_check_text(check, mission=isinstance(report.get('mission'), dict))}")
+    for index, channel in enumerate(report.get("notifications") or []):
+        lines.append(f"{'Notifications' if index == 0 else '':<17}{channel['channel']} · {'usable' if channel['usable'] else 'NOT usable'} · {channel['detail']}")
     mission = report.get("mission")
     if isinstance(mission, dict):
         lines.append(f"Mission          {short_id(mission['id'])} \"{_clip(mission.get('name', ''), _NAME_LIMIT)}\" · {mission.get('status')} · {home_relative(mission.get('cwd', ''))}")

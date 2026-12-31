@@ -57,7 +57,7 @@ from .capacity import ALL_PROVIDERS
 # Allowed keys per section. Unknown keys are a hard error so typos surface
 # immediately instead of being silently ignored.
 _TOP_LEVEL_KEYS = frozenset({"defaults", "providers", "ralph", "scheduler", "routes", "budget", "copilot", "usage", "bridge"})
-_BRIDGE_KEYS = frozenset({"theme", "teams", "token_spend", "retention", "task_notices", "verifiers"})
+_BRIDGE_KEYS = frozenset({"theme", "teams", "token_spend", "retention", "task_notices", "verifiers", "notify"})
 _USAGE_KEYS = frozenset({"providers"})
 _BUDGET_KEYS = frozenset({"monthly", "currency"})
 _COPILOT_KEYS = frozenset({"monthly_spend_limit", "currency"})
@@ -281,6 +281,13 @@ def _validate(raw: Any) -> dict[str, Any]:
             _fail("bridge.token_spend must be low, medium, or high")
         if "verifiers" in bridge:
             _validate_verifiers(bridge["verifiers"])
+        if "notify" in bridge:
+            from . import bridge_notify
+
+            try:
+                bridge_notify.validate_table(bridge["notify"])
+            except ValueError as exc:
+                _fail(str(exc))
         if "retention" in bridge:
             from . import bridge_retention  # stdlib-only module; imported here to keep config start-up lean
 
