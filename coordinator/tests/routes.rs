@@ -217,6 +217,51 @@ async fn fetch_metadata_blocks_cross_site_cookie_requests_except_console_navigat
         .await;
     refused_with(websocket.expect_err("cross-site WebSocket request must be rejected"), 403);
 
+    // The handshake as Safari sends it (`Sec-Fetch-Dest: websocket`): same-origin with the coordinator's Origin only.
+    let session = format!("__Host-bridge_session={cookie}");
+    let origin = env.origin();
+    let safari = |site: &'static str, origin: Option<String>| {
+        let mut headers = vec![
+            ("cookie".to_string(), session.clone()),
+            ("sec-fetch-site".to_string(), site.to_string()),
+            ("sec-fetch-mode".to_string(), "websocket".to_string()),
+            ("sec-fetch-dest".to_string(), "websocket".to_string()),
+        ];
+        headers.extend(origin.map(|o| ("origin".to_string(), o)));
+        headers
+    };
+    let connect = |headers: Vec<(String, String)>| {
+        let env = &env;
+        async move {
+            let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            env.ws("/api/v1/stream", &headers).await
+        }
+    };
+    assert!(
+        connect(safari("same-origin", Some(origin.clone()))).await.is_ok(),
+        "same-origin Safari handshake"
+    );
+    refused_with(connect(safari("cross-site", Some(origin.clone()))).await.expect_err("cross-site"), 403);
+    refused_with(connect(safari("same-site", Some(origin.clone()))).await.expect_err("same-site"), 403);
+    refused_with(connect(safari("same-origin", None)).await.expect_err("no Origin"), 403);
+    refused_with(
+        connect(safari("same-origin", Some("https://evil.example".into())))
+            .await
+            .expect_err("foreign Origin"),
+        403,
+    );
+    let (status, problem) = admin
+        .send(
+            admin
+                .bare(Method::GET, "/api/v1/tokens")
+                .header("cookie", session.clone())
+                .header("sec-fetch-site", "same-origin")
+                .header("sec-fetch-mode", "websocket")
+                .header("sec-fetch-dest", "websocket"),
+        )
+        .await;
+    assert_eq!((status, problem["code"].as_str()), (403, Some("cross-site-request")), "a normal route");
+
     let (status, created) = admin
         .post(
             "/api/v1/tokens",

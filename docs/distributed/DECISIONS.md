@@ -958,3 +958,11 @@ Second review follow-up. Replayed summaries (`replay: true` on the deferred `eve
 - PRD-013: restore is implemented as a guided console action with step-up (SEC2-008), as the spec requires. The register keeps PRD-013 at [~] until then, even if a diagnostics view merges earlier.
 - DOG-020: the remaining fixed write cost of about 32 KB per accepted batch is deferred to 1.6.0. Batching already bounds SD-card wear (see benchmarks.md). The rowid events-table rewrite is a large schema change with low benefit for one operator.
 - UX-001, UX-005, UX-010: the live persona observations are run once by an agent acting as each persona against the demo environment. The transcripts are kept as evidence instead of being waived.
+
+## D58 Route bundle caps for the diagnostics view (2026-12-31)
+
+Decided by the lead under the maintainer's delegation of 2026-12-31.
+
+- Routes `jsRaw`: 114900 to 117100 bytes (measured 117056). Routes `jsGzip`: 47000 to 47800 bytes (measured 47719). Each cap is the measured size, with the release-engineering enrolment steps and the other merged web work included, rounded up to the next 100 bytes, without reserve.
+- The growth is the diagnostics view: the overall status, one row per check with its fix, and the backup panel. It is lazily loaded.
+- Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000) and the 2.5 s LCP limit, because every visit pays for them.

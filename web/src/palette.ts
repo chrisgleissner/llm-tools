@@ -1,7 +1,7 @@
 // Command palette (spec 7.1): a modal combobox over missions, provider sessions and actions. Loaded by dynamic import on first use.
 // Ctrl/Cmd+K opens it, typing filters, the first result is preselected and Enter runs it.
 import * as api from "./api";
-import { h } from "./dom";
+import { h, hc } from "./dom";
 import { missionState, store } from "./store";
 import { compactAge } from "./state";
 import { openPanel } from "./ui";
@@ -99,7 +99,7 @@ export function openPalette(ctx: PaletteContext, initial = ""): void {
     if (!moved || at >= shown.length) at = 0;
     list.replaceChildren(
       ...shown.map((e, i) => {
-        const o = h("div", { id: `palette-o${i}`, role: "option", class: "palette-option", "aria-selected": String(i === at) }, h("span", { class: "kind" }, e.kind), h("span", { class: "title" }, e.title), e.detail ? h("span", { class: "muted detail" }, e.detail) : null);
+        const o = h("div", { id: `palette-o${i}`, role: "option", class: "palette-option", "aria-selected": String(i === at) }, hc("span", "kind", e.kind), hc("span", "title", e.title), e.detail ? hc("span", "muted detail", e.detail) : null);
         o.addEventListener("click", () => run(e));
         o.addEventListener("pointermove", () => select(i, false));
         return o;
@@ -181,8 +181,8 @@ export function shortcutHelp(keymap: Shortcut[]): void {
   const body = h(
     "div",
     {},
-    h("p", { class: "muted" }, "Shortcuts work when no text field or terminal has focus. Escape closes a dialog or menu."),
-    ...groups.flatMap((g) => [h("h3", {}, g), h("dl", { class: "shortcuts" }, ...keymap.filter((b) => b.group === g).flatMap((b) => [h("dt", {}, ...keys(b)), h("dd", {}, b.label)]))]),
+    hc("p", "muted", "Shortcuts work when no text field or terminal has focus. Escape closes a dialog or menu."),
+    ...groups.flatMap((g) => [h("h3", {}, g), hc("dl", "shortcuts", ...keymap.filter((b) => b.group === g).flatMap((b) => [h("dt", {}, ...keys(b)), h("dd", {}, b.label)]))]),
   );
   openPanel({ title: "Keyboard shortcuts", id: "shortcut-help", body });
 }

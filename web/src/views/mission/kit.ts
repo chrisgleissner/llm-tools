@@ -1,6 +1,6 @@
 // Small helpers shared by the lazily loaded modules of the mission page.
 import type { WorkerInfo } from "../../api";
-import { absTime, button, copyText, h, hooks, relFromMs } from "../../dom";
+import { absTime, button, copyText, h, hooks, relFromMs, hc } from "../../dom";
 import { icon } from "../../icons";
 import { announce } from "../../ui";
 import type { Task } from "./types";
@@ -17,7 +17,7 @@ export const since = (w: WorkerInfo | undefined): string => (w?.last_seen ? ` si
 export const finished = (status: string): boolean => status === "COMPLETED" || status === "CANCELLED";
 
 /** A `<time>` with the relative form as text and the absolute form as title. */
-export const tsEl = (ms: number): HTMLElement => h("time", { class: "ts", datetime: new Date(ms).toISOString(), "data-ms": ms, title: absTime(new Date(ms)) }, h("span", { class: "rel" }, relFromMs(ms)));
+export const tsEl = (ms: number): HTMLElement => h("time", { class: "ts", datetime: new Date(ms).toISOString(), "data-ms": ms, title: absTime(new Date(ms)) }, hc("span", "rel", relFromMs(ms)));
 
 /** Announce why a change is refused (`why` is the reason, "" when allowed); true when it was refused. */
 export function refused(why: string, action = ""): boolean {

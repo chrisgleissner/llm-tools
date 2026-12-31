@@ -1,5 +1,5 @@
 import * as api from "../api";
-import { errorBlock, h, deferSkeleton, isoTime } from "../dom";
+import { errorBlock, h, deferSkeleton, isoTime, hc } from "../dom";
 import { icon, type IconName } from "../icons";
 import { apiMsg, facts } from "../kit-b";
 import { store, subscribe } from "../store";
@@ -131,8 +131,8 @@ export function diagnostics(root: HTMLElement): () => void {
         "dg-queue",
         "Command queues",
         counts.length > 0
-          ? h("ul", { class: "plain" }, ...Object.entries(depths).map(([w, s]) => h("li", {}, h("strong", { class: "nowrap" }, w), ` ${Object.entries(s).map(([k, v]) => `${v} ${k}`).join(", ")}`)))
-          : h("p", { class: "muted" }, "No unfinished commands."),
+          ? hc("ul", "plain", ...Object.entries(depths).map(([w, s]) => h("li", {}, hc("strong", "nowrap", w), ` ${Object.entries(s).map(([k, v]) => `${v} ${k}`).join(", ")}`)))
+          : hc("p", "muted", "No unfinished commands."),
       ),
       ...(rows.length > 0
         ? [
@@ -143,7 +143,7 @@ export function diagnostics(root: HTMLElement): () => void {
                 "ul",
                 { class: "plain", id: "diag-checks" },
                 ...rows.map((r) =>
-                  h("li", { "data-check": r.name, "data-status": r.status }, h("strong", { class: "nowrap" }, r.name), " ", statusBadge(r.status), " ", h("span", {}, r.value), r.fix ? h("p", { class: "muted" }, `Fix: ${r.fix}`) : null),
+                  h("li", { "data-check": r.name, "data-status": r.status }, hc("strong", "nowrap", r.name), " ", statusBadge(r.status), " ", h("span", {}, r.value), r.fix ? hc("p", "muted", `Fix: ${r.fix}`) : null),
                 ),
               ),
             ),
@@ -155,8 +155,8 @@ export function diagnostics(root: HTMLElement): () => void {
               "dg-backup",
               "Backups",
               grid("Backups", backup),
-              ...(backupOff ? [h("p", { class: "muted" }, "Automatic backups are off. Set backup_interval_hours above 0 in the coordinator configuration to turn them on.")] : []),
-              h("p", { class: "muted" }, "Restore is done on the coordinator host: bridge-coordinator restore --input FILE."),
+              ...(backupOff ? [hc("p", "muted", "Automatic backups are off. Set backup_interval_hours above 0 in the coordinator configuration to turn them on.")] : []),
+              hc("p", "muted", "Restore is done on the coordinator host: bridge-coordinator restore --input FILE."),
             ),
           ]
         : []),

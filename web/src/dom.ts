@@ -5,6 +5,9 @@ type Child = Node | string | number | null | undefined | false;
 type Attrs = Record<string, string | number | boolean | EventListener | null | undefined>;
 
 /** Small hyperscript helper: `h("button", {class: "x", onclick: fn}, "Label")`. */
+/** `h` for an element that only has a class: the lazy chunks call it often enough for the shorter form to count (bundle budget). */
+export const hc = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, ...kids: Child[]): HTMLElementTagNameMap[K] => h(tag, { class: cls }, ...kids);
+
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {

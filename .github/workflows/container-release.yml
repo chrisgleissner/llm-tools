@@ -10,11 +10,13 @@ permissions:
 
 jobs:
   publish:
+    if: github.ref_type == 'tag'
     name: Build, publish, sign and attest coordinator image
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
-      contents: read
+      # write: attaches the SBOM to the GitHub release.
+      contents: write
       packages: write
       id-token: write
       attestations: write
@@ -64,24 +66,31 @@ jobs:
           subject-name: ${{ steps.build.outputs.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
-      - name: Install pinned Syft and verify its archive
-        env:
-          SYFT_VERSION: 1.57.0
-        run: |
-          curl --fail --location --silent --show-error \
-            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
-            -o "$RUNNER_TEMP/syft.tar.gz"
-          curl --fail --location --silent --show-error \
-            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_checksums.txt" \
-            -o "$RUNNER_TEMP/syft-checksums.txt"
-          (cd "$RUNNER_TEMP" && grep 'syft_1.57.0_linux_amd64.tar.gz$' syft-checksums.txt | sha256sum --check)
-          tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP" syft
+      - uses: ./.github/actions/install-syft
       - name: Produce CycloneDX SBOM for the published image
         env:
           IMAGE: ${{ steps.build.outputs.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: "$RUNNER_TEMP/syft $IMAGE@$DIGEST -o cyclonedx-json=container.cdx.json"
+      - name: Attest the SBOM to the published image
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign attest --yes --type cyclonedx --predicate container.cdx.json "$IMAGE@$DIGEST"
+      - name: Attach the SBOM to the existing GitHub release
+        # Upload only: creating the release is left to release.yml, which checks the tag and version first.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 60); do
+            gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break
+            sleep 30
+          done
+          sha256sum container.cdx.json > container.cdx.json.sha256
+          gh release upload "$GITHUB_REF_NAME" container.cdx.json container.cdx.json.sha256 --clobber
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # The artifact is kept even when the release upload above fails.
+        if: always()
         with:
           name: coordinator-container-cyclonedx-${{ github.ref_name }}
           path: container.cdx.json

@@ -84,7 +84,10 @@ export function missionWindow({ list, specs, threshold, stopped, h, reconcile }:
       run(slice.start, slice.end);
       if (slice.after) out.push(space("after", slice.after));
     }
+    const y = scrollY;
     reconcile(list, out);
+    // WebKit's scroll anchoring follows rows that move during the rebuild and can end at the top of the page. The spacers keep the list's height, so a jump of more than a screen up is not the operator's.
+    if (y - scrollY > innerHeight) scrollTo(0, y);
     // Each row is announced as one of the whole list although most are not in the DOM, and its height is kept by key.
     let changed = false;
     for (const li of list.querySelectorAll<HTMLElement>(".mrow[data-row-key]")) {
