@@ -654,6 +654,8 @@ def format_doctor(report: dict[str, Any]) -> str:
     ]
     for index, check in enumerate(report.get("providers") or []):
         lines.append(f"{'Providers' if index == 0 else '':<17}{provider_check_text(check, mission=isinstance(report.get('mission'), dict))}")
+    for index, channel in enumerate(report.get("notifications") or []):
+        lines.append(f"{'Notifications' if index == 0 else '':<17}{channel['channel']} · {'usable' if channel['usable'] else 'NOT usable'} · {channel['detail']}")
     mission = report.get("mission")
     if isinstance(mission, dict):
         lines.append(f"Mission          {short_id(mission['id'])} \"{_clip(mission.get('name', ''), _NAME_LIMIT)}\" · {mission.get('status')} · {home_relative(mission.get('cwd', ''))}")
@@ -907,6 +909,10 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     ]
     if mission.get("isolation") == "worktree":
         lines.insert(2, f"Isolation   worktree on branch {mission.get('branch')} from {str(mission.get('base_commit') or '')[:10]} in {home_relative(mission.get('origin_cwd') or '')} · merge it back with: git merge {mission.get('branch')}")
+    pr = config.get("pr") if isinstance(config.get("pr"), dict) else None
+    if pr:
+        watch = config.get("pr_watch") or {}
+        lines.append(f"PR          {printable(pr.get('url', ''))} · {watch.get('state') or 'OPEN'} · details: llm-bridge mission pr {short_id(mission['id'])}")
     rotation = rotation_names(config)
     if rotation:
         lines.append(f"Rotation    {' → '.join(rotation)}")

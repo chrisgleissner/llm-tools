@@ -22,6 +22,7 @@ Related guides:
 | --- | --- |
 | Install Bridge and start a first mission | [Install and create a mission](#install-and-create-a-mission) |
 | Script Bridge, read exit codes, report a bug | [Command-line use](#command-line-use) |
+| Be told when a mission needs you or finishes | [Notifications](#notifications) |
 | Work in the console and its views | [Daily console use](#daily-console-use) |
 | Add, verify, approve or reject tasks | [Tasks and verification](#task-ordering-and-verification) |
 | Pause, stop, resume or cancel work | [Attach, pause, stop, and resume](#attach-pause-stop-and-resume) |
@@ -1079,6 +1080,44 @@ Measured overhead:
   context. Distinct task content and stored original text are preserved.
 - No equivalent direct-provider run has established marginal token overhead or
   parity.
+
+## Notifications
+
+The mission controller can report a mission to you outside the terminal. All channels are off until
+the operator's config has a `[bridge.notify]` table ([configuration](../configuration.md#notifications)).
+
+| `on` value | Sent when |
+| --- | --- |
+| `needs-you` | A task awaits your review, a provider asks a question, or proposed tasks await a decision. |
+| `blocked` | A task is blocked, or Bridge paused the mission (budget, commit or push). |
+| `failed` | A task or the mission failed. |
+| `finished` | The mission completed. |
+| `limit` | A provider reported a usage limit, or the mission waits for capacity. Not in the default list. |
+
+A message holds the mission ID and name, the condition, the mission status, one next-step sentence
+and a timestamp. It holds no prompt text, provider output or paths. The `command` channel and the
+`json` webhook format receive exactly this object:
+
+```json
+{"mission_id": "…", "mission_name": "demo", "condition": "finished", "status": "COMPLETED", "next_step": "…", "timestamp": "2027-01-01T12:00:00+00:00"}
+```
+
+Delivery rules:
+
+- Each occurrence is sent once, also after a controller restart. The same condition of one mission is
+  sent at most once in 5 minutes; further occurrences in that time are dropped.
+- What already holds when a controller starts is not sent. Nothing is sent while a mission is
+  stopping, stopped or cancelled.
+- The controller looks every 3 seconds and sends a condition that holds for two looks. A completed or
+  failed mission is sent at once.
+- Each channel has its own queue and a 5 second timeout. A failure does not affect the mission. It is
+  recorded as a `notification-failed` event, at most once per channel per hour. When the controller
+  exits it waits up to 6 seconds for queued messages.
+- Only a running controller sends. A controller process that is killed reports nothing.
+
+`llm-bridge notify --test` sends a test message through each configured channel and exits 1 when one
+fails or none is configured. `llm-bridge doctor` lists the channels and whether each can be used; it
+does not contact the webhook.
 
 ## Attach, pause, stop, and resume
 

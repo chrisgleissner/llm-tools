@@ -102,6 +102,26 @@ A complete template with every supported key (all commented out) ships at [confi
 
 **`capacity_provider`.** Ties one provider's gating to another provider's usage windows (a single hop). The borrowing provider's own CLI is still launched — only the capacity reading is delegated. The motivating case is a CLI configured to run a different provider's model, such as OpenCode pointed at the MiniMax API, where OpenCode's own balance says nothing about whether a run will succeed. With `capacity_provider = "minimax"`, `ralph-robin` only routes to OpenCode while MiniMax has capacity, even-burns on MiniMax's remaining, and suspends until MiniMax's reset. Route mode's `delegate` policy is the successor to this setting (see below).
 
+## Notifications
+
+`llm-bridge` reads an optional `[bridge.notify]` table. Without it, or without an enabled channel,
+nothing is sent. What is sent and when is described in
+[Notifications](./llm-bridge/operations.md#notifications).
+
+```toml
+[bridge.notify]
+on = ["needs-you", "blocked", "finished", "failed"]   # default; also "limit"
+desktop = true                                        # notify-send (Linux) or osascript (macOS)
+command = ["/usr/local/bin/my-notifier"]              # argv, no shell; one JSON object on stdin
+webhook_url = "https://ntfy.sh/your-topic"
+webhook_format = "ntfy"                               # json (default), slack or ntfy
+```
+
+`webhook_url` must be `https`; `http` is accepted only for `localhost`, `127.0.0.1` and `::1`.
+Redirects are not followed. The URL is a secret: it is left out of the config copy saved with a
+mission, events, `doctor` output and the diagnostic bundle. The controller reads this table from
+your config file when it starts, not from the mission's saved copy.
+
 ## Route Mode
 
 By default `ralph-robin` rotates over **providers**, and each entry runs one model — the CLI's default, or the one pinned in `[providers.<name>]`. **Route mode** rotates over **routes** instead. A route binds a launch provider, a specific model, a capacity policy, and a cost policy into one schedulable unit — so a single CLI can serve several models in the same rotation (for example, one Kilo install running both MiniMax M3 and GLM 5.2). `--providers kilo` can only ever reach one Kilo model, because only a route carries a per-entry `model` pin.

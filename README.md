@@ -171,6 +171,8 @@ navigation remain explicit. Monitoring starts no model calls. See the
 
 Day one is in [Your first Bridge mission](#your-first-bridge-mission).
 
+**GitHub loop.** `mission create --issue 12 --pr draft --pr-feedback checks,reviews` (with `--isolate worktree`, a verifier, `--commit` and `--push`) takes the objective from an issue, opens a pull request and turns failed checks and trusted review comments into tasks. It uses the `gh` CLI and never merges or comments. See [GitHub issues and pull requests](./docs/llm-bridge/github.md).
+
 In a station, `Ctrl-]` is the prefix:
 
 | Keys | Action |
@@ -196,6 +198,10 @@ global defaults with `[bridge].teams` and `[bridge].token_spend` in
 mission; older missions without saved policy keep their original prompts until
 explicitly configured. The [Bridge operations guide](./docs/llm-bridge/operations.md#provider-native-teams-and-token-spend-preference)
 covers the three preferences, provider fallback, and repeated-invocation prompt overhead.
+
+Bridge can notify you when a mission needs you, is blocked, finishes or fails: desktop notification,
+a command, or a webhook (JSON, Slack or ntfy). All are off until `[bridge.notify]` is set; check it
+with `llm-bridge notify --test`. See [Notifications](./docs/llm-bridge/operations.md#notifications).
 
 [User guide →](./docs/llm-bridge/guide.md) · [Go deeper →](./docs/llm-bridge/operations.md)
 
@@ -346,6 +352,7 @@ No telemetry and no network listener. Quota reads use your existing provider cre
 
 ## More
 
+- [Comparison with herdr, Agent Orchestrator and OpenIDEA](./docs/comparison.md)
 - Docs: [Bridge user guide](./docs/llm-bridge/guide.md) · [Bridge troubleshooting](./docs/llm-bridge/troubleshooting.md) · [Bridge operations](./docs/llm-bridge/operations.md) · [llm-usage](./docs/llm-usage.md) · [llm-scheduler](./docs/llm-scheduler.md) · [ralph-robin](./docs/ralph-robin.md) · [Configuration](./docs/configuration.md) · [Reference](./docs/reference.md)
 - Needs Python 3.11+ and your provider CLIs; the Bridge console and missions need Linux and `tmux` (macOS runs the usage tools and the remote client; Windows runs the remote client). Suspend and wake (`ralph-robin`, `llm-sleep-soak`, Bridge sleep) are supported on Linux with systemd only. Changes are listed in the [changelog](./CHANGELOG.md), which follows semantic versioning; the version is in `pyproject.toml`.
 - Contributing: [small, focused PRs](./docs/reference.md#contributing).

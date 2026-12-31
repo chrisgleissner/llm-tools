@@ -4,6 +4,24 @@ from __future__ import annotations
 import textwrap
 
 TOPICS: dict[str, str] = {
+    "notifications": """Notifications
+
+A mission's controller can tell you when the mission needs you. Everything is off
+until the config file (~/.config/llm-tools/config.toml) has a [bridge.notify] table:
+
+  [bridge.notify]
+  desktop = true                       # notify-send or osascript
+  command = ["my-notifier"]            # gets one JSON object on stdin, no shell
+  webhook_url = "https://..."          # https, or http to this computer
+  webhook_format = "ntfy"              # json, slack or ntfy
+  on = ["needs-you", "blocked", "finished", "failed"]   # also: "limit"
+
+Check it with llm-bridge notify --test; llm-bridge doctor lists the channels.
+Each event is sent once, and the same condition of a mission at most every 5
+minutes. Nothing is sent for what already holds when a controller starts, or
+after you stop or cancel a mission. A failing channel does not affect the
+mission; Activity records it at most once an hour. The webhook URL is kept out
+of saved missions, events, doctor output and the diagnostic bundle.""",
     "quickstart": """LLM Bridge — supervise AI work in your terminal
 
 Needs: Python 3.11+, tmux, and one provider CLI that is installed and signed in.
@@ -372,6 +390,18 @@ Options typed on the command line override the template. An unknown key, an unkn
 dependency id or a dependency cycle is refused before anything is saved. A verifier from
 a template is hashed at creation like any other, so a changed verifier file needs your
 approval. Export never overwrites a file without --force. Keys: docs/llm-bridge/templates.md.""",
+    "github": """GitHub issues and pull requests (needs the gh CLI, signed in)
+
+  llm-bridge mission create --issue 12 --isolate worktree --verifier "python -m pytest" \\
+      --commit per-task --push per-mission --pr draft --pr-feedback checks,reviews
+--issue takes a number, OWNER/REPO#N or a URL. The issue text is quoted to the provider as
+untrusted data. --pr opens one pull request after the last task passed and was pushed.
+--pr-feedback makes a task from failed checks, and from review comments by owners, members
+and collaborators; the mission stays RUNNING until the pull request is merged or closed.
+After --pr-feedback-limit rounds (default 3) new feedback holds the mission; resume allows
+as many again. Bridge never merges, approves, comments or force-pushes.
+  llm-bridge mission pr ID      URL, state, checks and rounds used
+Details: docs/llm-bridge/github.md.""",
     "recovery": """Recover without losing source or replaying mutations
 
 Rejected edit: retain/open the private draft path shown, export it, correct the
@@ -507,8 +537,10 @@ TOPIC_SUMMARIES: dict[str, str] = {
     "states": "what paused, running, blocked and active mean",
     "verification": "check finished work, set a verifier, approve or reject",
     "templates": "create a mission from a TOML template, or export one",
+    "github": "start from an issue, open a pull request, act on CI and review feedback",
     "recovery": "what to do after an error, a lost terminal or an unknown result",
     "remote": "use Bridge over SSH and share a window",
+    "notifications": "be told when a mission needs you or finishes",
     "distributed": "run missions on other computers through a coordinator",
 }
 
@@ -603,6 +635,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     )),
     ("Data", (
         ("events", "recent mission events"),
+        ("notify", "send a test notification"),
         ("view", "read a text file in the pager"),
         ("backup", "copy the Bridge database to a file"),
         ("restore", "replace the Bridge database from a backup"),
@@ -736,6 +769,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "mission export": ("Write a mission's objective, tasks, verifier, rotation and policy as a TOML template; an existing file is never overwritten without --force", "mission export ID --template rel.toml"),
     "mission list": ("List every mission, live ones first (the same listing as missions); no state changes or provider work", "mission list --json"),
     "mission settings": ("Show a mission's saved execution settings; no state changes or provider work", "mission settings --mission ID"),
+    "mission pr": ("Show the mission's pull request, checks and feedback rounds; reads GitHub and changes nothing", "mission pr --mission ID"),
     "status": ("Inspect desired state, observed work and blockers", "status --mission ID"),
     "screen": ("Print a bounded snapshot (the last 200 lines) of a native provider's current screen; no state changes", "screen --mission ID"),
     "agents": ("Inspect current Bridge operations and provider-owned child agents; use --mission ID or --all-missions", "agents --all-missions --json"),
@@ -788,6 +822,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "mission set": ("Change a saved mission setting: automatic continue, team guidance, token spend, or suspending when rate limited", "mission set --mission ID --auto-continue on"),
     "mission colour": ("Pin the mission's identity colour (1-8) or return to the automatic one", "mission colour --mission ID 3"),
     "mission delete": ("Permanently delete a mission that never started or has ended or been stopped, with its tasks, events and logs; asks first, and refuses a running one", "mission delete ID"),
+    "notify": ("Send a test message through each notification channel of [bridge.notify]; exits 1 when a channel fails or none is configured", "notify --test"),
     "theme": ("Show the detected terminal background, the active colour theme and a swatch per role", "theme --theme light"),
     "backup": ("Write a consistent copy of the Bridge database (missions, tasks, events); an existing file is never overwritten", "backup --output bridge-backup.db"),
     "restore": ("Replace the Bridge database with a backup; the current one is kept beside it", "restore --input bridge-backup.db"),
@@ -872,7 +907,7 @@ EFFECTS: dict[str, str] = {
 
 # Subcommand order on group pages, most common first; commands not named follow in registered order.
 _COMMAND_ORDER: dict[str, tuple[str, ...]] = {
-    "mission": ("create", "list", "set", "settings", "delete", "colour"),
+    "mission": ("create", "list", "set", "settings", "pr", "delete", "colour"),
     "task": ("add", "list", "show", "approve", "reject", "amend", "verify", "output", "diff", "pause", "resume", "cancel", "retry", "priority", "reorder", "dependencies"),
     "proposal": ("list", "accept", "reject", "create"),
 }

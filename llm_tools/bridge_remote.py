@@ -398,6 +398,9 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
                 unsupported_options.append("--" + flag.replace("_", "-"))
         if getattr(args, "push_default_branch", False):
             unsupported_options.append("--push-default-branch")
+        for flag in ("issue", "issue_repo", "pr", "pr_feedback", "pr_feedback_limit", "pr_poll_seconds"):
+            if getattr(args, flag, None) is not None:
+                unsupported_options.append("--" + flag.replace("_", "-"))
         if args.verifier_command is not None:
             unsupported_options.append("--verifier")
         if getattr(args, "verifier_after_dashes", None):
@@ -515,6 +518,8 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
         params = {"kind": args.kind, "task": getattr(args, "task", None),
                   "task_id": getattr(args, "task_by_id", None), "route": args.route, "prompt": _read_text(args)}
         return make("mission.steer", params), lambda value: fmt.format_command_receipt("steer", value, request.mission_id or "")
+    if command == "mission" and args.mission_action == "pr":
+        raise ValueError("mission pr --target is unavailable: the worker's gh sign-in reads the pull request; run it on the worker")
     if command == "mission" and args.mission_action == "export":
         raise ValueError("mission export --target is unavailable: a template holds prompts and the coordinator has no file artifact route; run it on the worker")
     if command == "backup":

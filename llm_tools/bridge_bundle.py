@@ -54,7 +54,7 @@ _MIN_LITERAL = 12  # shortest prompt line removed on its own
 _MIN_WORD_LITERAL = 16  # shortest single word (identifier, path, URL, marker) removed on its own
 
 _PLAIN_VALUE = re.compile(r"true|false|null|none|\d{1,6}", re.IGNORECASE)  # a flag or count under a secret-named key is not a secret
-_SECRET_WORDS = r"(?:token|secret|passw(?:or)?d|api[_-]?key|authorization|credential|private[_-]?key)"
+_SECRET_WORDS = r"(?:token|secret|passw(?:or)?d|api[_-]?key|authorization|credential|private[_-]?key|webhook[_-]?url)"
 _PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.DOTALL), REDACTED),
     (re.compile(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}", re.IGNORECASE), lambda m: f"{m.group(1)} {REDACTED}"),
@@ -204,6 +204,9 @@ def _config_members(state: Path) -> dict[str, str]:
     members: dict[str, str] = {}
     path = llm_config.config_path()
     text = _read_text(path)
+    from .bridge_notify import strip_notify
+
+    text = strip_notify(text) if text is not None else None
     members["config/llm-tools.toml"] = text if text is not None else "# no llm-tools configuration file\n"
 
     worker: dict[str, Any] = {"enrolled": False}

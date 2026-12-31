@@ -1301,10 +1301,10 @@ def require_launchable_rotation(config: dict[str, Any], providers: Any, routes: 
         raise ValueError(problem)
 
 
-def _read_prompt_args(parser: argparse.ArgumentParser, noun: str = "task", *, required: bool = True) -> None:
+def _read_prompt_args(parser: argparse.ArgumentParser, noun: str = "task", *, required: bool = True, aliases: tuple[str, ...] = ()) -> None:
     group = parser.add_mutually_exclusive_group(required=required)
     group.add_argument("--file", "--prompt-file", dest="prompt_file", metavar="PATH", help=f"read the {noun} prompt from PATH; '-' reads standard input")
-    group.add_argument("--prompt", help=f"the {noun} prompt as literal text; use --file for long prompts")
+    group.add_argument("--prompt", *aliases, help=f"the {noun} prompt as literal text; use --file for long prompts")
 
 
 
@@ -1374,9 +1374,12 @@ def _frozen_tool_config() -> str:
 
     path = toolconfig.config_path()
     try:
-        return path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
     except OSError:
         return ""
+    from .bridge_notify import strip_notify
+
+    return strip_notify(text)  # the webhook URL is a secret and is never stored with a mission
 
 
 
@@ -1580,7 +1583,7 @@ def _mission_creation_inputs(args: argparse.Namespace, *, auto_continue: bool) -
     from .bridge_templates import prepare_args
 
     auto_continue = prepare_args(args, auto_continue)
-    prompt = prompt_from(args)
+    prompt = "" if getattr(args, "issue", None) is not None else prompt_from(args)
     _resolve_mode_args(args)
     args.cwd = _validated_cwd(args.cwd)
     args.providers, args.routes = creation_rotation(args.providers, args.routes)
@@ -1611,7 +1614,12 @@ def _mission_creation_inputs(args: argparse.Namespace, *, auto_continue: bool) -
     if verifier:
         config["verifier"] = verifier
     config.update(_orchestration_config(args, config))
-    return prompt, config
+    from . import bridge_github
+
+    # Read last: every other option is valid before GitHub is asked, and nothing has been saved yet.
+    objective, github = bridge_github.creation_inputs(args)
+    config.update(github)
+    return objective or prompt, config
 
 
 def _publish_requirements(isolated: bool, has_verifier: bool) -> None:
@@ -2654,6 +2662,13 @@ def _main(argv: list[str] | None = None) -> int:
                 from .bridge_templates import export_command
 
                 return export_command(args)
+            if args.mission_action == "pr":
+                from . import bridge_github
+
+                with open_store(readonly=True) as store:
+                    saved = store.get_mission(args.mission)
+                _print_result(bridge_github.pr_report(saved), args.json, bridge_github.format_pr_report)
+                return 0
             with open_store(readonly=args.mission_action == "list") as store:
                 if args.mission_action == "create":
                     prompt, config = _mission_creation_inputs(args, auto_continue=bool(args.auto_continue))
@@ -2823,6 +2838,14 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command == "theme":
             _print_theme(args)
             return 0
+        if args.command == "notify":
+            from . import bridge_notify
+
+            if not args.test:
+                return _fail("notify needs --test: llm-bridge notify --test", "usage", EXIT_USAGE, args.json)
+            results = bridge_notify.send_test(bridge_notify.load())
+            _print_result({"channels": results}, args.json, lambda value: bridge_notify.format_test_results(value["channels"]))
+            return 0 if results and all(item["ok"] for item in results) else 1
         if args.command == "doctor" and getattr(args, "capabilities", False):
             from . import bridge_capabilities
 
@@ -2835,7 +2858,7 @@ def _main(argv: list[str] | None = None) -> int:
                 import shutil
 
                 tmux_available = bool(shutil.which("tmux"))
-                from . import bridge_doctor
+                from . import bridge_doctor, bridge_notify
 
                 integrity = store.db.execute("PRAGMA integrity_check").fetchone()[0]
                 verdict = bridge_doctor.readiness(providers, integrity=integrity)
@@ -2847,6 +2870,7 @@ def _main(argv: list[str] | None = None) -> int:
                     "tmux_available": tmux_available,
                     "mission": mission,
                     "providers": providers,
+                    "notifications": bridge_notify.channel_reports(bridge_notify.load()),
                     **verdict,
                     "next_steps": bridge_doctor.next_steps(
                         tmux_available=tmux_available, providers=providers,
