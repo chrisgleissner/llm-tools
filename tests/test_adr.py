@@ -211,10 +211,17 @@ def test_a_new_element_fails_until_an_accepted_record_covers_it(copy: Path, stat
 def test_a_missing_element_fails_until_an_accepted_record_removes_it(copy: Path, status: str, enough: bool) -> None:
     folder = copy / "docs" / "adr"
     gone = "setting bridge.theme"
-    current = adr.baseline_elements(folder) - {gone}
+    # Elements that accepted records already cover are part of the current state too.
+    current = (adr.baseline_elements(folder) | adr._named(folder, "Covers")) - {gone}
     assert adr.disappeared(current, folder) == [gone]
     add_record(folder, f"- Removes: `{gone}`", status)
     assert adr.disappeared(current, folder) == ([] if enough else [gone])
+
+
+def test_a_covered_element_does_not_disturb_the_check_for_missing_ones(copy: Path) -> None:
+    folder = copy / "docs" / "adr"
+    add_record(folder, "- Covers: `setting usage.invented`", "Accepted")
+    test_a_missing_element_fails_until_an_accepted_record_removes_it(copy, "Accepted", True)
 
 
 def test_an_older_record_cannot_cover_an_element(copy: Path) -> None:
