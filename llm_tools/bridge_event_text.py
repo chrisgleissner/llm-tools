@@ -332,6 +332,11 @@ def _with_reason(label: str, data: dict[str, object], limit: int = 100) -> str:
     return label + (f" · {_text(data['reason'], limit)}" if _known(data.get("reason")) else "")
 
 
+def _kind_in_words(kind: str) -> str:
+    """``task-added`` as ``Task added``: what the web console derives by itself, so it needs no table entry there."""
+    return kind.replace("-", " ").capitalize()
+
+
 @_humanizer(EventKind.REVIEW_HOLD, EventKind.REVIEW_HOLD_RELEASED)
 def _h_review_hold(ctx: _EventContext) -> str:
     summary = _text(ctx.data.get("summary") or "", 160)
@@ -393,47 +398,65 @@ def _h_push_failed(ctx: _EventContext) -> str:
 
 @_humanizer(EventKind.PR_CREATED)
 def _h_pr_created(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
     return ("Pull request found" if ctx.data.get("existing") else "Pull request created") + f" · {_text(ctx.data.get('url') or '', 100)}"
 
 
 @_humanizer(EventKind.PR_UPDATED)
 def _h_pr_updated(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
     return "Pull request record saved"
 
 
 @_humanizer(EventKind.PR_FAILED)
 def _h_pr_failed(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
     return _with_reason("Pull request failed · mission held", ctx.data, 160)
 
 
 @_humanizer(EventKind.PR_CHECKED)
 def _h_pr_checked(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
     data = ctx.data
     return f"Pull request checked · {_text(data.get('state') or '?', 10)} · {data.get('failed', 0)} failed, {data.get('pending', 0)} pending"
 
 
 @_humanizer(EventKind.PR_CHECK_FAILED)
 def _h_pr_check_failed(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
     return _with_reason("Pull request could not be read", ctx.data, 160)
 
 
 @_humanizer(EventKind.PR_FEEDBACK_TASK)
 def _h_pr_feedback_task(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
     return f"Feedback round {ctx.data.get('round', '?')} of {ctx.data.get('limit', '?')} · {_text(ctx.data.get('title') or '', 80)}"
 
 
 @_humanizer(EventKind.PR_FEEDBACK_IGNORED)
 def _h_pr_feedback_ignored(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
     return f"Ignored {ctx.data.get('count', 0)} review comments from bots or authors who are not an owner, member or collaborator"
 
 
 @_humanizer(EventKind.PR_CLOSED)
 def _h_pr_closed(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
     return f"Pull request {_text(str(ctx.data.get('state') or 'closed').lower(), 10)} · watching ended"
 
 
 @_humanizer(EventKind.PR_FOREIGN_HEAD)
 def _h_pr_foreign_head(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
     return f"Someone else pushed {_text(str(ctx.data.get('head') or '')[:10], 12)} to the pull request branch · mission held"
 
 
@@ -676,7 +699,8 @@ def _h_provider_wait(ctx: _EventContext) -> str:
 
 @_humanizer(EventKind.NOTIFICATION_FAILED)
 def _h_notification_failed(ctx: _EventContext) -> str:
-    return f"Notification via {_text(ctx.data.get('channel', '?'), 12)} failed" + (f" · {_text(ctx.data['reason'], 60)}" if _known(ctx.data.get("reason")) else "")
+    channel = f" via {_text(ctx.data['channel'], 12)}" if _known(ctx.data.get("channel")) else ""
+    return f"Notification{channel} failed" + (f" · {_text(ctx.data['reason'], 60)}" if _known(ctx.data.get("reason")) else "")
 
 
 @_humanizer(EventKind.PROVIDER_USAGE_LIMIT)
@@ -812,7 +836,7 @@ def _h_station_observation(ctx: _EventContext) -> str:
     EventKind.VERIFIER_DONE, EventKind.VERIFIER_DUE,
 )
 def _h_steering(ctx: _EventContext) -> str:
-    return "Steering " + ctx.kind[len("steering-"):].replace("-", " ")
+    return _kind_in_words(ctx.kind)
 
 
 def _humanize_event(event: dict[str, object], numbers: dict[str, str] | None = None) -> tuple[str, bool]:

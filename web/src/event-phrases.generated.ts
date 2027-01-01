@@ -21,7 +21,6 @@ mission-status	Mission changed
 mission-suspend-when-rate-limited	Capacity-wait suspend off
 mission-waiting-for-operator	Waiting for you · no task can run
 native-session-restoration	Session unknown
-notification-failed	Notification via ? failed
 operation-aborted-before-launch	Launch aborted
 operation-exited	Provider exited (?)
 operation-prepared	Preparing provider

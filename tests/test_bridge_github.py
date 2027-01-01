@@ -299,7 +299,7 @@ def test_existing_pr_is_adopted(gh, state, repo, tmp_path, origin) -> None:
     with BridgeStore(tmp_path / "b.sqlite3") as store:
         mission_id = _watched(store, repo, tmp_path)
         assert _step(store, mission_id, bridge_github.PullRequestLoop()) == "complete"
-        assert _kinds(store, mission_id, "pr-created")[0]["data"]["existing"] is True
+        assert _kinds(store, mission_id, "pull-request-created")[0]["data"]["existing"] is True
     assert not gh.calls("pr", "create")
 
 
@@ -350,9 +350,9 @@ def test_a_repeated_check_failure_is_recorded_once_an_hour(gh, state, repo, tmp_
         for _ in range(12):  # 55 minutes
             assert _step(store, mission_id, loop) == "wait"
             clock.now += 300
-        assert len(_kinds(store, mission_id, "pr-check-failed")) == 1
+        assert len(_kinds(store, mission_id, "pull-request-check-failed")) == 1
         assert _step(store, mission_id, loop) == "wait"
-        assert len(_kinds(store, mission_id, "pr-check-failed")) == 2
+        assert len(_kinds(store, mission_id, "pull-request-check-failed")) == 2
 
 
 def test_unchanged_commit_that_still_fails_holds_the_mission(gh, state, repo, tmp_path, monkeypatch, origin) -> None:
@@ -475,7 +475,7 @@ def test_a_commit_pushed_by_someone_else_holds_once(gh, state, repo, tmp_path, m
         for _ in range(3):
             clock.now += 301
             assert _step(store, mission_id, loop) == "wait"
-        assert len(_kinds(store, mission_id, "pr-foreign-head")) == 1 and len(_tasks(store, mission_id)) == 1
+        assert len(_kinds(store, mission_id, "pull-request-foreign-head")) == 1 and len(_tasks(store, mission_id)) == 1
 
 
 def test_a_failed_read_after_new_commits_is_retried_before_holding(gh, state, repo, tmp_path, monkeypatch, origin) -> None:
@@ -584,7 +584,7 @@ def test_review_comments_of_trusted_authors_only(gh, state, repo, tmp_path, monk
         task = _tasks(store, mission_id)[1]
         assert "Please add a test" in task["prompt"] and "src/a.py:3" in task["prompt"] and "Rename this" in task["prompt"]
         assert not any(text in task["prompt"] for text in ("rm -rf", "bot says", "drive-by", "fine"))
-        assert _kinds(store, mission_id, "pr-feedback-ignored")[0]["data"]["count"] == 3
+        assert _kinds(store, mission_id, "pull-request-feedback-ignored")[0]["data"]["count"] == 3
         _finish_tasks(store, mission_id, tmp_path, "fix.txt")
         clock.now += 301
         assert _step(store, mission_id, bridge_github.PullRequestLoop()) == "wait"
@@ -645,7 +645,7 @@ def test_gh_timeout_is_harmless(gh, state, repo, tmp_path, monkeypatch, origin) 
         loop = bridge_github.PullRequestLoop()
         monkeypatch.setattr(bridge_github, "GH_TIMEOUT_SECONDS", 2.0)
         assert _step(store, mission_id, loop) == "wait"
-        assert "timed out" in _kinds(store, mission_id, "pr-check-failed")[0]["data"]["reason"]
+        assert "timed out" in _kinds(store, mission_id, "pull-request-check-failed")[0]["data"]["reason"]
         assert store.get_mission(mission_id)["status"] == "RUNNING" and len(_tasks(store, mission_id)) == 1
         clock.now += 301
         assert _step(store, mission_id, loop) == "complete"
@@ -703,7 +703,7 @@ def test_issue_to_merged_pull_request_through_a_real_controller(gh, state, repo,
     (mission,) = _missions(state)
     mission_id = mission["id"]
     with BridgeStore(state / "bridge.sqlite3") as store:
-        store.set_mission_config_values(mission_id, {"pr_poll_seconds": 1}, event_kind="pr-updated")
+        store.set_mission_config_values(mission_id, {"pr_poll_seconds": 1}, event_kind="pull-request-updated")
     assert run_controller(mission_id, headless=True) == 0
     with BridgeStore(state / "bridge.sqlite3") as store:
         mission = store.get_mission(mission_id)

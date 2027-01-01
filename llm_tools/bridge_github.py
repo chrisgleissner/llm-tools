@@ -340,14 +340,14 @@ def ensure_pr(store: Any, mission: dict[str, Any]) -> bool:
     cwd = bridge_publish.work_tree(mission)
 
     def fail(reason: str) -> bool:
-        store.record_runtime_event(mission_id, "pr-failed", {"reason": reason[:500]})
+        store.record_runtime_event(mission_id, "pull-request-failed", {"reason": reason[:500]})
         bridge_publish.hold_mission(store, mission_id, HOLD_PR_FAILED, reason)
         return False
 
     head = bridge_publish.git(cwd, "rev-parse", "HEAD").out
     saved = config.get("pr")
     if isinstance(saved, dict) and saved.get("url"):
-        store.set_mission_config_values(mission_id, {"pr": {**saved, "sha": head}}, event_kind="pr-updated")
+        store.set_mission_config_values(mission_id, {"pr": {**saved, "sha": head}}, event_kind="pull-request-updated")
         return True
     branch_name, error = bridge_publish._repo_state(cwd)
     if branch_name is None:
@@ -394,8 +394,8 @@ def ensure_pr(store: Any, mission: dict[str, Any]) -> bool:
         record = _pr_record(url, branch, head)
     except GithubError as exc:
         return fail(str(exc))
-    store.set_mission_config_values(mission_id, {"pr": record}, event_kind="pr-updated")
-    store.record_runtime_event(mission_id, "pr-created", {"url": record["url"], "number": record["number"], "existing": not created})
+    store.set_mission_config_values(mission_id, {"pr": record}, event_kind="pull-request-updated")
+    store.record_runtime_event(mission_id, "pull-request-created", {"url": record["url"], "number": record["number"], "existing": not created})
     return True
 
 
@@ -554,7 +554,7 @@ class PullRequestLoop:
         if outcome != "wait":
             end_watch(store, current)
         elif not current["config"].get("pr_watch_since"):
-            store.set_mission_config_values(str(mission["id"]), {"pr_watch_since": common.now_epoch()}, event_kind="pr-updated")
+            store.set_mission_config_values(str(mission["id"]), {"pr_watch_since": common.now_epoch()}, event_kind="pull-request-updated")
         return outcome
 
     def _step(self, store: Any, mission: dict[str, Any]) -> str:
@@ -574,27 +574,27 @@ class PullRequestLoop:
                 self._head_failures += 1
                 if self._head_failures < HEAD_READ_ATTEMPTS:
                     self._head_retry_at = common.now_epoch() + MIN_POLL_SECONDS
-                    store.record_runtime_event(mission_id, "pr-check-failed", {"reason": str(exc)[:500]})
+                    store.record_runtime_event(mission_id, "pull-request-check-failed", {"reason": str(exc)[:500]})
                     return "wait"
                 self._head_failures, self._head_retry_at = 0, 0
-                store.record_runtime_event(mission_id, "pr-failed", {"reason": str(exc)[:500]})
+                store.record_runtime_event(mission_id, "pull-request-failed", {"reason": str(exc)[:500]})
                 bridge_publish.hold_mission(store, mission_id, HOLD_PR_FAILED, str(exc))
                 return "again"
             self._head_failures, self._head_retry_at = 0, 0
             if state == "CLOSED":
-                store.record_runtime_event(mission_id, "pr-closed", {"url": saved["url"], "state": state})
+                store.record_runtime_event(mission_id, "pull-request-closed", {"url": saved["url"], "state": state})
                 bridge_publish.hold_mission(store, mission_id, HOLD_PR_CLOSED, (
                     f"{saved['url']} was closed without merging and the mission has new commits; reopen it and resume, or stop the mission"))
                 return "again"
             if state == "OPEN" and (config.get("pr_watch") or {}).get("state") in {"MERGED", "CLOSED"}:
                 # Watching ended when it was closed; a reopened pull request is watched again.
                 watch = {key: value for key, value in config["pr_watch"].items() if key != "state"}
-                store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pr-updated")
+                store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pull-request-updated")
                 self._thread, self._checked = None, None
                 mission = store.get_mission(mission_id)
                 config = mission["config"]
             if state == "MERGED":
-                store.set_mission_config_values(mission_id, {"pr": None, "pr_watch": {}}, event_kind="pr-updated")
+                store.set_mission_config_values(mission_id, {"pr": None, "pr_watch": {}}, event_kind="pull-request-updated")
                 self._thread, self._checked, saved = None, None, None
                 mission = store.get_mission(mission_id)
         if not saved or saved.get("sha") != head:
@@ -613,7 +613,7 @@ class PullRequestLoop:
             # The operator resumed a mission held at the feedback limit: that allows as many rounds again.
             watch.update(held=False, rounds=0)
             self._checked = None
-            store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pr-updated")
+            store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pull-request-updated")
         if self.in_flight():
             return "wait"
         if self._thread is not None:
@@ -634,8 +634,8 @@ class PullRequestLoop:
         branch = bridge_publish._repo_state(cwd)[0]
         target = bridge_publish.push_target(cwd, branch) if branch else ""
         remote = "origin" if isinstance(target, str) else target[0]
-        store.set_mission_config_values(mission_id, {"pr_watch": {**watch, "foreign": head}}, event_kind="pr-updated")
-        store.record_runtime_event(mission_id, "pr-foreign-head", {"url": pr["url"], "head": head})
+        store.set_mission_config_values(mission_id, {"pr_watch": {**watch, "foreign": head}}, event_kind="pull-request-updated")
+        store.record_runtime_event(mission_id, "pull-request-foreign-head", {"url": pr["url"], "head": head})
         self._checked = None
         bridge_publish.hold_mission(store, mission_id, HOLD_FOREIGN_COMMIT, (
             f"{pr['url']} has commit {head[:10]} that Bridge did not push, so its checks and reviews are not read; "
@@ -649,7 +649,7 @@ class PullRequestLoop:
             reason = self._error[:500]
             if self._reported is None or self._reported[0] != reason or now - self._reported[1] >= CHECK_ERROR_REPEAT_SECONDS:
                 self._reported = (reason, now)
-                store.record_runtime_event(mission_id, "pr-check-failed", {"reason": reason})
+                store.record_runtime_event(mission_id, "pull-request-check-failed", {"reason": reason})
             return "wait"
         if result["state"] == "OPEN" and result["head"] != pr["sha"]:
             return self._other_head(store, mission_id, pr, watch, result["head"])  # not a result about our commit
@@ -659,12 +659,12 @@ class PullRequestLoop:
         if result["ignored"]:
             watch["comments"] = (list(watch.get("comments") or []) + result["ignored"])[-SEEN_LIMIT:]
             watch["ignored"] = int(watch.get("ignored") or 0) + len(result["ignored"])
-            store.record_runtime_event(mission_id, "pr-feedback-ignored", {"count": len(result["ignored"])})
+            store.record_runtime_event(mission_id, "pull-request-feedback-ignored", {"count": len(result["ignored"])})
         if watch != before:
-            store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pr-updated")
-            store.record_runtime_event(mission_id, "pr-checked", {"state": result["state"], **{key: result["checks"][key] for key in ("passed", "failed", "pending")}})
+            store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pull-request-updated")
+            store.record_runtime_event(mission_id, "pull-request-checked", {"state": result["state"], **{key: result["checks"][key] for key in ("passed", "failed", "pending")}})
         if result["state"] != "OPEN":
-            store.record_runtime_event(mission_id, "pr-closed", {"url": pr["url"], "state": result["state"]})
+            store.record_runtime_event(mission_id, "pull-request-closed", {"url": pr["url"], "state": result["state"]})
             return "complete"
         feedback: list[tuple[str, str, str, list[str]]] = []  # title, prompt, watch list, ids it consumes
         key = result["failed_key"]
@@ -678,7 +678,7 @@ class PullRequestLoop:
             if rounds >= limit:
                 watch.update(held=True)
                 self._checked = None
-                store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pr-updated")
+                store.set_mission_config_values(mission_id, {"pr_watch": watch}, event_kind="pull-request-updated")
                 bridge_publish.hold_mission(store, mission_id, HOLD_FEEDBACK_LIMIT, (
                     f"{rounds} of {limit} feedback rounds used and {pr['url']} has new feedback; look at the pull request, "
                     f"then resume the mission to allow {limit} more rounds, or stop it"))
@@ -686,11 +686,11 @@ class PullRequestLoop:
             watch = {**watch, field: (list(watch.get(field) or []) + ids)[-SEEN_LIMIT:], "rounds": rounds + 1}
             # One transaction: after a restart the feedback is either a task and marked seen, or neither.
             store.add_task(mission_id, prompt, title=title, config_values={"pr_watch": watch})
-            store.record_runtime_event(mission_id, "pr-feedback-task", {"title": title, "round": rounds + 1, "limit": limit})
+            store.record_runtime_event(mission_id, "pull-request-feedback-task", {"title": title, "round": rounds + 1, "limit": limit})
         if not feedback and key and watch.get("stuck") != key:
             # Its task is finished (tasks are all done here) and the same commit still fails the same checks.
             names = ", ".join(item["name"] for item in result["checks"]["failures"][:5])
-            store.set_mission_config_values(mission_id, {"pr_watch": {**watch, "stuck": key}}, event_kind="pr-updated")
+            store.set_mission_config_values(mission_id, {"pr_watch": {**watch, "stuck": key}}, event_kind="pull-request-updated")
             self._checked = None
             bridge_publish.hold_mission(store, mission_id, HOLD_CHECKS_FAILING, (
                 f"the task for the failed checks is done, but commit {result['head'][:10]} of {pr['url']} still fails: {names}; "
@@ -705,7 +705,7 @@ def end_watch(store: Any, mission: dict[str, Any]) -> None:
     since = config.get("pr_watch_since")
     if since:
         total = int(config.get("pr_watched_seconds") or 0) + max(0, common.now_epoch() - int(since))
-        store.set_mission_config_values(str(mission["id"]), {"pr_watched_seconds": total, "pr_watch_since": None}, event_kind="pr-updated")
+        store.set_mission_config_values(str(mission["id"]), {"pr_watched_seconds": total, "pr_watch_since": None}, event_kind="pull-request-updated")
 
 
 # -- mission pr -----------------------------------------------------------------------------------

@@ -950,7 +950,7 @@ class BridgeStore:
                 self._add_dependency_locked(mission_id, task_id, int(dep))
             self._event(mission_id, "task-added", {"title": title or derive_title(prompt), "priority": int(priority)}, task_id=task_id)
             if config_values:
-                self.set_mission_config_values(mission_id, config_values, event_kind="pr-updated")
+                self.set_mission_config_values(mission_id, config_values, event_kind="pull-request-updated")
             if mission["status"] == "COMPLETED":
                 # A finished mission takes follow-up work: it goes back to the
                 # not-started state, which `start` continues from.  This is the one
