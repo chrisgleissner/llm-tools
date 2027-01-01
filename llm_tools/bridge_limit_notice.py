@@ -26,6 +26,13 @@ CONTINUATION_LINES = 2
 # A reset further away than this is a misparse, not a quota window.
 MAX_RESET_SECONDS = 8 * 24 * 3600
 NOTICE_CHARS = 240
+# After a provider has exited, its notice is among the last lines it printed.
+EXIT_TAIL_LINES = 6
+# What may follow the limit phrase in the last output of a provider that exited: nothing, punctuation or a
+# reset time. "Usage limit reached handler is fixed" is a sentence about the work, not a notice.
+_NOTICE_END = re.compile(r"\s*(?:$|[.·∙•|:;,!(—–-]|(?:limit\s+)?resets?\b|try again\b|until\b|for\b)", re.IGNORECASE)
+_ERROR_PREFIX = re.compile(r"^\s*(?:error|fatal)\s*:\s*", re.IGNORECASE)
+_EPOCH = re.compile(r"limit reached\|(\d{10})\b", re.IGNORECASE)  # `claude --print`: "Claude AI usage limit reached|1786000000"
 
 _UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
 _DURATION = re.compile(
@@ -101,6 +108,10 @@ def _absolute_epoch(match: re.Match[str], now: float, local: tzinfo) -> int | No
 def parse_reset(text: str, now: float, tz: tzinfo | None = None) -> tuple[str | None, int | None]:
     """The reset time a notice states, as ``(text as written, epoch)``; ``(None, None)`` when it states none."""
     local = tz if tz is not None else datetime.fromtimestamp(now).astimezone().tzinfo or ZoneInfo("UTC")
+    stamp = _EPOCH.search(text)
+    if stamp:
+        reset = int(stamp.group(1))
+        return stamp.group(1), (reset if 0 < reset - now <= MAX_RESET_SECONDS else None)
     duration = _DURATION.search(text)
     if duration:
         seconds = _duration_seconds(duration.group(1))
@@ -130,4 +141,24 @@ def detect_usage_limit(provider: str, screen: str, *, now: float, tz: tzinfo | N
         sentence = " ".join(re.sub(bridge_providers._DECORATION, "", line) for line in lines[index:index + 1 + CONTINUATION_LINES])
         reset_text, reset_epoch = parse_reset(sentence, now, tz)
         return UsageLimitNotice(provider, sentence[:NOTICE_CHARS], reset_text, reset_epoch)
+    return None
+
+
+def detect_limit_at_exit(provider: str, output: str, *, now: float, tz: tzinfo | None = None) -> UsageLimitNotice | None:
+    """The usage-limit notice a provider printed just before it exited with a failure, or ``None``.
+
+    ``output`` is the cleaned log of the run. It also holds what the agent wrote about its work, so this is
+    stricter than the screen check: only the last few lines count, and nothing but punctuation or a reset
+    time may follow the limit phrase.
+    """
+    spec = bridge_providers.get(provider)
+    start = spec.limit_notice_pattern if spec is not None else None
+    if start is None:
+        return None
+    lines = [line for line in output[-16384:].splitlines() if line.strip()][-EXIT_TAIL_LINES:]
+    for index in range(len(lines) - 1, -1, -1):
+        line = _ERROR_PREFIX.sub("", lines[index])
+        match = start.match(line)
+        if match and _NOTICE_END.match(line, match.end()):
+            return detect_usage_limit(provider, "\n".join([line, *lines[index + 1:index + 1 + CONTINUATION_LINES]]), now=now, tz=tz)
     return None

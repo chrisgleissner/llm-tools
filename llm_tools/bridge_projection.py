@@ -89,6 +89,7 @@ class Snapshot(TypedDict, total=False):
     execution: dict[str, Any]
     capacity: dict[str, Any]
     waiting: dict[str, Any] | None
+    retry_wait: dict[str, Any] | None
     lifecycle: dict[str, Any]
     suspend: dict[str, Any]
     health: dict[str, Any]

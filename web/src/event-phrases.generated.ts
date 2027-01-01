@@ -33,10 +33,12 @@ provider-handoff-exhausted	Task out of handoffs (? failures, limit ?)
 provider-handoff-selected	Handing off to ?
 provider-orphaned	Provider process ? could not be stopped
 provider-result-diagnosed	Provider result recorded
+provider-retry-wait	Provider exited with status ? · next try after 0s
 provider-selection	Selected
 provider-spend	Spend
 provider-switched	Switched provider ? → ?
 provider-usage-limit	Provider usage limit reached, reset time unknown
+provider-usage-unknown	Provider starts although its usage is unknown
 provider-wait	Waiting for capacity
 push-failed	Push failed · mission held
 repository-checkpoint	Repository checkpoint saved

@@ -134,6 +134,12 @@ class SchedulerConfig:
     # for undeterminable capacity before this launch, so the scheduler launches
     # optimistically at once instead of starting a second full wait.
     unavailable_wait_done: bool = field(default=False, repr=False, compare=False)
+    # Set by ``submit_once`` under Ralph when the provider exited at its usage limit:
+    # (notice, epoch its block lasts until). Ralph then rotates instead of retrying.
+    usage_limit: tuple[Any, int] | None = field(default=None, repr=False, compare=False)
+    # Internal Bridge callback, called before each wait between two attempts:
+    # (exit status, attempts so far, delay in seconds, epoch of the next attempt).
+    on_retry_wait: Callable[[int, int, int, int], None] | None = field(default=None, repr=False, compare=False)
     command_argv_transform: Callable[[list[str]], list[str]] | None = field(default=None, repr=False, compare=False)
     # Internal environment additions supplied by a managed Bridge operation.
     env_overrides: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
@@ -1819,6 +1825,7 @@ def run_tmux(cfg: SchedulerConfig, logs: common.RunLogs, argv: list[str], output
 
 def submit_once(cfg: SchedulerConfig, logs: common.RunLogs, attempt: int, argv: list[str]) -> int:
     attempt_started = time.monotonic()
+    cfg.usage_limit = None
     output_file = logs.run_dir / f"attempt-{attempt}.out"
     status_file = logs.run_dir / f"attempt-{attempt}.status"
     common.log_text(logs, f"attempt {attempt} command: {json.dumps(argv, separators=(',', ':'))}")
@@ -1921,6 +1928,8 @@ def submit_once(cfg: SchedulerConfig, logs: common.RunLogs, attempt: int, argv: 
         )
         return common.AUTONOMY_ABORT_STATUS
     retryable = common.output_is_retryable(status, output, cfg.attached, trust_clean_exit=cfg.ralph_robin_active)
+    if cfg.ralph_robin_active and status not in (0, 124, 130, 143) and _record_usage_limit_exit(cfg, logs, output):
+        return 1
     # A clean exit on a route is a real successful increment; the
     # route's local block (if any) is no longer needed.
     if status == 0 and cfg.route_id:
@@ -1935,6 +1944,42 @@ def submit_once(cfg: SchedulerConfig, logs: common.RunLogs, attempt: int, argv: 
     if retryable and cfg.route_id:
         _record_route_runtime_block(cfg, logs, output)
     return 1 if retryable else 0
+
+
+def _record_usage_limit_exit(cfg: SchedulerConfig, logs: common.RunLogs, output: str) -> bool:
+    """Record the usage limit a failed provider run ended with; False when its output holds no such notice.
+
+    The block is the one Bridge writes for a notice at an open prompt: rate-limited until the stated
+    reset, so Ralph selects another provider now and this one again after its reset. When the notice
+    states no reset but the usage data now shows the exhausted window, that window's reset is used
+    and no block is needed: a fixed back-off could end earlier or later than the real reset.
+    """
+    from . import routes
+    from .bridge_limit_notice import detect_limit_at_exit
+
+    now = common.now_epoch()
+    notice = detect_limit_at_exit(cfg.provider, common.strip_ansi(output), now=now)
+    if notice is None:
+        return False
+    backoff = routes.default_backoff_seconds()
+    blocked_until = notice.reset_epoch or 0
+    measured = False
+    if not blocked_until:
+        try:
+            decision = _route_or_provider_decision(cfg)[1]
+        except Exception:  # noqa: BLE001 - a failed usage read must not hide the limit
+            decision = {}
+        target = decision.get("wait_until")
+        measured = decision.get("reason") == "rate-limited" and isinstance(target, int) and target > now
+        blocked_until = int(target) if measured and isinstance(target, int) else now + backoff
+    if not measured:
+        routes.record_local_block(
+            cfg.route_id or cfg.provider, reason="rate-limited", blocked_until=blocked_until,
+            last_message=notice.notice, backoff_seconds=backoff,
+        )
+    cfg.usage_limit = (notice, blocked_until)
+    common.log_event(logs, "usage_limit", {"provider": cfg.provider, "route": cfg.route_id, "blocked_until": blocked_until, "reset_known": notice.reset_epoch is not None})
+    return True
 
 
 def _record_route_runtime_block(cfg: SchedulerConfig, logs: common.RunLogs, output: str, *, reason: str = "runtime-failure") -> None:

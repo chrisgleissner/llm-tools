@@ -1545,6 +1545,14 @@ def _command_could_not_execute(status_file: Path) -> bool:
         return False
 
 
+def _attempt_exit_status(status_file: Path) -> int:
+    """The exit status an attempt recorded; 1 when it cannot be read."""
+    try:
+        return int(status_file.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 1
+
+
 def run_scheduler_inline(scfg: scheduler.SchedulerConfig) -> int:
     scheduler.resolve_attach_mode(scfg)
     child_logs = common.setup_run_logs(scfg.log_dir, scfg.provider or "wake", scfg.provider or "", scfg.run_dir)
@@ -1580,6 +1588,9 @@ def run_scheduler_inline(scfg: scheduler.SchedulerConfig) -> int:
     delays = [int(x) for x in scfg.retry_delays.split(",") if x] if scfg.retry_delays else []
     attempt = 1
     result = scheduler.submit_once(scfg, child_logs, attempt, argv)
+    if scfg.usage_limit is not None:
+        common.log_event(child_logs, "final", {"status": "usage-limit"})
+        return result  # a retry before the reset would hit the same limit; the rotation decides what runs next
     if result == 0:
         common.log_event(child_logs, "final", {"status": "success"})
         return 0
@@ -1593,10 +1604,16 @@ def run_scheduler_inline(scfg: scheduler.SchedulerConfig) -> int:
         if _command_could_not_execute(child_logs.run_dir / f"attempt-{attempt}.status"):
             break  # exit 126/127: the command itself cannot run, so a retry fails identically
         common.log_event(child_logs, "retry", {"after_attempt": attempt, "delay": delay})
-        if not scheduler._sleep_interruptibly(scfg, common.now_epoch() + delay):
+        retry_at = common.now_epoch() + delay
+        if scfg.on_retry_wait is not None:
+            scfg.on_retry_wait(_attempt_exit_status(child_logs.run_dir / f"attempt-{attempt}.status"), attempt, delay, retry_at)
+        if not scheduler._sleep_interruptibly(scfg, retry_at):
             return 143
         attempt += 1
         result = scheduler.submit_once(scfg, child_logs, attempt, argv)
+        if scfg.usage_limit is not None:
+            common.log_event(child_logs, "final", {"status": "usage-limit"})
+            return result
         if result == 0:
             common.log_event(child_logs, "final", {"status": "success"})
             return 0
@@ -2236,11 +2253,18 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
                 common.log_event(logs, "final", {"status": "launch-refused"})
                 return status
             continue
-        if status == common.AUTONOMY_ABORT_STATUS:
-            common.log_text(logs, f"scheduler autonomy-abort for provider={selected_provider}; re-evaluating rotation")
-            common.log_event(logs, "provider_autonomy_abort", {"provider": selected_provider, "index": selected_index})
-            status_line(f"{selected_provider} blocked autonomously; re-evaluating rotation", level="warn")
-            record_backoff(selected_route_id if selected_route_id else selected_provider)
+        limited = scfg.usage_limit is not None
+        if limited or status == common.AUTONOMY_ABORT_STATUS:
+            if limited:
+                # A usage limit is not a provider fault: no failure backoff and no failure streak. The
+                # recorded block keeps the provider out of the rotation until its reset.
+                common.log_event(logs, "provider_usage_limit", {"provider": selected_provider, "index": selected_index})
+                status_line(f"{selected_provider} reached its usage limit; re-evaluating rotation", level="warn")
+            else:
+                common.log_text(logs, f"scheduler autonomy-abort for provider={selected_provider}; re-evaluating rotation")
+                common.log_event(logs, "provider_autonomy_abort", {"provider": selected_provider, "index": selected_index})
+                status_line(f"{selected_provider} blocked autonomously; re-evaluating rotation", level="warn")
+                record_backoff(selected_route_id if selected_route_id else selected_provider)
             # In route mode skipped tracks route ids; in provider mode, provider names.
             skipped.add(selected_route_id if selected_route_id else selected_provider)
             rotation_size = len(cfg.routes) if cfg.routes else len(cfg.providers)

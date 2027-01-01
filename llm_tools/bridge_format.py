@@ -91,6 +91,14 @@ def exit_activity_text(code: Any) -> str | None:
     return known[2] if known else None
 
 
+def retry_text(failed: dict[str, Any], now: float) -> str:
+    """`claude exited with status 1 · next try in 52s` for a provider that Bridge launches again after a failure."""
+    name = _clip(failed.get("route") or failed.get("provider") or "the provider", 40)
+    known = _SYNTHETIC_EXITS.get(_exit_number(failed.get("exit_code")) or -1)
+    ended = f"was {known[0]}" if known else f"exited with status {failed.get('exit_code', '?')}"
+    return f"{name} {ended} · next try in {duration(float(failed.get('retry_epoch') or now) - now)}"
+
+
 NATIVE_STOP_HINT = "Stopping after the provider exits · if it stays open, run `llm-bridge stop --force --mission <id>`"
 
 
@@ -698,6 +706,8 @@ def _capacity_lines(snapshot: dict[str, Any]) -> list[str]:
 def format_waiting(waiting: dict[str, Any], mission_short: str, now: float | None = None) -> str:
     """``for capacity · copilot resets in 2d 9h · change providers with: ...``"""
     moment = time.time() if now is None else now
+    if isinstance(waiting.get("failed"), dict):
+        return f"{retry_text(waiting['failed'], moment)} · change providers with: llm-bridge rotation --mission {mission_short} --set LIST"
     parts = []
     for entry in waiting.get("entries") or []:
         if entry.get("reset_epoch") is not None:
@@ -840,7 +850,7 @@ def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
         return stuck
     if isinstance(snapshot.get("waiting"), dict):
         command = f"llm-bridge rotation --mission {mid} --set LIST"
-        return {"kind": "capacity", "tasks": [], "command": command, "message": "waiting for provider capacity · " + format_waiting(snapshot["waiting"], mid)}
+        return {"kind": "capacity", "tasks": [], "command": command, "message": ("" if snapshot["waiting"].get("failed") else "waiting for provider capacity · ") + format_waiting(snapshot["waiting"], mid)}
     provider_wait = snapshot.get("provider_wait")
     if isinstance(provider_wait, dict):
         provider = _clip(provider_wait.get("provider") or "Provider", 40)
@@ -961,6 +971,8 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
         if not operation and current.get("status") == "READY" and isinstance(snapshot.get("waiting"), dict):
             operation = " · waiting to start, no provider is running"
         lines.append(f"Current     {format_task_line(current)}{operation}")
+        if isinstance(snapshot.get("retry_wait"), dict):
+            lines.append(f"Retrying    {retry_text(snapshot['retry_wait'], time.time() if now is None else now)}")
     else:
         lines.append("Current     none")
     upcoming = next((task for task in snapshot.get("tasks", []) if task.get("status") in {"READY", "QUEUED"} and (not current or task.get("id") != current.get("id")) and task.get("origin", "operator") == "operator"), None)

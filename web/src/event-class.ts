@@ -28,7 +28,7 @@ const MILESTONES = new Set([
   "mission-created", "mission-status", "mission-reopened", "mission-waiting-for-operator",
   "task-added", "task-status", "task-verified", "task-rejected", "task-awaiting-answer", "task-proposed",
   "task-proposal-accepted", "task-proposal-rejected", "task-evidence-recorded",
-  "provider-wait", "provider-usage-limit", "provider-switched", "provider-handoff", "provider-handoff-exhausted", "provider-handoff-selected",
+  "provider-wait", "provider-retry-wait", "provider-usage-unknown", "provider-usage-limit", "provider-switched", "provider-handoff", "provider-handoff-exhausted", "provider-handoff-selected",
   "operation-uncertain", "operation-aborted-before-launch", "controller-exited-unexpectedly", "controller-failed",
   "review-hold", "review-hold-released", "suspend-outcome",
 ]);

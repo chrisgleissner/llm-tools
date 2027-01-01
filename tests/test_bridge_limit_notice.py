@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from llm_tools.bridge_limit_notice import UsageLimitNotice, detect_usage_limit, parse_reset
+from llm_tools.bridge_limit_notice import UsageLimitNotice, detect_limit_at_exit, detect_usage_limit, parse_reset
 
 FIXTURES = Path(__file__).parent / "fixtures" / "usage_limit"
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -99,3 +99,36 @@ def test_a_named_time_zone_overrides_the_local_zone_and_an_unknown_one_falls_bac
 def test_default_zone_is_the_local_one() -> None:
     epoch = parse_reset("resets 11:40pm", NOW)[1]
     assert epoch is not None and 0 < epoch - NOW <= 24 * 3600
+
+
+@pytest.mark.parametrize(
+    ("provider", "output", "reset_epoch"),
+    [
+        ("claude", f"Claude AI usage limit reached|{int(NOW) + 3600}\n", int(NOW) + 3600),
+        ("claude", "Working.\nYou've hit your limit · resets 11:40pm (Europe/Berlin)\n", _at(2026, 11, 6, 23, 40)),
+        ("claude", "5-hour limit reached ∙ resets 11:40pm\n", _at(2026, 11, 6, 23, 40)),
+        ("claude", "Usage limit reached\nstopping\n", None),
+        ("codex", "ERROR: You've hit your usage limit. Upgrade to Pro or try again in 2 hours.\n", int(NOW) + 7200),
+    ],
+)
+def test_the_notice_of_a_provider_that_exited_is_recognized(provider: str, output: str, reset_epoch: int | None) -> None:
+    found = detect_limit_at_exit(provider, output, now=NOW, tz=BERLIN)
+    assert found is not None and found.reset_epoch == reset_epoch
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "Usage limit reached handler is fixed, the tests still fail\n",
+        "The API answers with: usage limit reached.\n",
+        "I hit your usage limit check in api.py\n",
+        "FAILED tests/test_limits.py::test_usage_limit_reached - AssertionError\n",
+        "+    raise Error('5-hour limit reached')\n",
+        "Usage limit reached · resets 9pm\n" + "later output\n" * 6,
+        "Error: connection reset\n",
+        "",
+    ],
+)
+def test_output_that_only_mentions_a_limit_is_not_a_notice_at_exit(output: str) -> None:
+    assert detect_limit_at_exit("claude", output, now=NOW, tz=BERLIN) is None
+    assert detect_limit_at_exit("codex", output, now=NOW, tz=BERLIN) is None

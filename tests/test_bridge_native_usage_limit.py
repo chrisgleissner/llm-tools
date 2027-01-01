@@ -16,6 +16,7 @@ import pytest
 
 from llm_tools import common, ralph_robin, routes
 from llm_tools.bridge import main, status_snapshot
+from llm_tools.bridge_event_text import _humanize_event
 from llm_tools.bridge_runtime import BridgeMissionHooks, _process_start_token
 from llm_tools.bridge_store import BridgeStore
 from llm_tools.terminal import TerminalHandle, TmuxTerminalBackend
@@ -222,3 +223,28 @@ def test_usage_limit_event_has_a_phrase_for_the_activity_view(native) -> None:
     from llm_tools.bridge_vocab import EventKind
 
     assert str(EventKind.PROVIDER_USAGE_LIMIT) in _HUMANIZERS
+
+
+def test_two_limits_in_one_task_do_not_count_as_two_watchdog_stops(native) -> None:
+    """Status 75 is also what an ended native run reports; a limit must not use up the one hand-over of a stalled run."""
+    mission_id, hooks = native.mission("claude,codex")
+    launched: list[str] = []
+
+    def run_provider(scheduler_config) -> int:
+        launched.append(scheduler_config.provider)
+        if len(launched) > 2:
+            return 0
+        native.pane["text"] = screen("claude_usage_limit_reached.txt" if scheduler_config.provider == "claude" else "codex_try_again_in.txt")
+        return _watch_until_ended(scheduler_config)
+
+    def both_limits_pass(*_args, **_kwargs) -> bool:
+        native.patch.setenv("LLM_USAGE_NOW_EPOCH", str(NOW + 86400))
+        return True
+
+    native.patch.setattr(ralph_robin, "suspend_until_available", both_limits_pass)
+    assert _run_ralph(native, hooks, "claude,codex", run_provider) == 0
+    assert launched[:2] == ["claude", "codex"] and len(launched) == 3
+    assert "provider-handoff-exhausted" not in _kinds(native.store, mission_id)
+    texts = [_humanize_event(event)[0] for event in native.store.events(mission_id)]
+    assert "Provider stopped at its usage limit on task 1" in texts
+    assert not any("no progress" in text for text in texts)

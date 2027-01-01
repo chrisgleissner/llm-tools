@@ -257,6 +257,12 @@ class BridgeMissionHooks:
             "reason": projection["decision"].get("reason", projection["rotation_reason"]),
             "decisions": projection["decisions"],
         }
+        if data["reason"] == "failure-backoff" and target_epoch is not None:
+            last = self.store.db.execute(
+                "SELECT station,exit_code FROM operations INDEXED BY operations_mission_history WHERE mission_id=? ORDER BY rowid DESC LIMIT 1", (self.mission_id,)
+            ).fetchone()
+            if last is not None and last["exit_code"]:
+                data["failed"] = {"provider": str(last["station"]), "exit_code": int(last["exit_code"]), "retry_epoch": int(target_epoch)}
         self.store.record_runtime_event(self.mission_id, "provider-wait", data)
         self._show_waiting_message(data)
 
@@ -780,6 +786,7 @@ class BridgeMissionHooks:
         scheduler_config.max_output_rotations = int(log_config.get("log_rotations", 3))
         scheduler_config.process_started = lambda process_pid: self._process_started(operation_id, process_pid, scheduler_config)
         scheduler_config.process_observer = lambda: self._observe_native_operation(operation_id, provider, route_id)
+        scheduler_config.on_retry_wait = lambda exit_code, attempt, delay, retry_at: self._record_retry_wait(operation_id, provider, route_id, exit_code, attempt, delay, retry_at)
         scheduler_config.should_interrupt_wait = lambda: self._should_interrupt_wait(int(context["task_id"]))
         scheduler_config.command_argv_transform = self._native_session_argv_transform(operation_id, provider, scheduler_config)
         return True
@@ -1069,11 +1076,10 @@ class BridgeMissionHooks:
             self._record_usage_limit(operation_id, provider, route_id, self._limit_candidate)
         return common.AUTONOMY_ABORT_STATUS if self._end_provider_process(operation_id) else None
 
-    def _record_usage_limit(self, operation_id: str, provider: str, route_id: str, notice: UsageLimitNotice) -> None:
+    def _record_usage_limit(self, operation_id: str, provider: str, route_id: str, notice: UsageLimitNotice, blocked_until: int | None = None) -> None:
         from . import routes
 
-        now = common.now_epoch()
-        blocked_until = notice.reset_epoch or now + routes.default_backoff_seconds()
+        blocked_until = blocked_until or notice.reset_epoch or common.now_epoch() + routes.default_backoff_seconds()
         self._usage_limited[operation_id] = (notice, blocked_until)
         self.store.record_runtime_event(self.mission_id, "provider-usage-limit", {
             "operation_id": operation_id,
@@ -1085,6 +1091,19 @@ class BridgeMissionHooks:
             "reset_epoch": notice.reset_epoch,
             "blocked_until": blocked_until,
             "reset_known": notice.reset_epoch is not None,
+        })
+
+    def _record_retry_wait(self, operation_id: str, provider: str, route_id: str, exit_code: int, attempt: int, delay: int, retry_at: int) -> None:
+        """Say that a provider exited with a failure and when the scheduler launches it again."""
+        self.store.record_runtime_event(self.mission_id, "provider-retry-wait", {
+            "operation_id": operation_id,
+            "task_id": int(self.store.get_operation(operation_id)["task_id"]),
+            "provider": provider,
+            "route": route_id,
+            "exit_code": exit_code,
+            "attempt": attempt,
+            "delay_seconds": delay,
+            "retry_epoch": retry_at,
         })
 
     def _end_provider_process(self, operation_id: str) -> bool:
@@ -1282,7 +1301,13 @@ class BridgeMissionHooks:
             if int(status) == 0 and self.store.get_mission(self.mission_id)["config"].get("verifier"):
                 # Before the task can read VERIFYING: no one is asked to approve it until the verifier returned.
                 self._record_verifier_due(int(operation["task_id"]))
-            task = self.store.finish_operation(operation_id, exit_code=int(status), logs_path=logs_path)
+            at_exit = getattr(scheduler_config, "usage_limit", None)
+            if at_exit is not None and operation_id not in self._usage_limited:
+                # The provider printed its usage-limit notice and exited; the scheduler recognised it in the output.
+                self._record_usage_limit(operation_id, str(selection.get("provider") or scheduler_config.provider), str(selection.get("route") or ""), *at_exit)
+            limited = operation_id in self._usage_limited
+            cause = "usage-limit" if limited else ""
+            task = self.store.finish_operation(operation_id, exit_code=int(status), logs_path=logs_path, cause=cause)
             self._record_session_outcome_best_effort(
                 operation_id, str(selection.get("provider") or scheduler_config.provider), scheduler_config.cwd,
             )
@@ -1296,10 +1321,10 @@ class BridgeMissionHooks:
                 except OSError:
                     pass
             failure = common.provider_failure_diagnostic(provider_output, int(status))
-            limited = operation_id in self._usage_limited
             if limited:
-                # The native provider printed a usage-limit notice: a capacity failure, not a crash.
-                self._block_limited_provider(operation_id, str(selection.get("provider") or scheduler_config.provider), str(selection.get("route") or ""))
+                # The provider printed a usage-limit notice: a capacity failure, not a crash.
+                if at_exit is None:  # otherwise the scheduler recorded the block
+                    self._block_limited_provider(operation_id, str(selection.get("provider") or scheduler_config.provider), str(selection.get("route") or ""))
             diagnostic_path = common.RunPath(logs_path).with_suffix(".diagnostic.json") if logs_path else None
             if diagnostic_path is not None:
                 detail = common.read_provider_diagnostic(diagnostic_path)
@@ -1392,6 +1417,7 @@ class BridgeMissionHooks:
                     operation_id,
                     max_failures=self.max_provider_failures,
                     max_autonomy_aborts=1,
+                    cause=cause,
                 )
                 if continued is not None:
                     self.store.record_runtime_event(self.mission_id, "task-status-transition", {

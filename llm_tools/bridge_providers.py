@@ -49,7 +49,7 @@ _DECORATION = r"^[\s■●⎿✻▐│|>*•·]*"
 _APOSTROPHE = "['’]"
 _CLAUDE_LIMIT = re.compile(
     _DECORATION + r"(?:"
-    r"(?:claude )?usage limit reached\b"
+    r"(?:claude (?:ai )?)?usage limit reached\b"
     r"|(?:\d+-hour|weekly|monthly|session|opus|sonnet)(?: \w+)? limit reached\b"
     rf"|you{_APOSTROPHE}ve hit your (?:(?:usage|session|weekly|\d+-hour) )?limit\b"
     r")",

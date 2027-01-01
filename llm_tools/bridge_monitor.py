@@ -9,7 +9,7 @@ from collections import OrderedDict
 from datetime import datetime
 from typing import Any, cast
 
-from .bridge_format import countdown, needs_attention, plain_capacity_reason
+from .bridge_format import countdown, needs_attention, plain_capacity_reason, retry_text
 from .bridge_store import BridgeStore
 from .bridge_events import recent_hidden_kinds
 from .bridge_projection import ProjectionParams, Snapshot
@@ -307,6 +307,7 @@ def waiting_from_wait(data: dict[str, Any], now: float, since: str | None = None
         "launch_epoch": launch,
         "detail": "; ".join(waiting_entry_text(entry, now) for entry in entries),
         "since": since,
+        **({"failed": data["failed"]} if isinstance(data.get("failed"), dict) else {}),
     }
 
 
@@ -317,6 +318,9 @@ def waiting_message(waiting: dict[str, Any], now: float, *, console: bool = Fals
     console is the Ctrl-] then B screen that the provider-pane sentence points to.
     """
     parts = []
+    if isinstance(waiting.get("failed"), dict):
+        text = retry_text(waiting["failed"], now)
+        return f"{text} · /rotation to change providers · /stop to stop" if console else f"{text}. Ctrl-] then B for options."
     for entry in waiting.get("entries", []):
         name = entry.get("name") or entry.get("provider") or "?"
         reset = _number(entry.get("reset_epoch"))
@@ -651,6 +655,11 @@ def _project_snapshot(
     pending_rows = store.db.execute(
         "SELECT id FROM commands INDEXED BY commands_mission_fifo WHERE mission_id=? AND status='QUEUED' ORDER BY rowid LIMIT 100", (mission_id,)
     ).fetchall()
+    retry_wait = None
+    if active is not None and mission["status"] == "RUNNING":
+        latest_retry = _latest_event(store, mission_id, "provider-retry-wait")
+        if latest_retry is not None and latest_retry["data"].get("operation_id") == active["id"] and (_number(latest_retry["data"].get("retry_epoch")) or 0) > now:
+            retry_wait = {key: latest_retry["data"].get(key) for key in ("provider", "route", "exit_code", "attempt", "retry_epoch")}
     pending_commands = [store.get_command(str(row[0])) for row in pending_rows]
     waiting = None
     if (
@@ -716,6 +725,7 @@ def _project_snapshot(
             "live": False,
         },
         "waiting": waiting,
+        "retry_wait": retry_wait,
         "lifecycle": {
             "status": mission["status"],
             "failure_reason": failure_data.get("reason") if isinstance(failure_data, dict) else None,

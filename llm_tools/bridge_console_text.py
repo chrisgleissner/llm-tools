@@ -396,7 +396,13 @@ def _needs_you_rows(data: dict[str, object]) -> list[str]:
 
 
 def _idle_phrase(snapshot: dict[str, object]) -> str:
-    """Observation text such as `no output for 2m`, or empty when output is recent."""
+    """Observation text such as `no output for 2m`, or empty when output is recent.
+
+    While the scheduler waits before it launches a failed provider again, the text says that instead.
+    """
+    failed = _dict(snapshot.get("retry_wait"))
+    if failed and float(_int_or_none(failed.get("retry_epoch")) or 0) > _clock_epoch():
+        return bridge_format.retry_text(failed, _clock_epoch())
     idle = snapshot.get("output_idle_seconds")
     if not isinstance(idle, (int, float)) or isinstance(idle, bool) or idle < _OUTPUT_IDLE_THRESHOLD_SECONDS:
         return ""
@@ -413,6 +419,9 @@ def _station_idle_phrase(snapshot: dict[str, object]) -> str:
     station shows `no output for 30s`, then 40s and 50s, then whole minutes,
     instead of a new value each second.
     """
+    failed = _dict(snapshot.get("retry_wait"))
+    if failed and _idle_phrase(snapshot):
+        return f"exited with status {failed.get('exit_code')}, retrying"
     idle = snapshot.get("output_idle_seconds")
     if isinstance(idle, (int, float)) and not isinstance(idle, bool) and _OUTPUT_IDLE_THRESHOLD_SECONDS <= idle < 60:
         snapshot = {**snapshot, "output_idle_seconds": int(idle // 10) * 10}
@@ -610,6 +619,8 @@ def _waiting_parts(waiting: dict[str, object]) -> list[str]:
     """Strip parts for a mission waiting on providers: why, which quota, until when."""
     from . import common
 
+    if _dict(waiting.get("failed")):
+        return [bridge_format.retry_text(_dict(waiting.get("failed")), common.now_epoch())]
     subject = "capacity" if waiting.get("reason") == "capacity" else "a usable provider"
     blocked = []
     for entry in _items(waiting.get("entries"))[:2]:

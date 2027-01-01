@@ -39,7 +39,7 @@ _TASK_FIELDS = (
 )
 _FINISHED_TASK_STATUSES = frozenset({"COMPLETED", "CANCELLED"})
 # Parts dropped, in this order, when the result is still over STATUS_BYTE_LIMIT after the field limits.
-_OPTIONAL_PARTS = ("capacity", "waiting", "stations", "operations", "pending_commands", "provider_wait", "awaiting_answer")
+_OPTIONAL_PARTS = ("capacity", "waiting", "retry_wait", "stations", "operations", "pending_commands", "provider_wait", "awaiting_answer")
 
 
 def _clip(text: str, limit: int) -> str:

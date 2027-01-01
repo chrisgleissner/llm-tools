@@ -1282,6 +1282,18 @@ count.
 With no other ready provider the mission waits, and `status` shows `Waiting for
 capacity` with the reset time.
 
+A provider that prints the notice and then exits with a failure (as a headless
+`claude --print` run does) gets the same treatment in every mode, without a
+retry first. Here the notice must be among the last six lines of the output, and
+only punctuation or a reset time may follow the limit phrase.
+
+### A provider that exits with a failure
+
+A provider that exits with a failure and no usage-limit notice is launched again
+after 60, 180 and 600 seconds (`[ralph] retry_delays`), then the next provider in
+the rotation takes over. Each wait is a `provider-retry-wait` event. `status` and
+the console show it: `claude exited with status 1 · next try in 52s`.
+
 ### Kilo and OpenCode: session capture, resume and finish
 
 Facts read from the installed CLIs on 2026-11-12 (`--help` and the database schema only; no prompt

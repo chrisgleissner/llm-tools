@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from . import bridge_events
-from .bridge_format import exit_activity_text, plain_reason
+from .bridge_format import duration, exit_activity_text, plain_reason
 from .bridge_glyphs import glyph
 from .bridge_states import MISSION_COUNT, MISSION_HUE_NAMES
 from .bridge_vocab import EventKind, status_label
@@ -535,6 +535,8 @@ def _h_operation_running(ctx: _EventContext) -> str:
 @_humanizer(EventKind.OPERATION_EXITED)
 def _h_operation_exited(ctx: _EventContext) -> str:
     code = ctx.data.get("exit_code", "?")
+    if ctx.data.get("cause") == "usage-limit":
+        return f"Provider stopped at its usage limit{ctx.on_task}"
     synthetic = exit_activity_text(code)  # 75, 76, 130, 143: Bridge's own statuses, shown as words (CLIUX-064)
     if synthetic:
         return f"{synthetic}{ctx.on_task}"
@@ -670,6 +672,8 @@ def _h_station_stopped(ctx: _EventContext) -> str:
 
 @_humanizer(EventKind.PROVIDER_HANDOFF)
 def _h_provider_handoff(ctx: _EventContext) -> str:
+    if ctx.data.get("cause") == "usage-limit":
+        return f"{ctx.task} handed off at the provider's usage limit"
     return (f"{ctx.task} handed off after exit {_text(ctx.data.get('exit_code', '?'), 8)} "
             f"(failure {_text(ctx.data.get('failure_count', '?'), 6)}/{_text(ctx.data.get('max_failures', '?'), 6)})")
 
@@ -694,6 +698,9 @@ def _h_provider_handoff_exhausted(ctx: _EventContext) -> str:
 @_humanizer(EventKind.PROVIDER_WAIT)
 def _h_provider_wait(ctx: _EventContext) -> str:
     until = _relative_epoch(ctx.data.get("target_epoch"))
+    failed = ctx.data.get("failed")
+    if isinstance(failed, dict):
+        return f"{_text(failed.get('provider') or 'Provider', 40)} exited with status {_text(failed.get('exit_code', '?'), 8)}" + (f", next try {until}" if until else "")
     return "Waiting for capacity" + (f", resumes {until}" if until else "") + (f" · {_text(ctx.data['reason'], 60)}" if _known(ctx.data.get("reason")) else "")
 
 
@@ -701,6 +708,18 @@ def _h_provider_wait(ctx: _EventContext) -> str:
 def _h_notification_failed(ctx: _EventContext) -> str:
     channel = f" via {_text(ctx.data['channel'], 12)}" if _known(ctx.data.get("channel")) else ""
     return f"Notification{channel} failed" + (f" · {_text(ctx.data['reason'], 60)}" if _known(ctx.data.get("reason")) else "")
+
+
+@_humanizer(EventKind.PROVIDER_RETRY_WAIT)
+def _h_provider_retry_wait(ctx: _EventContext) -> str:
+    station = _text(ctx.data.get("route") or ctx.data.get("provider") or "Provider", 40)
+    return f"{station} exited with status {_text(ctx.data.get('exit_code', '?'), 8)}{ctx.on_task} · next try after {duration(_int_or_none(ctx.data.get('delay_seconds')) or 0)}"
+
+
+@_humanizer(EventKind.PROVIDER_USAGE_UNKNOWN)
+def _h_provider_usage_unknown(ctx: _EventContext) -> str:
+    station = _text(ctx.data.get("route") or ctx.data.get("provider") or "Provider", 40)
+    return f"{station} starts although its usage is unknown"
 
 
 @_humanizer(EventKind.PROVIDER_USAGE_LIMIT)
