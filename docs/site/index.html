@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>llm-tools: run out of tokens, not momentum</title>
-<meta name="description" content="See every Claude Code, Codex and Copilot limit in one table. When one runs dry, the work moves to the next provider. Local, no telemetry, works over SSH.">
+<meta name="description" content="See Claude Code, Codex and Copilot limits, move work when one runs dry, and run several agents from GitHub issues to pull requests. No telemetry.">
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://chrisgleissner.github.io/llm-tools/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="llm-tools">
 <meta property="og:title" content="llm-tools: run out of tokens, not momentum">
-<meta property="og:description" content="See every Claude Code, Codex and Copilot limit in one table. When one runs dry, the work moves to the next provider. Local, no telemetry, works over SSH.">
+<meta property="og:description" content="See Claude Code, Codex and Copilot limits, move work when one runs dry, and run several agents from GitHub issues to pull requests. No telemetry.">
 <meta property="og:url" content="https://chrisgleissner.github.io/llm-tools/">
 <meta property="og:image" content="https://chrisgleissner.github.io/llm-tools/assets/social-card.png">
 <meta property="og:image:width" content="1200">
@@ -18,7 +18,7 @@
 <meta property="og:image:alt" content="llm-tools: Run out of tokens, not momentum. A terminal shows llm-usage output with the 5-hour and weekly limits of Claude, Codex and Copilot, including the forecast that Claude will be empty in 1 hour 20 minutes.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="llm-tools: run out of tokens, not momentum">
-<meta name="twitter:description" content="See every Claude Code, Codex and Copilot limit in one table. When one runs dry, the work moves to the next provider. Local, no telemetry, works over SSH.">
+<meta name="twitter:description" content="See Claude Code, Codex and Copilot limits, move work when one runs dry, and run several agents from GitHub issues to pull requests. No telemetry.">
 <meta name="twitter:image" content="https://chrisgleissner.github.io/llm-tools/assets/social-card.png">
 <meta name="theme-color" content="#090d12" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f6f8fa" media="(prefers-color-scheme: light)">
@@ -29,7 +29,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "llm-tools",
-  "description": "Command-line tools that show the remaining limits of Claude Code, Codex and Copilot CLI, move a prompt to the next provider when one runs dry, and supervise longer missions with explicit approval, optionally from a self-hosted web console.",
+  "description": "Command-line tools that show the remaining limits of Claude Code, Codex and Copilot CLI, move a prompt to the next provider when one runs dry, and supervise missions, alone or several at once, that finish when you approve or your verifier passes, optionally from a self-hosted web console.",
   "url": "https://chrisgleissner.github.io/llm-tools/",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS; Windows for the coordinator and remote client",
@@ -65,9 +65,9 @@
       <span class="links">
         <a href="#limits">Limits</a>
         <a href="#handoff">Hand-off</a>
+        <a href="#agents">Agents</a>
         <a href="#bridge">Bridge</a>
         <a href="#console">Console</a>
-        <a href="#control">Control</a>
         <a href="#first-run">Install</a>
       </span>
       <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Switch to light theme" title="Switch to light theme">
@@ -89,7 +89,7 @@
   <div class="wrap">
     <p class="eyebrow" aria-label="Works with"><span><i class="sq claude" aria-hidden="true"></i>Claude Code</span><span><i class="sq codex" aria-hidden="true"></i>Codex</span><span><i class="sq copilot" aria-hidden="true"></i>Copilot CLI</span></p>
     <h1 id="hero-title">Track AI usage. <span class="grad">Keep agents moving.</span></h1>
-    <p class="lede">See provider limits, switch when one runs dry, and review longer coding missions in Bridge.</p>
+    <p class="lede">See provider limits, switch when one runs dry, and run several coding agents at once, with their work checked before you merge it.</p>
 
     <figure class="hero-visual">
       <div class="win">
@@ -120,11 +120,11 @@ Codex      5h        <span class="c-ok"> 63% ██████░░░░</spa
       </div>
       <div role="tabpanel" id="panel-hero-pipx" aria-labelledby="tab-hero-pipx">
         <p class="pl">pipx</p>
-        <div class="cmd"><code id="cmd-hero-pipx" class="wrap"><span class="prompt">$ </span><span class="cp first">pipx install</span> <span class="cp">git+https://github.com/<wbr>chrisgleissner/<wbr><span class="nb">llm-tools.git</span></span><span class="cp">@1.4.0</span></code><button type="button" class="copy" data-copy="cmd-hero-pipx" aria-label="Copy install command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span class="copy-label">Copy</span></button></div>
+        <div class="cmd"><code id="cmd-hero-pipx" class="wrap"><span class="prompt">$ </span><span class="cp first">pipx install</span> <span class="cp">git+https://github.com/<wbr>chrisgleissner/<wbr><span class="nb">llm-tools.git</span></span><span class="cp">@1.5.0</span></code><button type="button" class="copy" data-copy="cmd-hero-pipx" aria-label="Copy install command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span class="copy-label">Copy</span></button></div>
       </div>
       <div role="tabpanel" id="panel-hero-src" aria-labelledby="tab-hero-src">
         <p class="pl">From source</p>
-        <div class="cmd"><code id="cmd-hero-src" class="multi"><span class="ln"><span class="prompt">$ </span>git clone --branch 1.4.0 https://github.com/<wbr>chrisgleissner/<wbr><span class="nb">llm-tools.git</span></span><span class="ln"><span class="prompt">$ </span>cd llm-tools</span><span class="ln"><span class="prompt">$ </span>pipx install .</span></code><button type="button" class="copy" data-copy="cmd-hero-src" aria-label="Copy command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span class="copy-label">Copy</span></button></div>
+        <div class="cmd"><code id="cmd-hero-src" class="multi"><span class="ln"><span class="prompt">$ </span>git clone --branch 1.5.0 https://github.com/<wbr>chrisgleissner/<wbr><span class="nb">llm-tools.git</span></span><span class="ln"><span class="prompt">$ </span>cd llm-tools</span><span class="ln"><span class="prompt">$ </span>pipx install .</span></code><button type="button" class="copy" data-copy="cmd-hero-src" aria-label="Copy command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span class="copy-label">Copy</span></button></div>
       </div>
     </div>
     <p class="hero-note">Python 3.11+ &middot; Linux and macOS &middot; <code>tmux</code> for Bridge<br>Local, no telemetry, works over SSH &middot; Apache-2.0</p>
@@ -214,12 +214,65 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
           <li><b>It chooses by headroom.</b> By default it prefers the provider with the most room left against its weekly or monthly plan, so use is spread out and none runs dry first. You choose which providers are in the rotation (<code>--providers claude,codex</code>).</li>
           <li><b>It never suspends without a wake alarm.</b> If it cannot arm one, it waits with the machine awake. It also stops your desktop's idle timer from suspending the machine mid-run.</li>
           <li><b>Test the wake path first.</b> <code>llm-sleep-soak</code> suspends and wakes your machine repeatedly through the same code and reports late wakes and resume errors. It really suspends the machine.</li>
-          <li><b>A usage limit hands over at once.</b> When a provider prints its limit notice and exits, the next usable provider takes over. A crash is retried after 60, 180 and 600 seconds.</li>
+          <li><b>A usage limit hands over.</b> When a provider reports its limit, the next usable provider takes over. A rate-limited launch is retried after 60, 180 and 600 seconds.</li>
           <li><b>Need a prompt to start exactly at a reset?</b> <code>llm-scheduler</code> waits for the real reset time and then launches it.</li>
         </ul>
     <div class="out-cmd">
       <div class="cmd"><code id="cmd-ralph"><span class="prompt">$ </span>ralph-robin --prompt-file task.md</code><button type="button" class="copy" data-copy="cmd-ralph" aria-label="Copy command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span class="copy-label">Copy</span></button></div>
         <p class="more"><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/ralph-robin.md">ralph-robin docs</a> <a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-scheduler.md">llm-scheduler docs</a></p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Several agents ============ -->
+<section id="agents" aria-labelledby="agents-title">
+  <div class="wrap">
+    <div class="split has-head">
+      <div class="split-head">
+        <p class="kicker">New in 1.5.0</p>
+        <h2 id="agents-title">Several agents, one set of limits.</h2>
+        <p class="sub">From GitHub issues to a pull request, with a check before anything is merged.</p>
+      </div>
+      <div class="split-body">
+        <ul class="points">
+          <li><b>One worktree and branch each.</b> <code>llm-bridge group</code> runs 2 to 8 missions, three at a time by default, and they share what they learn about provider limits. <code>group merge</code> runs your verifier after each merge and leaves the last <code>git merge</code> to you.</li>
+          <li><b>Issue to pull request.</b> A mission can take its objective from a GitHub issue, open a pull request, and turn failed checks and review comments into tasks. It never merges. It needs <code>gh</code>.</li>
+          <li><b>Told when it matters.</b> Desktop, command or webhook notifications when a mission needs you, fails or finishes. Off until configured.</li>
+          <li><b>Agents can drive it.</b> <code>llm-bridge wait</code>, an MCP server (<code>llm-bridge mcp</code>, read-only unless you allow more) and an agent skill (<code>llm-bridge skill</code>).</li>
+        </ul>
+        <div class="cmd"><code id="cmd-group" class="wrap"><span class="prompt">$ </span>llm-bridge group create <span class="nb">--issue</span> 12,13,14 <span class="nb">--verifier</span> "python -m pytest -q"</code><button type="button" class="copy" data-copy="cmd-group" aria-label="Copy command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span class="copy-label">Copy</span></button></div>
+        <p class="more"><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/groups.md">Groups</a> <a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/github.md">GitHub</a> <a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/operations.md#notifications">Notifications</a> <a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/agent-api.md">Agent interface</a> <a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/comparison.md">Comparison with other orchestrators</a></p>
+      </div>
+      <figure class="win-fig">
+        <div class="win">
+          <div class="win-bar" aria-hidden="true"><i></i><i></i><i></i><span class="win-title">llm-bridge group</span></div>
+          <div class="win-body">
+<pre class="only-wide" role="img" aria-label="llm-bridge group status shows three missions completed, all passing the verifier. llm-bridge group merge merges each onto one branch and runs the verifier after every merge."><span class="c-dim">$</span> llm-bridge group status
+Group ba04d33e · finished · 3 of 3 passed the verifier
+  1  44a0c23b  Rate limiting    COMPLETED  claude  done
+  2  114229c4  Health endpoint  COMPLETED  claude  done
+  3  d3c915ef  Request logging  COMPLETED  claude  done
+Next  llm-bridge group merge ba04d33e
+<span class="c-dim">$</span> llm-bridge group merge ba04d33e
+Group ba04d33e · merging into bridge/plan-ba04d33e
+  1  Rate limiting  merged, verifier passed
+  2  Health endpoint  merged, verifier passed
+  3  Request logging  merged, verifier passed</pre>
+<pre class="only-narrow" role="img" aria-label="Three missions completed, then merged one by one with the verifier passing after each."><span class="c-dim">$</span> llm-bridge group status
+  1  Rate limiting    COMPLETED
+  2  Health endpoint  COMPLETED
+  3  Request logging  COMPLETED
+<span class="c-dim">$</span> llm-bridge group merge ba04d33e
+  1  Rate limiting  merged,
+     verifier passed
+  2  Health endpoint  merged,
+     verifier passed
+  3  Request logging  merged,
+     verifier passed</pre>
+          </div>
+        </div>
+        <figcaption class="shot-cap">Real output with a scripted provider and a sample repository; the closing <code>git merge</code> line is left out.</figcaption>
+      </figure>
     </div>
   </div>
 </section>
@@ -230,7 +283,7 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
     <div class="section-head">
       <p class="kicker">LLM Bridge</p>
       <h2 id="bridge-title">Plan it. Run it. Review it.</h2>
-      <p>For longer work, <code>llm-bridge</code> keeps missions. A mission is a goal and its task list, stored in a local database, so it survives a closed laptop, a dropped SSH session and a provider that hits its limit. You write the plan, the provider does the work in its own terminal, and nothing counts as done until you say so.</p>
+      <p>For longer work, <code>llm-bridge</code> keeps missions. A mission is a goal and its task list, stored in a local database, so it survives a closed laptop, a dropped SSH session and a provider that hits its limit. You write the plan, the provider does the work in its own terminal, and nothing counts as done until you approve it or your verifier passes.</p>
     </div>
 
     <figure class="bridge-clip">
@@ -314,7 +367,7 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
       <article class="step" role="tabpanel" id="panel-review" aria-labelledby="tab-review">
         <div class="step-text">
           <h3>A finished task waits for you.</h3>
-          <p>When the provider exits cleanly, the task moves to <code>VERIFYING</code> and appears under <em>Needs you</em>. Approve it, or send it back with a reason; the reason goes into the next attempt's prompt. The next paid run waits until you decide. A verifier command that you configure can check the task first; if it fails, Bridge shows <code>verifier failed</code> and you can still approve.</p>
+          <p>When the provider exits cleanly, the task moves to <code>VERIFYING</code> and appears under <em>Needs you</em>. Approve it, or send it back with a reason; the reason goes into the next attempt's prompt. The next paid run waits until you decide. A verifier command that you configure can check the task first; if it fails, Bridge shows <code>verifier failed</code> and you can still approve. Bridge records a hash of the verifier's files and does not run a changed one without your approval.</p>
           <p class="step-keys"><span><kbd class="slash">/approve</kbd> accept</span><span><kbd class="slash">/reject 2 needs tests</kbd> send back</span><span><kbd class="slash">/continue</kbd> start the next task now</span></p>
         </div>
         <figure class="win-fig pan">
@@ -333,12 +386,9 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
     </div>
 
     <ul class="feats" aria-label="More in Bridge">
-      <li><b>Many repositories, one picker.</b> <kbd>Ctrl-]</kbd> <kbd>M</kbd> lists every mission, live ones first. Each mission has its own colour, and one detach returns you where you started.</li>
-      <li><b>Finish cleanly.</b> <kbd class="slash">/finish</kbd> asks the provider to exit with its own command, so the task moves to review. Typing <code>/exit</code> in the provider does the same.</li>
-      <li><b>Change the rotation on the way.</b> <code>llm-bridge rotation --set claude,codex</code> applies from the next provider selection. Out of capacity everywhere, the mission waits and says when.</li>
-      <li><b>Light, dark and plain.</b> The theme follows your terminal; <code>llm-bridge theme</code> previews the others. <code>NO_COLOR</code> and ASCII under <code>LANG=C</code> work, and every state has a word as well as a colour.</li>
-      <li><b>Mouse wheel and paste.</b> The wheel scrolls and selects in the controls. Inside the provider, paste, wheel and resize go to the provider.</li>
-      <li><b>People and scripts.</b> Commands print readable text, and <code>--json</code> gives a stable machine-readable form. <code>llm-bridge doctor</code> checks tmux, storage and sign-ins offline and ends with your next step.</li>
+      <li><b>Many repositories, one picker.</b> <kbd>Ctrl-]</kbd> <kbd>M</kbd> lists every mission, live ones first, each with its own colour.</li>
+      <li><b>Survives a reboot.</b> Tasks, evidence and history are in a local database; open the mission and type <code>resume</code>.</li>
+      <li><b>Bounded.</b> Optional budgets on runs, time, provider changes and spend hold a mission when reached.</li>
     </ul>
     <p class="fine"><kbd>?</kbd> opens help in every view. <a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/operations.md">Key reference and operations guide</a></p>
   </div>
@@ -350,7 +400,7 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
     <div class="section-head">
       <p class="kicker">Web console, optional</p>
       <h2 id="console-title">Run agents on your machines. Review anywhere.</h2>
-      <p>Provider CLIs and credentials stay on your workers; they connect out to the coordinator. Use its browser console or remote CLI to watch and approve missions. Standalone Bridge needs no server.</p>
+      <p>Provider CLIs and credentials stay on your workers; they connect out to the coordinator. Use its browser console, with optional passkey sign-in, or the remote CLI to watch and approve missions. Standalone Bridge needs no server.</p>
     </div>
 
     <div class="arch" aria-label="Architecture">
@@ -423,36 +473,6 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
   </div>
 </section>
 
-<!-- ============ Control ============ -->
-<section id="control" aria-labelledby="control-title">
-  <div class="wrap">
-    <div class="section-head">
-      <p class="kicker">Built to be left alone</p>
-      <h2 id="control-title">Leave it running. Stay in charge.</h2>
-      <p>Agents that run unattended need a few guarantees. These are the ones <code>llm-tools</code> keeps.</p>
-    </div>
-    <div class="cards">
-      <article class="card">
-        <h3>Missions outlive your session.</h3>
-        <p>Tasks, evidence and history live in a local SQLite database, and a native-mode provider runs in a private tmux session. A closed laptop, a dropped SSH session or a provider at its limit does not lose the plan. After a reboot, open the mission and type <code>resume</code>.</p>
-      </article>
-      <article class="card">
-        <h3>Nothing is accepted behind your back.</h3>
-        <p>A clean exit is not a finished task. It waits for <kbd class="slash">/approve</kbd>, or you send it back with <kbd class="slash">/reject</kbd> and a reason. The next paid run holds until you decide. If you configure a verifier, Bridge records a hash of its files when the mission is created and does not run a changed one without your approval.</p>
-      </article>
-      <article class="card">
-        <h3>Know the burn before it happens.</h3>
-        <p>The table forecasts when a limit will run out. <code>ralph-robin</code> spreads use across providers by remaining headroom, you choose the rotation, and when every provider is empty it sleeps until the earliest reset, never without a wake alarm.</p>
-      </article>
-      <article class="card">
-        <h3>No server needed, no account, no telemetry.</h3>
-        <p>Plain Python and tmux in your terminal, over SSH as well as locally. It uses the sign-ins your provider CLIs already hold and, standalone, opens no network listener. The web console is optional: a coordinator you host yourself, with no telemetry. Apache-2.0. There is no hosted service.</p>
-      </article>
-    </div>
-    <p class="fine"><a href="#privacy">What it reads, calls and writes</a> &middot; <a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/operations.md#native-missions-hold-for-review">How the review hold works</a></p>
-  </div>
-</section>
-
 <!-- ============ First run ============ -->
 <section id="first-run" class="first-run" aria-labelledby="first-title">
   <div class="wrap">
@@ -471,11 +491,11 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
             </div>
             <div role="tabpanel" id="panel-main-pipx" aria-labelledby="tab-main-pipx">
               <p class="pl">pipx</p>
-              <div class="cmd"><code id="cmd-main-pipx" class="wrap"><span class="prompt">$ </span><span class="cp first">pipx install</span> <span class="cp">git+https://github.com/<wbr>chrisgleissner/<wbr><span class="nb">llm-tools.git</span></span><span class="cp">@1.4.0</span></code><button type="button" class="copy" data-copy="cmd-main-pipx" aria-label="Copy install command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span class="copy-label">Copy</span></button></div>
+              <div class="cmd"><code id="cmd-main-pipx" class="wrap"><span class="prompt">$ </span><span class="cp first">pipx install</span> <span class="cp">git+https://github.com/<wbr>chrisgleissner/<wbr><span class="nb">llm-tools.git</span></span><span class="cp">@1.5.0</span></code><button type="button" class="copy" data-copy="cmd-main-pipx" aria-label="Copy install command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span class="copy-label">Copy</span></button></div>
             </div>
             <div role="tabpanel" id="panel-main-src" aria-labelledby="tab-main-src">
               <p class="pl">From source</p>
-              <div class="cmd"><code id="cmd-main-src" class="multi"><span class="ln"><span class="prompt">$ </span>git clone --branch 1.4.0 https://github.com/<wbr>chrisgleissner/<wbr><span class="nb">llm-tools.git</span></span><span class="ln"><span class="prompt">$ </span>cd llm-tools</span><span class="ln"><span class="prompt">$ </span>pipx install .</span></code><button type="button" class="copy" data-copy="cmd-main-src" aria-label="Copy command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span class="copy-label">Copy</span></button></div>
+              <div class="cmd"><code id="cmd-main-src" class="multi"><span class="ln"><span class="prompt">$ </span>git clone --branch 1.5.0 https://github.com/<wbr>chrisgleissner/<wbr><span class="nb">llm-tools.git</span></span><span class="ln"><span class="prompt">$ </span>cd llm-tools</span><span class="ln"><span class="prompt">$ </span>pipx install .</span></code><button type="button" class="copy" data-copy="cmd-main-src" aria-label="Copy command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span class="copy-label">Copy</span></button></div>
             </div>
           </div>
         </li>
@@ -489,7 +509,7 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
           <p>Use a folder you are happy for an agent to edit, such as a new empty git repository.</p>
           <div class="cmd"><code id="cmd-n2" class="multi"><span class="ln"><span class="prompt">$ </span>cd your-project</span><span class="ln"><span class="prompt">$ </span>llm-bridge</span></code><button type="button" class="copy" data-copy="cmd-n2" aria-label="Copy command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span class="copy-label">Copy</span></button></div>
           <p>Press <kbd>N</kbd> and type the task, for example <em>Create a file named hello.txt containing the word hello, then stop.</em> The form selects the first provider that is installed and signed in. Press <kbd>Tab</kbd> five times to reach <b>Start and open provider</b>, then <kbd>Enter</kbd>. This starts the provider and uses its capacity.</p>
-          <p>Claude Code first asks whether you trust the folder. Choose <b>Yes, I trust this folder</b>. The first option is <b>No, exit</b>: if you pick it, Claude exits and Bridge starts it again about a minute later, so you can choose Yes.</p>
+          <p>Claude Code first asks whether you trust the folder. Choose <b>Yes, I trust this folder</b>. The first option is <b>No, exit</b>: if you pick it, Bridge holds the task until you run <kbd class="slash">/start</kbd> again.</p>
         </li>
         <li>
           <h3><span class="n">4</span>Finish and approve</h3>
@@ -504,35 +524,6 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
     </div>
   </div>
   <span id="copy-status" class="sr-only" role="status" aria-live="polite"></span>
-</section>
-
-<!-- ============ Built with itself ============ -->
-<section id="built" class="proof" aria-labelledby="proof-title">
-  <div class="wrap">
-    <div class="proof-box">
-      <div>
-        <p class="kicker">Built with itself</p>
-        <h2 id="proof-title">LLM Bridge helped build LLM Bridge.</h2>
-        <p class="proof-lede">During development it ran 12 provider sessions (9 Claude Code on Sonnet, 3 Codex) across two repositories, completing 9 missions and 10 approved tasks.</p>
-        <p class="proof-src">Counted from the author's local Bridge database on 30 October 2026.</p>
-        <a class="proof-link" href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/dogfood.md">Notes from an earlier mission, including what went wrong</a>
-      </div>
-      <ol class="facts">
-        <li>
-          <span class="fact-n" aria-hidden="true">01</span>
-          <p>Bridge's own provider-inactivity indicator, the <code>no output for 2m</code> line you see when a provider goes quiet, was implemented by Claude Code and Codex inside a Bridge mission.</p>
-        </li>
-        <li>
-          <span class="fact-n" aria-hidden="true">02</span>
-          <p>A mission rewrote the README and the pages behind it into a short tour with reference pages.</p>
-        </li>
-        <li>
-          <span class="fact-n" aria-hidden="true">03</span>
-          <p>A mission audited and fixed password handling in a second repository: <a href="https://github.com/chrisgleissner/c64bridge/pull/161">c64bridge PR #161</a>, which redacts the network password and config credentials.</p>
-        </li>
-      </ol>
-    </div>
-  </div>
 </section>
 
 <!-- ============ Before you install ============ -->
@@ -565,7 +556,7 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
       <h3>Privacy: what it reads, calls and writes</h3>
       <dl>
         <div><dt>Reads from disk</dt><dd>Claude Code's <code>~/.claude/.credentials.json</code> (to call the usage endpoint) and its project files under <code>~/.claude/projects</code> as a fallback. Codex's <code>~/.codex/auth.json</code> (checked for sign-in) and session files under <code>~/.codex/sessions</code>. For Copilot, a GitHub token from <code>COPILOT_GITHUB_TOKEN</code>, <code>GH_TOKEN</code>, <code>GITHUB_TOKEN</code> or <code>gh auth token</code>. If you configure z.ai, its key from Kilo's or OpenCode's auth file.</dd></div>
-        <div><dt>Calls</dt><dd><code>api.anthropic.com</code> for Claude usage and token refresh. <code>api.github.com</code> for Copilot quota and billing. Codex is queried through the Codex CLI itself (<code>codex app-server</code>). The z.ai quota endpoint, only if you use z.ai. Nothing is sent to any server of ours: there is none.</dd></div>
+        <div><dt>Calls</dt><dd><code>api.anthropic.com</code> for Claude usage and token refresh. <code>api.github.com</code> for Copilot quota and billing. Codex is queried through the Codex CLI itself (<code>codex app-server</code>). The z.ai quota endpoint, only if you use z.ai. GitHub through <code>gh</code> for issues and pull requests, and your webhook URL, only if you use them. Nothing is sent to any server of ours: there is none.</dd></div>
         <div><dt>Writes</dt><dd>Caches and logs under <code>~/.cache/llm-tools</code> and Bridge's database under <code>~/.local/state/llm-tools</code>. One change outside them: before reading Copilot's footer it enables two status-line items in <code>~/.copilot/settings.json</code>. Set <code>LLM_USAGE_COPILOT_NO_SETTINGS_WRITE=1</code> to prevent that.</dd></div>
         <div><dt>Never</dt><dd>No telemetry. Standalone Bridge opens no network listener; the optional coordinator listens only where you configure it, on loopback by default. The optional usage sampler listens on a Unix socket owned by you; Bridge uses a local SQLite file and a private tmux socket. This page loads no scripts, fonts or analytics from other hosts; the badges at the bottom are images from GitHub and shields.io.</dd></div>
       </dl>
@@ -585,7 +576,7 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
         <summary>How is this different from usage readers or agent session managers?</summary>
         <div class="answer">
           <p>By capability, <code>llm-tools</code> does three things together. It reads the quota that remains, with a reset time and a forecast, rather than only the tokens you spent. It acts on that: it moves a prompt to another provider or waits for the reset. And for longer work, it keeps a task list with explicit approval in a local database while each provider keeps its own terminal.</p>
-          <p>If you need only one of these, a smaller tool may fit you better. Each part works on its own: you can use <code>llm-usage</code> and nothing else.</p>
+          <p>If you need only one of these, a smaller tool may fit you better. Each part works on its own: you can use <code>llm-usage</code> and nothing else. For orchestrators, see the <a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/comparison.md">comparison</a>.</p>
         </div>
       </details>
       <details>
@@ -678,6 +669,7 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
         <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/distributed/uninstall.md">Coordinator uninstall</a></li>
         <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/colour-guide.md">Colour guide</a></li>
         <li><a href="https://github.com/chrisgleissner/llm-tools/releases">Releases</a></li>
+        <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/comparison.md">Comparison</a></li>
         <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/LICENSE">Apache-2.0 licence</a></li>
       </ul>
     </div>

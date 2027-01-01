@@ -26,11 +26,10 @@ The page works without storage or JavaScript.
 | Hero | A direct product headline, one-sentence lede, a compact `llm-usage` and `ralph-robin` demonstration, then install tabs (pipx at a release tag, or from source), requirements and a link to the first-run steps |
 | See every limit (`#limits`) | The `llm-usage` table as text (wide and narrow variants), three points |
 | When one runs dry (`#handoff`) | An example night as a timeline (HTML and CSS, no image), four short points |
-| LLM Bridge (`#bridge`) | The limit hand-off clip, Plan, Run and Review as tabs with a screenshot each, the full-demo link, and six smaller features (mission picker, `/finish`, rotation, themes, wheel, JSON and `doctor`) |
+| Several agents (`#agents`) | `llm-bridge group`, GitHub issue to pull request, notifications, MCP server and agent skill, and real `group status` and `group merge` output from a scripted provider |
+| LLM Bridge (`#bridge`) | The limit hand-off clip, Plan, Run and Review as tabs with a screenshot each, the full-demo link, and three smaller features (mission picker, reboot, budgets) |
 | Web console (`#console`) | Optional distributed mode: a headline, short deployment lede, architecture diagram in HTML and CSS (browser and CLI over HTTPS to the coordinator, workers connect out, provider sign-ins stay on workers), three web console screenshots (Inbox, Approve, Terminal) with one Pixel 4 screenshot, and three short points |
-| Control (`#control`) | Four cards for reliability, approval and review hold, cost awareness, and fit (no server, SSH, Apache-2.0) |
 | Install (`#first-run`) | Requirements, then four steps that match `docs/llm-bridge/first-run.md`: install, `llm-bridge doctor`, start a mission, finish and approve. Measured timings and an optional `llm-usage` step |
-| Built with itself | Counts taken from the author's Bridge database, and three dated facts |
 | Know the limits (`#edges`) | Four limits of the tools and a privacy block: what is read, called and written |
 | FAQ | Eleven questions, including whether the coordinator is needed and whether the console is safe on a LAN |
 | Footer | Badges (external images with alt text), links |
@@ -41,7 +40,7 @@ Copy rules: no claim without a source in the code or docs, no social proof the
 project does not have, no exclamation marks, no emoji, and nothing a new user
 cannot observe. The first-run steps and timings must match `docs/llm-bridge/first-run.md`
 and `./llm-bridge help quickstart`. The install command pins a release tag
-(`@1.3.0`): publish the page only after that tag exists, or the install command
+(`@1.5.0`): publish the page only after that tag exists, or the install command
 fails. Key names and commands must match `./llm-bridge help keys`.
 
 Colours follow the semantic roles in `llm_tools/bridge_theme.py`. Keep the CSS

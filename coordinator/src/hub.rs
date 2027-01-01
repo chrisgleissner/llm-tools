@@ -96,6 +96,8 @@ pub struct Hub {
     stream_by: Mutex<HashMap<String, usize>>,
     /// Browser terminal input frames dropped since start because the per-session byte budget was full.
     dropped_terminal_input: AtomicU64,
+    /// Browser sockets by the session or token that opened them.
+    pub sockets: Arc<crate::sockets::Sockets>,
 }
 
 /// Counts one open `/stream` socket for diagnostics.
@@ -148,6 +150,7 @@ impl Hub {
             stream_clients: AtomicUsize::new(0),
             stream_by: Mutex::new(HashMap::new()),
             dropped_terminal_input: AtomicU64::new(0),
+            sockets: Default::default(),
         })
     }
 

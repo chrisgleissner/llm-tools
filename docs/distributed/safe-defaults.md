@@ -61,7 +61,7 @@ and `coordinator/tests/defaults.rs`.
 |---|---|---|---|---|
 | Mission `suspend_when_rate_limited` | Off. A mission never suspends the machine or arms a wake alarm unless `llm-bridge mission set --suspend-when-rate-limited on` was run. | Suspending interrupts other work and other users of the machine. | `bridge_runtime.BridgeMissionHooks.suspend_allowed`, `bridge_refresh` (wake requests need `True`). | `tests/test_safe_defaults.py::test_mission_does_not_suspend_the_machine_unless_asked`, `tests/test_safe_defaults.py::test_mission_suspend_is_refused_without_the_opt_in` |
 | Mission `auto_continue` | Off for native missions. Each task waits for the operator's approval. | Bridge never marks work done without the operator or a configured verifier. | `bridge._mission_creation_inputs`. | `tests/test_safe_defaults.py::test_mission_does_not_suspend_the_machine_unless_asked` |
-| `llm-scheduler` and `ralph-robin` wake alarms, suspend and watchdog | Off. `--wake`, `--suspend-until-ready` and `--watchdog` are opt-in. | Arming an RTC wake alarm or a hardware watchdog changes machine state. | `scheduler.SchedulerConfig`, `ralph_robin.RalphConfig`. | `tests/test_safe_defaults.py::test_scheduler_ralph_and_soak_do_not_suspend_or_arm_wakes_by_default` |
+| `llm-scheduler` and `ralph-robin` options for wake alarms, suspend and watchdog | Off. `--wake`, `--suspend-until-ready` and `--watchdog` are opt-in. Exception: `ralph-robin` suspends the machine without an option when every provider in its rotation is rate-limited and a wake timer can be set. The test checks only the options. | Arming an RTC wake alarm or a hardware watchdog changes machine state. | `scheduler.SchedulerConfig`, `ralph_robin.RalphConfig`. | `tests/test_safe_defaults.py::test_scheduler_ralph_and_soak_do_not_suspend_or_arm_wakes_by_default` |
 | Provider launch flags | No flag that skips permission prompts or sandboxing (`--dangerously-skip-permissions`, `--yolo`, `--full-auto` and similar) is added. What a provider may do without asking stays governed by the provider's own configuration. | The operator, not this tool, decides what a provider may do unattended. | `scheduler.provider_default_argv`. | `tests/test_safe_defaults.py::test_provider_launch_commands_add_no_permission_bypass_flag` |
 | Changed verifier files | A verifier that passes after its files changed does not complete a task without operator approval. | An agent must not edit the check that grades its own work. | `bridge_verifier_guard`, `bridge_runtime` (verification). | `tests/test_bridge_verifier_guard.py::test_verifier_edited_by_the_agent_requires_operator_approval` |
 
@@ -94,7 +94,7 @@ before the change.
 - The RTC wake paths try `rtcwake -m no` first and fall back to `systemd-run --user`.
   `rtcwake` only succeeds when the process may write the RTC (normally root); the
   fallback needs no privilege. Neither path is reached unless a suspend was requested
-  (see the suspend rows above).
+  or `ralph-robin` finds every provider rate-limited (see the suspend rows above).
 
 ## Coordinator defaults (Rust coordinator)
 
@@ -132,6 +132,7 @@ column holds the value as JSON text.
 | `ws_idle_timeout_secs` | `90` | Closing silent WebSockets after three ping intervals reclaims resources while allowing time for replies. |
 | `mutation_limit_per_token` | `30` | A per-token mutation budget limits the damage from a looping or compromised client. |
 | `mutation_limit_per_address` | `120` | An address-wide mutation budget bounds aggregate writes across tokens from one client address. |
+| `mutation_limit_global` | `600` | A coordinator-wide budget bounds signed-in writes from many addresses and tokens together; Internet exposure allows at most, and defaults to, `300`. Sign-in does not count against it. |
 | `max_token_lifetime_days` | `3650` | Ten years is a lifetime ceiling while token creation defaults to 90 days. |
 | `backup_interval_hours` | `24` | Daily automatic backups are on by default to limit data loss. |
 | `backup_keep` | `7` | Keeping seven automatic backups provides recovery history with bounded storage. |
@@ -147,7 +148,7 @@ column holds the value as JSON text.
 | `db::SESSION_ABSOLUTE_SECS` | `604800` | Remembered device absolute lifetime, 7 days. |
 | `db::SESSION_IDLE_SECS_SHORT` | `7200` | Unremembered device idle lifetime, 2 h. |
 | `db::SESSION_ABSOLUTE_SECS_SHORT` | `43200` | Unremembered device absolute lifetime, 12 h. |
-| `auth::MIN_PASSWORD_LEN` | `12` | Minimum password length in characters. |
+| `auth::MIN_PASSWORD_LEN` | `15` | Minimum length of a new password; passwords set earlier stay valid. |
 | `http::MAX_BODY` | `1048576` | Maximum HTTP request body size in bytes, 1 MiB. |
 | `db::MAX_ENROLLED_WORKERS` | `256` | Maximum number of enrolled workers. |
 | `db::MAX_MISSIONS_PER_WORKER` | `10000` | Maximum number of missions stored per worker. |

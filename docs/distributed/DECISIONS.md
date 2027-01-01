@@ -1,5 +1,7 @@
 # Distributed Bridge decisions
 
+This is the decision log of the distributed Bridge programme. Decisions that apply to the whole project are in [docs/adr](../adr/README.md).
+
 ## PK-003 WebAuthn core
 
 Use `webauthn-rs` 0.6.2 (Kanidm, MPL-2.0) for server-side WebAuthn verification. It pulls `rsa 0.10.0-rc.19` through `crypto-glue 0.2.2`, which cargo audit and cargo deny flag for RUSTSEC-2023-0071 (Marvin timing attack); the advisory has no fixed RSA version. The 0.6.2 stack has no feature to remove RSA while preserving its verifier. Its 0.5.5 maintenance line removes `rsa`, but replaces it with system OpenSSL crypto and a dynamic OpenSSL runtime dependency, breaking the coordinator's static `FROM scratch` image and cross-target build. Keep 0.6.2 and narrowly ignore the advisory because the coordinator uses only RSA public-key signature verification for authenticator assertions; it creates, stores, signs with and decrypts with no RSA private key. The exact ignore is applied in both audit tools and must be revisited if that call path or dependency changes.
@@ -965,6 +967,7 @@ Approved by the maintainer on 2027-01-01. It replaces the earlier entries D58 an
 
 - Routes `jsRaw`: 114900 to 123200 bytes (measured 123182). Routes `jsGzip`: 47000 to 49700 bytes (measured 49593 with Node's zlib and 49609 with the reference zlib). Each cap is the measured size rounded up, without further reserve.
 - The growth is lazily loaded feature code: the diagnostics view, the alerts, the command palette and the shortcut list.
+- Coordinator sign-in (approved by the maintainer on 2027-01-01): routes `jsRaw` 123200 to 132200 bytes (measured 132138) and `jsGzip` 49700 to 52800 bytes (measured 52781 with Node's zlib and 52786 with the reference zlib), for the authenticator, passkey management, session list, audit log and verify dialog, all in lazy chunks. The initial JavaScript is 31075 bytes compressed, within the unchanged cap of 32000.
 - The build minifies esbuild's output a second time with Terser (a pinned development dependency; xterm.js is left as it is). This took the initial JavaScript from 31419 to 30707 bytes compressed.
 - Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000), the terminal caps and the 2.5 s LCP limit, because every visit pays for the initial load.
 

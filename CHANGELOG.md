@@ -8,7 +8,15 @@ Release notes for each tag are also published on the
 
 ## [Unreleased]
 
-Changes on `main` since 1.4.0.
+## [1.5.0] - 2027-01-01
+
+Groups of missions, GitHub issues up to a pull request, notifications, an MCP server and agent skill, and an optional server with a web console.
+
+```bash
+pipx install --force git+https://github.com/chrisgleissner/llm-tools.git@1.5.0
+```
+
+Stop running missions before upgrading (`llm-bridge stop --mission ID`), then start them again (`llm-bridge start --mission ID`).
 
 ### Upgrade notes
 
@@ -21,6 +29,7 @@ Scripts: exit statuses and `--json` error objects now follow the [command-line c
 ### New
 
 - Distributed Bridge (optional): a Rust coordinator, a worker service (`llm-bridge worker`), a web console with passkey sign-in, a REST API and a remote CLI (`llm-bridge --target`), with a container image. See [distributed use](./docs/distributed/overview.md).
+- Coordinator sign-in: an optional authenticator app with ten one-time recovery codes, and passkey management, a list of sessions that can be revoked, and an audit log on the Account page.
 - Several agents at once: `llm-bridge group create|start|status|merge|stop|cancel|delete` runs issues or plan sections as missions in their own worktrees, with a limit on simultaneous provider runs; `group merge` combines the finished ones on a new branch and verifies each merge ([groups](./docs/llm-bridge/groups.md)). Members share usage limits, and one run at a time uses a provider with less than 20 % left. `--setup COMMAND` prepares each new worktree.
 - For scripts and agents: `llm-bridge wait`, an MCP server (`llm-bridge mcp`), `llm-bridge skill --install`, and `task output` and `task diff` to read what a run did ([agent interface](./docs/llm-bridge/agent-api.md)).
 - Missions: TOML templates (`mission create --template`, `mission export`), a git worktree per mission (`--isolate worktree`), budgets (`--budget-runs`, `--budget-minutes`, `--budget-provider-changes`, `--budget-spend`) and `mission delete`. The work of an isolated mission stays uncommitted in its worktree unless `--commit per-task` is given; `mission create`, `status`, `wait` and `mission delete` say so and print the command that commits and merges it.
@@ -43,7 +52,7 @@ Scripts: exit statuses and `--json` error objects now follow the [command-line c
 
 ### Security
 
-- The llm-tools cache and Bridge state files are private to the user, and the `llm-usage` service unit is hardened.
+- The llm-tools cache and Bridge state files are private to the user, and the `llm-usage` service unit is hardened. The coordinator gains an authenticator app, passkey management, a renewed sign-in before sensitive actions, a session list and a hash-chained audit log; streams and terminals close when their session or token ends. New passwords need at least 15 characters; existing ones keep working. **API tokens can no longer create or revoke tokens or workers, or change the password**: use a browser session (creating a token there needs a passkey) or `bridge-coordinator token create|revoke` and `worker add|revoke` on the host.
 
 ## [1.4.0] - 2026-11-05
 

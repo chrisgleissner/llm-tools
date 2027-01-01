@@ -137,7 +137,7 @@ def test_changelog_has_every_release_and_an_unreleased_section() -> None:
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     headings = re.findall(r"^## \[([^\]]+)\]", text, flags=re.M)
     assert headings[0] == "Unreleased"
-    assert {"1.4.0", "1.3.0", "1.2.1", "1.2.0", "1.1.0", "1.0.0"} <= set(headings)
+    assert {"1.5.0", "1.4.0", "1.3.0", "1.2.1", "1.2.0", "1.1.0", "1.0.0"} <= set(headings)
     assert VERSION in headings
     unreleased = text.split("## [Unreleased]")[1].split("\n## [")[0]
     assert len(re.findall(r"^- ", unreleased, flags=re.M)) <= 15

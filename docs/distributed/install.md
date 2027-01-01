@@ -464,6 +464,19 @@ so revoke and recreate them with `token create` to get the 90-day default.
 
 ## Locked out or forgot the password
 
+Lost every passkey device: sign in with the password (with the authenticator, if set up) and
+remove the old passkeys on the Account page, or run on the host
+`bridge-coordinator admin reset-passkeys` (in a container:
+`docker compose exec coordinator bridge-coordinator admin reset-passkeys`). Under
+`exposure = "internet"` the server does not start without a passkey: set `exposure = "lan"`,
+restart, sign in, register a passkey, restore `exposure = "internet"` and restart.
+
+Lost the authenticator app: sign in with a recovery code, or reset the password as below,
+which also turns the authenticator off. Under `exposure = "internet"` a password without an
+authenticator does not sign in, so after a reset set `exposure = "lan"`, restart, sign in,
+set the authenticator up again on the Account page, restore `exposure = "internet"` and
+restart. A passkey signs in without the authenticator in every mode.
+
 The web password can be reset from a shell on the machine that runs the coordinator,
 for example in an SSH session. No web sign-in is needed, and a person who has no shell
 on the host cannot do it. One command name works for every install method:
@@ -480,7 +493,7 @@ llm-bridge-coordinator reset-password [--temporary] [--keep-api-tokens] [--usern
 What the command does:
 
 - On a terminal it asks for the new password twice without echoing it. The password must
-  satisfy the rules of the web interface: at least 12 and at most 256 bytes. If the two
+  satisfy the rules of the web interface: at least 15 and at most 256 bytes (an earlier, shorter password still signs in). If the two
   entries differ or the password breaks a rule, nothing is changed and the command exits
   with status 1.
 - With standard input redirected it reads one line instead, for scripts:
@@ -492,6 +505,9 @@ What the command does:
   Use it when the new password is passed on to someone else or typed over a channel you do
   not trust. A temporary password does not affect API tokens that you keep with
   `--keep-api-tokens`; they are separate credentials.
+- The authenticator app is turned off and its recovery codes are deleted.
+- Passkeys stay. The command prints the names of those that still sign in and the command
+  that removes them (`bridge-coordinator admin reset-passkeys`).
 - All web sessions are deleted. All API tokens are revoked and their number is printed,
   unless `--keep-api-tokens` is given.
 - An audit entry `password.reset` (actor `cli`, remote `local`) records the reset, the
@@ -616,6 +632,9 @@ directory (`--data-dir` or `BRIDGE_COORDINATOR_DATA_DIR`).
   forward-only: an older binary refuses a database with a newer version and does not
   modify it. To roll back, stop the service, install the old binary and restore the
   backup taken before the upgrade.
+- Configuration: a development build from before 1.5.0 may have `lan_enabled` in `config.toml`. The first
+  command of 1.5.0 that reads the file replaces that key with `exposure`, and the older build then refuses to
+  start. Copy `config.toml` before the upgrade, and restore that copy together with the database to roll back.
 - Order: take a backup (database and key files; `backup-check` accepts a snapshot younger
   than the limit you choose, see Backup and restore), upgrade the coordinator first, check
   `health` and the diagnostics page, then upgrade workers one at a time. A worker that

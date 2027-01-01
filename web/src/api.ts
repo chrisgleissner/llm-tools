@@ -93,8 +93,25 @@ export class ApiError extends Error {
 let csrfToken = "";
 let unauthorizedHandler: () => void = () => {};
 let passwordChangeHandler: () => void = () => {};
-/** Fires the registered 401 handler (used when the live stream notices the session is gone). */
-export const onUnauthorizedNow = (): void => unauthorizedHandler();
+let endingSession = false;
+/** Fires the registered 401 handler (also used when the live stream notices the session is gone), unless this page is ending the session itself. */
+export const onUnauthorizedNow = (): void => {
+  if (!endingSession) unauthorizedHandler();
+};
+/**
+ * Runs a request that ends this session. The coordinator closes the live stream before it answers, so the stream can notice the end
+ * first; the notice of the request ("Password changed") must win over "Your session expired". After success the caller loads the page anew.
+ */
+async function endSession<T>(run: () => Promise<T>): Promise<T> {
+  endingSession = true;
+  try {
+    return await run();
+  } catch (e) {
+    endingSession = false;
+    if (e instanceof ApiError && e.status === 401) onUnauthorizedNow();
+    throw e;
+  }
+}
 
 export function setCsrf(token: string): void {
   csrfToken = token;
@@ -107,7 +124,7 @@ export function onPasswordChangeRequired(fn: () => void): void {
   passwordChangeHandler = fn;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, quiet401 = false, extraHeaders: Record<string, string> = {}): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, quiet401 = false, extraHeaders: Record<string, string> = {}, verified = false, refreshed = false): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json", ...extraHeaders };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET") headers["X-CSRF-Token"] = csrfToken;
@@ -124,16 +141,30 @@ async function request<T>(method: string, path: string, body?: unknown, quiet401
   } catch {
     json = null;
   }
-  if (res.status === 401 && !quiet401) unauthorizedHandler();
+  if (res.status === 401 && !quiet401) onUnauthorizedNow();
   if (!res.ok) {
     const e = (json as { error?: { code?: string; message?: string } } | null)?.error;
     const ra = Number(res.headers.get("retry-after"));
     if (res.status === 403 && e?.code === "password-change-required") passwordChangeHandler();
+    // A renewed sign-in in another tab replaced the CSRF token: read it once and repeat the request.
+    if (res.status === 403 && e?.code === "bad-csrf" && !refreshed) {
+      await authState();
+      return request<T>(method, path, body, quiet401, extraHeaders, verified, true);
+    }
+    // A sensitive action after more than ten minutes: verify again, then repeat the request once.
+    if (res.status === 403 && (e?.code === "step-up-required" || e?.code === "passkey-step-up-required") && !verified && (await (await import("./step-up")).stepUp(e.code !== "step-up-required"))) {
+      return request<T>(method, path, body, quiet401, extraHeaders, true, refreshed);
+    }
     throw new ApiError(res.status, e?.code ?? "http", e?.message ?? `Request failed (${res.status}).`, Number.isFinite(ra) && ra > 0 ? ra : null);
   }
   return json as T;
 }
 
+export const patch = <T>(path: string, body: unknown): Promise<T> => request<T>("PATCH", path, body);
+export async function finishPasskeyStepUp(challenge_id: string, credential: unknown): Promise<void> {
+  const r = await request<{ csrf_token: string }>("POST", "/api/v1/auth/passkeys/step-up/finish", { challenge_id, credential }, false, {}, true);
+  setCsrf(r.csrf_token);
+}
 export const get = <T>(path: string): Promise<T> => request<T>("GET", path);
 export const del = <T>(path: string): Promise<T> => request<T>("DELETE", path);
 export async function post<T>(path: string, body: unknown = {}): Promise<T> {
@@ -154,6 +185,7 @@ export interface AuthState {
   authenticated: boolean;
   passkey_sign_in_available?: boolean;
   passkey_canonical_origin?: string | null;
+  totp_enabled?: boolean;
   csrf_token?: string;
   password_policy?: PasswordPolicy;
   session_policy?: { remembered: { idle_secs: number; absolute_secs: number }; default: { idle_secs: number; absolute_secs: number } };
@@ -171,8 +203,20 @@ export async function authState(): Promise<AuthState> {
   return s;
 }
 
-export async function login(username: string, password: string, remember = false): Promise<void> {
-  const r = await request<{ csrf_token: string }>("POST", "/api/v1/auth/login", { username, password, remember }, true);
+/** Six digits are an authenticator code; anything else is a recovery code. */
+function factor(code: string): Record<string, string> {
+  const value = code.replace(/\s/g, "");
+  if (!value) return {};
+  return /^\d{6}$/.test(value) ? { totp_code: value } : { recovery_code: value };
+}
+
+export async function stepUpWith(password: string, code: string): Promise<void> {
+  const r = await request<{ csrf_token: string }>("POST", "/api/v1/auth/step-up", { password, ...factor(code) }, false, {}, true);
+  setCsrf(r.csrf_token);
+}
+
+export async function login(username: string, password: string, remember = false, code = ""): Promise<void> {
+  const r = await request<{ csrf_token: string }>("POST", "/api/v1/auth/login", { username, password, remember, ...factor(code) }, true);
   setCsrf(r.csrf_token);
   window.dispatchEvent(new Event("bridge-security-notification"));
 }
@@ -195,8 +239,8 @@ export async function finishPasskeySignIn(challenge_id: string, credential: unkn
 export const setup = (setup_token: string, username: string, password: string) =>
   request<{ username: string }>("POST", "/api/v1/auth/setup", { setup_token, username, password }, true);
 
-export const logout = () => request<unknown>("POST", "/api/v1/auth/logout", {}, true);
-export const changePassword = (current: string, next: string) => request<unknown>("POST", "/api/v1/auth/password", { current, new: next });
+export const logout = () => endSession(() => request<unknown>("POST", "/api/v1/auth/logout", {}, true));
+export const changePassword = (current: string, next: string, code: string, keep_api_tokens: boolean) => endSession(() => request<unknown>("POST", "/api/v1/auth/password", { current, new: next, keep_api_tokens, ...factor(code) }));
 
 /** Request ids this browser generated. A stream event that carries one of them is the echo of the operator's own action and must not be toasted a second time. */
 export const ownRequests = new Set<string>();

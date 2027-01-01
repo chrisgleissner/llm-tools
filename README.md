@@ -152,7 +152,7 @@ The controls have nine tabs on `F1` to `F9` (Overview, Tasks, Providers, Activit
 
 ## Distributed use (optional)
 
-Standalone Bridge needs none of this and opens no network connection. An optional coordinator lets you list and control missions on other machines from a browser or a terminal; the machines that run providers connect out to it. See [distributed use](./docs/distributed/overview.md).
+Standalone Bridge needs none of this and opens no network listener. An optional coordinator lets you list and control missions on other machines from a browser or a terminal; the machines that run providers connect out to it. See [distributed use](./docs/distributed/overview.md).
 
 ## llm-usage
 
@@ -221,5 +221,5 @@ No telemetry and no network listener. Quota reads use your existing provider cre
 - [Comparison with herdr, Agent Orchestrator and OpenIDEA](./docs/comparison.md)
 - Docs: [user guide](./docs/llm-bridge/guide.md) · [llm-usage](./docs/llm-usage.md) · [llm-scheduler](./docs/llm-scheduler.md) · [ralph-robin](./docs/ralph-robin.md) · [configuration](./docs/configuration.md) · [reference](./docs/reference.md)
 - Suspend and wake (`ralph-robin`, `llm-sleep-soak`, Bridge sleep) are supported on Linux with systemd only.
-- [Changelog](./CHANGELOG.md) (semantic versioning) · [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md) · [Code of conduct](./CODE_OF_CONDUCT.md)
+- [Changelog](./CHANGELOG.md) (semantic versioning) · [Contributing](./CONTRIBUTING.md) · [Decision records](./docs/adr/README.md) · [Security](./SECURITY.md) · [Code of conduct](./CODE_OF_CONDUCT.md)
 - License: Apache 2.0.

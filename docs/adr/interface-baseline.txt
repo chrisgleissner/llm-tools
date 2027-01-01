@@ -1,0 +1,1493 @@
+argument llm-bridge group cancel group
+argument llm-bridge group create extra
+argument llm-bridge group delete group
+argument llm-bridge group merge group
+argument llm-bridge group start group
+argument llm-bridge group status group
+argument llm-bridge group stop group
+argument llm-bridge help topic
+argument llm-bridge mission color value
+argument llm-bridge mission colour value
+argument llm-bridge mission delete mission_ref
+argument llm-bridge mission export mission_ref
+argument llm-bridge mission pr mission_ref
+argument llm-bridge proposal accept task_number
+argument llm-bridge proposal reject task_number
+argument llm-bridge station name
+argument llm-bridge status mission
+argument llm-bridge steer task_number
+argument llm-bridge task amend task_number
+argument llm-bridge task approve task_number
+argument llm-bridge task cancel task_number
+argument llm-bridge task dependencies task_number
+argument llm-bridge task diff task_number
+argument llm-bridge task output task_number
+argument llm-bridge task pause task_number
+argument llm-bridge task priority task_number
+argument llm-bridge task reject task_number
+argument llm-bridge task reorder task_number
+argument llm-bridge task resume task_number
+argument llm-bridge task retry task_number
+argument llm-bridge task show task_number
+argument llm-bridge task verify task_number
+argument llm-bridge view path
+argument llm-bridge wait mission_refs
+column amendments.applied_at
+column amendments.changes_json
+column amendments.created_at
+column amendments.id
+column amendments.revision
+column amendments.status
+column amendments.task_id
+column commands.created_at
+column commands.id
+column commands.mission_id
+column commands.payload_json
+column commands.result_json
+column commands.status
+column commands.updated_at
+column events.created_at
+column events.data_json
+column events.id
+column events.kind
+column events.mission_id
+column events.operation_id
+column events.schema_version
+column events.task_id
+column managed_processes.created_at
+column managed_processes.exit_code
+column managed_processes.id
+column managed_processes.kind
+column managed_processes.mission_id
+column managed_processes.process_pid
+column managed_processes.process_start
+column managed_processes.status
+column managed_processes.task_id
+column managed_processes.updated_at
+column mission_group_members.group_id
+column mission_group_members.mission_id
+column mission_group_members.position
+column mission_group_members.waiting_since
+column mission_groups.at_once
+column mission_groups.complete
+column mission_groups.created_at
+column mission_groups.expected
+column mission_groups.id
+column mission_groups.merge_json
+column mission_groups.name
+column mission_groups.origin_branch
+column mission_groups.origin_cwd
+column mission_task_counts.key
+column mission_task_counts.mission_id
+column mission_task_counts.n
+column mission_task_counts.scope
+column mission_tombstones.deleted_at
+column mission_tombstones.mission_id
+column mission_tombstones.name
+column mission_tombstones.replicated_at
+column mission_tombstones.status
+column missions.base_commit
+column missions.branch
+column missions.config_json
+column missions.created_at
+column missions.cwd
+column missions.id
+column missions.isolation
+column missions.name
+column missions.objective
+column missions.origin_branch
+column missions.origin_cwd
+column missions.repo_identity
+column missions.status
+column missions.updated_at
+column missions.worktree_path
+column operations.created_at
+column operations.exit_code
+column operations.id
+column operations.iteration
+column operations.logs_path
+column operations.mission_id
+column operations.model
+column operations.native_session_id
+column operations.pane_id
+column operations.process_pid
+column operations.process_start
+column operations.restoration_state
+column operations.route_id
+column operations.station
+column operations.status
+column operations.task_id
+column operations.updated_at
+column task_dependencies.depends_on
+column task_dependencies.task_id
+column tasks.acceptance_json
+column tasks.created_at
+column tasks.evidence_json
+column tasks.id
+column tasks.mission_id
+column tasks.ordering
+column tasks.ordinal
+column tasks.origin
+column tasks.original_prompt
+column tasks.pending_json
+column tasks.priority
+column tasks.prompt
+column tasks.proposal_status
+column tasks.proposed_by_operation
+column tasks.revision
+column tasks.status
+column tasks.title
+column tasks.updated_at
+command llm-bridge
+command llm-bridge _controller
+command llm-bridge _station-gc
+command llm-bridge agents
+command llm-bridge attach
+command llm-bridge backup
+command llm-bridge cancel
+command llm-bridge console
+command llm-bridge continue
+command llm-bridge control
+command llm-bridge detach
+command llm-bridge doctor
+command llm-bridge events
+command llm-bridge finish
+command llm-bridge gc
+command llm-bridge group
+command llm-bridge group cancel
+command llm-bridge group create
+command llm-bridge group delete
+command llm-bridge group merge
+command llm-bridge group start
+command llm-bridge group status
+command llm-bridge group stop
+command llm-bridge help
+command llm-bridge mcp
+command llm-bridge mission
+command llm-bridge mission color
+command llm-bridge mission colour
+command llm-bridge mission create
+command llm-bridge mission delete
+command llm-bridge mission export
+command llm-bridge mission list
+command llm-bridge mission pr
+command llm-bridge mission set
+command llm-bridge mission settings
+command llm-bridge missions
+command llm-bridge notify
+command llm-bridge pause
+command llm-bridge proposal
+command llm-bridge proposal accept
+command llm-bridge proposal create
+command llm-bridge proposal list
+command llm-bridge proposal reject
+command llm-bridge remote
+command llm-bridge remote login
+command llm-bridge remote logout
+command llm-bridge remote status
+command llm-bridge restore
+command llm-bridge resume
+command llm-bridge rotation
+command llm-bridge screen
+command llm-bridge skill
+command llm-bridge start
+command llm-bridge station
+command llm-bridge status
+command llm-bridge steer
+command llm-bridge stop
+command llm-bridge suspend-until-credits
+command llm-bridge task
+command llm-bridge task add
+command llm-bridge task amend
+command llm-bridge task approve
+command llm-bridge task cancel
+command llm-bridge task dependencies
+command llm-bridge task diff
+command llm-bridge task list
+command llm-bridge task output
+command llm-bridge task pause
+command llm-bridge task priority
+command llm-bridge task reject
+command llm-bridge task reorder
+command llm-bridge task resume
+command llm-bridge task retry
+command llm-bridge task show
+command llm-bridge task verify
+command llm-bridge theme
+command llm-bridge usage
+command llm-bridge view
+command llm-bridge wait
+command llm-bridge worker
+command llm-bridge worker audit
+command llm-bridge worker enroll
+command llm-bridge worker install-service
+command llm-bridge worker list
+command llm-bridge worker rotate-token
+command llm-bridge worker run
+command llm-bridge worker status
+command llm-bridge worker unenroll
+command llm-bridge worker uninstall-service
+command llm-scheduler
+command llm-sleep-soak
+command llm-usage
+command ralph-robin
+event budget-exhausted
+event capacity-refresh
+event capacity-refresh-error
+event capacity-wake-armed
+event capacity-wake-plan
+event capacity-wake-resume-unverified
+event capacity-wake-resumed
+event capacity-wake-unavailable
+event command-applied
+event command-failed
+event command-queued
+event command-rejected
+event controller-config
+event controller-exited-unexpectedly
+event controller-failed
+event controller-heartbeat
+event controller-heartbeat-error
+event controller-mode
+event controller-ownership
+event dependency-added
+event events-pruned
+event group-completed
+event group-delete-requested
+event group-deleted
+event group-joined
+event group-merge-failed
+event group-merge-held
+event group-merge-started
+event group-merged
+event group-place-wait
+event group-place-wait-ended
+event managed-process-exited
+event managed-process-prepared
+event managed-process-started
+event mission-auto-continue
+event mission-budget-changed
+event mission-colour
+event mission-commit-policy-changed
+event mission-created
+event mission-held
+event mission-hold-released
+event mission-policy-changed
+event mission-reopened
+event mission-setup-changed
+event mission-status
+event mission-suspend-when-rate-limited
+event mission-waiting-for-operator
+event native-session-restoration
+event notification-failed
+event operation-aborted-before-launch
+event operation-exited
+event operation-log-pruned
+event operation-prepared
+event operation-process
+event operation-progress
+event operation-running
+event operation-uncertain
+event prompt-assembled
+event provider-declined
+event provider-handoff
+event provider-handoff-exhausted
+event provider-handoff-selected
+event provider-orphaned
+event provider-result-diagnosed
+event provider-retry-wait
+event provider-selection
+event provider-spend
+event provider-switched
+event provider-usage-limit
+event provider-usage-unknown
+event provider-wait
+event pull-request-check-failed
+event pull-request-checked
+event pull-request-closed
+event pull-request-created
+event pull-request-failed
+event pull-request-feedback-ignored
+event pull-request-feedback-task
+event pull-request-foreign-head
+event pull-request-updated
+event push-failed
+event repository-checkpoint
+event review-hold
+event review-hold-released
+event rotation-applied
+event rotation-changed
+event rotation-rejected
+event setup-failed
+event setup-finished
+event spend-baseline
+event station-handoff
+event station-observation
+event station-stopped
+event station-viewed
+event steering-handoff-consumed
+event steering-handoff-requested
+event steering-pause-applied
+event steering-pause-requested
+event steering-stop-task-applied
+event steering-stop-task-requested
+event steering-verify-applied
+event steering-verify-drained
+event steering-verify-requested
+event suspend-decision
+event suspend-intent
+event suspend-outcome
+event suspend-provider-started
+event suspend-refused
+event suspend-work-resumed
+event task-added
+event task-amended
+event task-amendment-applied
+event task-awaiting-answer
+event task-commit-failed
+event task-committed
+event task-declined-released
+event task-evidence-recorded
+event task-interrupted-released
+event task-launch-refused
+event task-notice-deferred
+event task-notice-delivered
+event task-priority
+event task-proposal-accepted
+event task-proposal-rejected
+event task-proposed
+event task-provider-continuation
+event task-pushed
+event task-ready
+event task-rejected
+event task-reordered
+event task-status
+event task-status-transition
+event task-verified
+event unknown-limit-time
+event verification-failed
+event verifier-done
+event verifier-due
+message command
+message command mission_id
+message command operation
+message command params
+message command request_id
+message command schema_version
+message command target
+message command.ack
+message command.ack request_id
+message command.ack status
+message command.result
+message command.result error
+message command.result operation
+message command.result outcome
+message command.result request_id
+message command.result result
+message command.result schema_version
+message error
+message error code
+message error details
+message error in_reply_to
+message error message
+message events
+message events after
+message events deleted_missions
+message events events
+message events mission_cursor
+message events missions
+message events replay
+message events through
+message events.nack
+message events.nack expected_after
+message hello
+message hello capabilities
+message hello event_cursor
+message hello host_name
+message hello missions
+message hello name
+message hello platform
+message hello protocol_versions
+message hello software_version
+message hello worker_id
+message hello worker_policy
+message notice
+message notice cap
+message notice code
+message notice message
+message notice refused
+message ping
+message pong
+message terminal.close
+message terminal.close session_id
+message terminal.open
+message terminal.open cols
+message terminal.open mission_id
+message terminal.open mode
+message terminal.open rows
+message terminal.open session_id
+message terminal.status
+message terminal.status mode
+message terminal.status reason
+message terminal.status session_id
+message terminal.status state
+message welcome
+message welcome event_cursor
+message welcome generation
+message welcome protocol_version
+operation mission.activity_line
+operation mission.agents
+operation mission.agents mission
+operation mission.cancel
+operation mission.continue
+operation mission.create
+operation mission.create acceptance
+operation mission.create auto_continue
+operation mission.create capacity_refresh_seconds
+operation mission.create cwd
+operation mission.create headless
+operation mission.create include_config
+operation mission.create isolate
+operation mission.create log_max_bytes
+operation mission.create log_retained_runs
+operation mission.create log_rotations
+operation mission.create name
+operation mission.create native_tui
+operation mission.create prompt
+operation mission.create providers
+operation mission.create routes
+operation mission.create teams
+operation mission.create token_spend
+operation mission.create trust_folder
+operation mission.create unsupported_options
+operation mission.create verifier_name
+operation mission.create verifier_timeout
+operation mission.delete
+operation mission.delete confirm
+operation mission.delete force
+operation mission.events
+operation mission.events after
+operation mission.events hide_bookkeeping
+operation mission.events limit
+operation mission.events newest
+operation mission.events since_seconds
+operation mission.finish
+operation mission.list
+operation mission.list include_config
+operation mission.pause
+operation mission.resume
+operation mission.rotation.get
+operation mission.rotation.put
+operation mission.rotation.put providers
+operation mission.rotation.put routes
+operation mission.rotation.put set
+operation mission.settings.get
+operation mission.settings.patch
+operation mission.settings.patch auto_continue
+operation mission.settings.patch budget_currency
+operation mission.settings.patch budget_minutes
+operation mission.settings.patch budget_provider_changes
+operation mission.settings.patch budget_runs
+operation mission.settings.patch budget_spend
+operation mission.settings.patch colour
+operation mission.settings.patch commit
+operation mission.settings.patch push
+operation mission.settings.patch push_default_branch
+operation mission.settings.patch suspend_when_rate_limited
+operation mission.settings.patch teams
+operation mission.settings.patch token_spend
+operation mission.start
+operation mission.start headless
+operation mission.start native_tui
+operation mission.start providers
+operation mission.start routes
+operation mission.station
+operation mission.status
+operation mission.status event_limit
+operation mission.status full
+operation mission.status prompt_chars
+operation mission.status task_limit
+operation mission.steer
+operation mission.steer kind
+operation mission.steer prompt
+operation mission.steer route
+operation mission.steer task
+operation mission.steer task_id
+operation mission.stop
+operation mission.stop force
+operation mission.suspend_until_credits
+operation proposal.accept
+operation proposal.accept reason
+operation proposal.accept task_id
+operation proposal.accept task_number
+operation proposal.create
+operation proposal.create acceptance
+operation proposal.create depends_on
+operation proposal.create priority
+operation proposal.create prompt
+operation proposal.create source_operation_id
+operation proposal.create title
+operation proposal.decide
+operation proposal.decide accept
+operation proposal.decide reason
+operation proposal.decide task_id
+operation proposal.decide task_number
+operation proposal.list
+operation proposal.list after
+operation proposal.list limit
+operation proposal.list status
+operation proposal.reject
+operation proposal.reject reason
+operation proposal.reject task_id
+operation proposal.reject task_number
+operation session.list
+operation session.list limit
+operation session.list mission
+operation session.list offset
+operation task.add
+operation task.add acceptance
+operation task.add depends_on
+operation task.add depends_on_numbers
+operation task.add order
+operation task.add priority
+operation task.add prompt
+operation task.add title
+operation task.amend
+operation task.amend expected_revision
+operation task.amend prompt
+operation task.amend requeue
+operation task.amend task_id
+operation task.amend task_number
+operation task.cancel
+operation task.cancel expected_revision
+operation task.cancel task_id
+operation task.cancel task_number
+operation task.dependency
+operation task.dependency depends_on
+operation task.dependency depends_on_number
+operation task.dependency expected_revision
+operation task.dependency task_id
+operation task.dependency task_number
+operation task.diff
+operation task.diff task_id
+operation task.diff task_number
+operation task.list
+operation task.list all
+operation task.list limit
+operation task.list offset
+operation task.list prompt_chars
+operation task.output
+operation task.output task_id
+operation task.output task_number
+operation task.output verifier
+operation task.pause
+operation task.pause expected_revision
+operation task.pause task_id
+operation task.pause task_number
+operation task.priority
+operation task.priority expected_revision
+operation task.priority priority
+operation task.priority task_id
+operation task.priority task_number
+operation task.reject
+operation task.reject expected_revision
+operation task.reject hold
+operation task.reject reason
+operation task.reject task_id
+operation task.reject task_number
+operation task.reorder
+operation task.reorder expected_revision
+operation task.reorder order
+operation task.reorder task_id
+operation task.reorder task_number
+operation task.resume
+operation task.resume expected_revision
+operation task.resume task_id
+operation task.resume task_number
+operation task.retry
+operation task.retry expected_revision
+operation task.retry task_id
+operation task.retry task_number
+operation task.show
+operation task.show task_id
+operation task.show task_number
+operation task.verify
+operation task.verify approved
+operation task.verify evidence
+operation task.verify expected_revision
+operation task.verify task_id
+operation task.verify task_number
+operation usage.snapshot
+operation worker.audit
+operation worker.audit limit
+operation worker.doctor
+operation worker.doctor mission
+operation worker.gc
+operation worker.restore
+operation worker.restore input
+option llm-bridge _controller --background
+option llm-bridge _controller --headless
+option llm-bridge _controller --mission
+option llm-bridge _controller --native
+option llm-bridge _controller --providers
+option llm-bridge _controller --routes
+option llm-bridge _controller --startup-token
+option llm-bridge _controller -m
+option llm-bridge _station-gc --exclude-client
+option llm-bridge _station-gc --mission
+option llm-bridge agents --all-missions
+option llm-bridge agents --json
+option llm-bridge agents --mission
+option llm-bridge agents -j
+option llm-bridge attach --client
+option llm-bridge attach --json
+option llm-bridge attach --mission
+option llm-bridge attach -j
+option llm-bridge attach -m
+option llm-bridge backup --json
+option llm-bridge backup --output
+option llm-bridge backup -j
+option llm-bridge cancel --json
+option llm-bridge cancel --mission
+option llm-bridge cancel --yes
+option llm-bridge cancel -j
+option llm-bridge cancel -m
+option llm-bridge console --mission
+option llm-bridge console -m
+option llm-bridge continue --json
+option llm-bridge continue --mission
+option llm-bridge continue -j
+option llm-bridge continue -m
+option llm-bridge control --mission
+option llm-bridge control -m
+option llm-bridge detach --client
+option llm-bridge detach --json
+option llm-bridge detach --mission
+option llm-bridge detach -j
+option llm-bridge detach -m
+option llm-bridge doctor --bundle
+option llm-bridge doctor --capabilities
+option llm-bridge doctor --include-config
+option llm-bridge doctor --json
+option llm-bridge doctor --mission
+option llm-bridge doctor -j
+option llm-bridge doctor -m
+option llm-bridge events --after
+option llm-bridge events --follow
+option llm-bridge events --json
+option llm-bridge events --limit
+option llm-bridge events --mission
+option llm-bridge events --since
+option llm-bridge events --verbose
+option llm-bridge events -f
+option llm-bridge events -j
+option llm-bridge events -m
+option llm-bridge finish --json
+option llm-bridge finish --mission
+option llm-bridge finish -j
+option llm-bridge finish -m
+option llm-bridge gc --json
+option llm-bridge gc -j
+option llm-bridge group cancel --json
+option llm-bridge group cancel --yes
+option llm-bridge group cancel -j
+option llm-bridge group create --acceptance
+option llm-bridge group create --at-once
+option llm-bridge group create --auto-continue
+option llm-bridge group create --budget-currency
+option llm-bridge group create --budget-minutes
+option llm-bridge group create --budget-provider-changes
+option llm-bridge group create --budget-runs
+option llm-bridge group create --budget-spend
+option llm-bridge group create --capacity-refresh-seconds
+option llm-bridge group create --command-template
+option llm-bridge group create --commit
+option llm-bridge group create --cwd
+option llm-bridge group create --file
+option llm-bridge group create --headless
+option llm-bridge group create --include-config
+option llm-bridge group create --isolate
+option llm-bridge group create --issue
+option llm-bridge group create --issue-repo
+option llm-bridge group create --json
+option llm-bridge group create --log-max-bytes
+option llm-bridge group create --log-retained-runs
+option llm-bridge group create --log-rotations
+option llm-bridge group create --mode
+option llm-bridge group create --name
+option llm-bridge group create --native
+option llm-bridge group create --new
+option llm-bridge group create --pr
+option llm-bridge group create --pr-feedback
+option llm-bridge group create --pr-feedback-limit
+option llm-bridge group create --pr-poll-seconds
+option llm-bridge group create --providers
+option llm-bridge group create --push
+option llm-bridge group create --push-default-branch
+option llm-bridge group create --routes
+option llm-bridge group create --setup
+option llm-bridge group create --setup-timeout
+option llm-bridge group create --teams
+option llm-bridge group create --token-spend
+option llm-bridge group create --trust-folder
+option llm-bridge group create --verifier
+option llm-bridge group create --verifier-arg
+option llm-bridge group create --verifier-file
+option llm-bridge group create --verifier-name
+option llm-bridge group create --verifier-timeout
+option llm-bridge group create -j
+option llm-bridge group delete --json
+option llm-bridge group delete --yes
+option llm-bridge group delete -j
+option llm-bridge group merge --approve-verifier
+option llm-bridge group merge --json
+option llm-bridge group merge -j
+option llm-bridge group start --json
+option llm-bridge group start -j
+option llm-bridge group status --json
+option llm-bridge group status -j
+option llm-bridge group stop --json
+option llm-bridge group stop -j
+option llm-bridge mcp --allow-approval
+option llm-bridge mcp --allow-control
+option llm-bridge mission color --json
+option llm-bridge mission color --mission
+option llm-bridge mission color -j
+option llm-bridge mission color -m
+option llm-bridge mission colour --json
+option llm-bridge mission colour --mission
+option llm-bridge mission colour -j
+option llm-bridge mission colour -m
+option llm-bridge mission create --acceptance
+option llm-bridge mission create --auto-continue
+option llm-bridge mission create --budget-currency
+option llm-bridge mission create --budget-minutes
+option llm-bridge mission create --budget-provider-changes
+option llm-bridge mission create --budget-runs
+option llm-bridge mission create --budget-spend
+option llm-bridge mission create --capacity-refresh-seconds
+option llm-bridge mission create --command-template
+option llm-bridge mission create --commit
+option llm-bridge mission create --cwd
+option llm-bridge mission create --file
+option llm-bridge mission create --headless
+option llm-bridge mission create --include-config
+option llm-bridge mission create --isolate
+option llm-bridge mission create --issue
+option llm-bridge mission create --issue-repo
+option llm-bridge mission create --json
+option llm-bridge mission create --log-max-bytes
+option llm-bridge mission create --log-retained-runs
+option llm-bridge mission create --log-rotations
+option llm-bridge mission create --mode
+option llm-bridge mission create --name
+option llm-bridge mission create --native
+option llm-bridge mission create --new
+option llm-bridge mission create --objective
+option llm-bridge mission create --pr
+option llm-bridge mission create --pr-feedback
+option llm-bridge mission create --pr-feedback-limit
+option llm-bridge mission create --pr-poll-seconds
+option llm-bridge mission create --prompt
+option llm-bridge mission create --prompt-file
+option llm-bridge mission create --providers
+option llm-bridge mission create --push
+option llm-bridge mission create --push-default-branch
+option llm-bridge mission create --routes
+option llm-bridge mission create --setup
+option llm-bridge mission create --setup-timeout
+option llm-bridge mission create --teams
+option llm-bridge mission create --template
+option llm-bridge mission create --token-spend
+option llm-bridge mission create --trust-folder
+option llm-bridge mission create --verifier
+option llm-bridge mission create --verifier-arg
+option llm-bridge mission create --verifier-file
+option llm-bridge mission create --verifier-name
+option llm-bridge mission create --verifier-timeout
+option llm-bridge mission create -j
+option llm-bridge mission delete --force
+option llm-bridge mission delete --json
+option llm-bridge mission delete --mission
+option llm-bridge mission delete --yes
+option llm-bridge mission delete -j
+option llm-bridge mission delete -m
+option llm-bridge mission export --force
+option llm-bridge mission export --json
+option llm-bridge mission export --mission
+option llm-bridge mission export --template
+option llm-bridge mission export -j
+option llm-bridge mission export -m
+option llm-bridge mission list --include-config
+option llm-bridge mission list --json
+option llm-bridge mission list --limit
+option llm-bridge mission list -j
+option llm-bridge mission pr --json
+option llm-bridge mission pr --mission
+option llm-bridge mission pr -j
+option llm-bridge mission pr -m
+option llm-bridge mission set --auto-continue
+option llm-bridge mission set --budget-currency
+option llm-bridge mission set --budget-minutes
+option llm-bridge mission set --budget-provider-changes
+option llm-bridge mission set --budget-runs
+option llm-bridge mission set --budget-spend
+option llm-bridge mission set --commit
+option llm-bridge mission set --json
+option llm-bridge mission set --mission
+option llm-bridge mission set --push
+option llm-bridge mission set --setup
+option llm-bridge mission set --setup-timeout
+option llm-bridge mission set --suspend-when-rate-limited
+option llm-bridge mission set --teams
+option llm-bridge mission set --token-spend
+option llm-bridge mission set -j
+option llm-bridge mission set -m
+option llm-bridge mission settings --json
+option llm-bridge mission settings --mission
+option llm-bridge mission settings -j
+option llm-bridge mission settings -m
+option llm-bridge missions --client
+option llm-bridge missions --from
+option llm-bridge missions --json
+option llm-bridge missions --limit
+option llm-bridge missions --pick
+option llm-bridge missions -j
+option llm-bridge notify --json
+option llm-bridge notify --test
+option llm-bridge notify -j
+option llm-bridge pause --after-task
+option llm-bridge pause --json
+option llm-bridge pause --mission
+option llm-bridge pause -j
+option llm-bridge pause -m
+option llm-bridge proposal accept --json
+option llm-bridge proposal accept --mission
+option llm-bridge proposal accept --task
+option llm-bridge proposal accept -j
+option llm-bridge proposal accept -m
+option llm-bridge proposal accept -t
+option llm-bridge proposal create --acceptance
+option llm-bridge proposal create --depends-on
+option llm-bridge proposal create --file
+option llm-bridge proposal create --json
+option llm-bridge proposal create --mission
+option llm-bridge proposal create --operation
+option llm-bridge proposal create --priority
+option llm-bridge proposal create --prompt
+option llm-bridge proposal create --prompt-file
+option llm-bridge proposal create --title
+option llm-bridge proposal create -j
+option llm-bridge proposal create -m
+option llm-bridge proposal list --after
+option llm-bridge proposal list --json
+option llm-bridge proposal list --limit
+option llm-bridge proposal list --mission
+option llm-bridge proposal list --status
+option llm-bridge proposal list -j
+option llm-bridge proposal list -m
+option llm-bridge proposal reject --json
+option llm-bridge proposal reject --mission
+option llm-bridge proposal reject --reason
+option llm-bridge proposal reject --task
+option llm-bridge proposal reject -j
+option llm-bridge proposal reject -m
+option llm-bridge proposal reject -t
+option llm-bridge remote login --ca-file
+option llm-bridge remote login --coordinator
+option llm-bridge remote login --token-file
+option llm-bridge remote status --json
+option llm-bridge remote status -j
+option llm-bridge restore --input
+option llm-bridge restore --json
+option llm-bridge restore -j
+option llm-bridge resume --json
+option llm-bridge resume --mission
+option llm-bridge resume -j
+option llm-bridge resume -m
+option llm-bridge rotation --json
+option llm-bridge rotation --mission
+option llm-bridge rotation --providers
+option llm-bridge rotation --routes
+option llm-bridge rotation --set
+option llm-bridge rotation --unblock
+option llm-bridge rotation -j
+option llm-bridge rotation -m
+option llm-bridge screen --json
+option llm-bridge screen --mission
+option llm-bridge screen -j
+option llm-bridge screen -m
+option llm-bridge skill --force
+option llm-bridge skill --install
+option llm-bridge start --headless
+option llm-bridge start --json
+option llm-bridge start --mission
+option llm-bridge start --mode
+option llm-bridge start --native
+option llm-bridge start --providers
+option llm-bridge start --routes
+option llm-bridge start -j
+option llm-bridge start -m
+option llm-bridge station --json
+option llm-bridge station --mission
+option llm-bridge station -j
+option llm-bridge station -m
+option llm-bridge status --json
+option llm-bridge status --mission
+option llm-bridge status -j
+option llm-bridge status -m
+option llm-bridge steer --file
+option llm-bridge steer --json
+option llm-bridge steer --kind
+option llm-bridge steer --mission
+option llm-bridge steer --prompt
+option llm-bridge steer --prompt-file
+option llm-bridge steer --route
+option llm-bridge steer --task
+option llm-bridge steer --task-id
+option llm-bridge steer --to
+option llm-bridge steer -j
+option llm-bridge steer -m
+option llm-bridge steer -t
+option llm-bridge stop --after-task
+option llm-bridge stop --force
+option llm-bridge stop --json
+option llm-bridge stop --mission
+option llm-bridge stop -j
+option llm-bridge stop -m
+option llm-bridge suspend-until-credits --json
+option llm-bridge suspend-until-credits --mission
+option llm-bridge suspend-until-credits -j
+option llm-bridge suspend-until-credits -m
+option llm-bridge task add --acceptance
+option llm-bridge task add --depends-on
+option llm-bridge task add --file
+option llm-bridge task add --json
+option llm-bridge task add --mission
+option llm-bridge task add --order
+option llm-bridge task add --priority
+option llm-bridge task add --prompt
+option llm-bridge task add --prompt-file
+option llm-bridge task add --title
+option llm-bridge task add -j
+option llm-bridge task add -m
+option llm-bridge task amend --file
+option llm-bridge task amend --json
+option llm-bridge task amend --mission
+option llm-bridge task amend --prompt
+option llm-bridge task amend --prompt-file
+option llm-bridge task amend --requeue
+option llm-bridge task amend --task
+option llm-bridge task amend --task-id
+option llm-bridge task amend -j
+option llm-bridge task amend -m
+option llm-bridge task amend -t
+option llm-bridge task approve --evidence
+option llm-bridge task approve --json
+option llm-bridge task approve --mission
+option llm-bridge task approve --task
+option llm-bridge task approve --task-id
+option llm-bridge task approve -j
+option llm-bridge task approve -m
+option llm-bridge task approve -t
+option llm-bridge task cancel --json
+option llm-bridge task cancel --mission
+option llm-bridge task cancel --task
+option llm-bridge task cancel --task-id
+option llm-bridge task cancel -j
+option llm-bridge task cancel -m
+option llm-bridge task cancel -t
+option llm-bridge task dependencies --add
+option llm-bridge task dependencies --json
+option llm-bridge task dependencies --mission
+option llm-bridge task dependencies --task
+option llm-bridge task dependencies --task-id
+option llm-bridge task dependencies -j
+option llm-bridge task dependencies -m
+option llm-bridge task dependencies -t
+option llm-bridge task diff --json
+option llm-bridge task diff --mission
+option llm-bridge task diff --task
+option llm-bridge task diff --task-id
+option llm-bridge task diff -j
+option llm-bridge task diff -m
+option llm-bridge task diff -t
+option llm-bridge task list --all
+option llm-bridge task list --json
+option llm-bridge task list --limit
+option llm-bridge task list --mission
+option llm-bridge task list --offset
+option llm-bridge task list -j
+option llm-bridge task list -m
+option llm-bridge task output --follow
+option llm-bridge task output --json
+option llm-bridge task output --mission
+option llm-bridge task output --task
+option llm-bridge task output --task-id
+option llm-bridge task output --verifier
+option llm-bridge task output -j
+option llm-bridge task output -m
+option llm-bridge task output -t
+option llm-bridge task pause --json
+option llm-bridge task pause --mission
+option llm-bridge task pause --task
+option llm-bridge task pause --task-id
+option llm-bridge task pause -j
+option llm-bridge task pause -m
+option llm-bridge task pause -t
+option llm-bridge task priority --json
+option llm-bridge task priority --mission
+option llm-bridge task priority --task
+option llm-bridge task priority --task-id
+option llm-bridge task priority --value
+option llm-bridge task priority -j
+option llm-bridge task priority -m
+option llm-bridge task priority -t
+option llm-bridge task reject --hold
+option llm-bridge task reject --json
+option llm-bridge task reject --mission
+option llm-bridge task reject --reason
+option llm-bridge task reject --task
+option llm-bridge task reject --task-id
+option llm-bridge task reject -j
+option llm-bridge task reject -m
+option llm-bridge task reject -t
+option llm-bridge task reorder --json
+option llm-bridge task reorder --mission
+option llm-bridge task reorder --task
+option llm-bridge task reorder --task-id
+option llm-bridge task reorder --value
+option llm-bridge task reorder -j
+option llm-bridge task reorder -m
+option llm-bridge task reorder -t
+option llm-bridge task resume --json
+option llm-bridge task resume --mission
+option llm-bridge task resume --task
+option llm-bridge task resume --task-id
+option llm-bridge task resume -j
+option llm-bridge task resume -m
+option llm-bridge task resume -t
+option llm-bridge task retry --json
+option llm-bridge task retry --mission
+option llm-bridge task retry --task
+option llm-bridge task retry --task-id
+option llm-bridge task retry -j
+option llm-bridge task retry -m
+option llm-bridge task retry -t
+option llm-bridge task show --json
+option llm-bridge task show --mission
+option llm-bridge task show --task
+option llm-bridge task show --task-id
+option llm-bridge task show -j
+option llm-bridge task show -m
+option llm-bridge task show -t
+option llm-bridge task verify --approve
+option llm-bridge task verify --evidence
+option llm-bridge task verify --json
+option llm-bridge task verify --mission
+option llm-bridge task verify --task
+option llm-bridge task verify --task-id
+option llm-bridge task verify -j
+option llm-bridge task verify -m
+option llm-bridge task verify -t
+option llm-bridge theme --color
+option llm-bridge theme --colors
+option llm-bridge theme --colour
+option llm-bridge theme --json
+option llm-bridge theme --palette-size
+option llm-bridge theme --theme
+option llm-bridge theme -j
+option llm-bridge usage --mission
+option llm-bridge usage -m
+option llm-bridge view --file
+option llm-bridge view --follow
+option llm-bridge wait --any
+option llm-bridge wait --for
+option llm-bridge wait --group
+option llm-bridge wait --json
+option llm-bridge wait --timeout
+option llm-bridge wait -j
+option llm-bridge worker audit --json
+option llm-bridge worker audit --limit
+option llm-bridge worker audit -j
+option llm-bridge worker enroll --allow-control
+option llm-bridge worker enroll --allow-create
+option llm-bridge worker enroll --allow-power
+option llm-bridge worker enroll --allow-restore
+option llm-bridge worker enroll --allow-root
+option llm-bridge worker enroll --allow-terminal-view
+option llm-bridge worker enroll --ca-file
+option llm-bridge worker enroll --client-cert-file
+option llm-bridge worker enroll --client-key-file
+option llm-bridge worker enroll --coordinator
+option llm-bridge worker enroll --json
+option llm-bridge worker enroll --name
+option llm-bridge worker enroll --token-file
+option llm-bridge worker enroll -j
+option llm-bridge worker install-service --print
+option llm-bridge worker list --json
+option llm-bridge worker list -j
+option llm-bridge worker rotate-token --json
+option llm-bridge worker rotate-token --token-file
+option llm-bridge worker rotate-token -j
+option llm-bridge worker status --json
+option llm-bridge worker status -j
+option llm-scheduler --at
+option llm-scheduler --auto-confirm
+option llm-scheduler --command-template
+option llm-scheduler --cwd
+option llm-scheduler --dry-run
+option llm-scheduler --fresh
+option llm-scheduler --headless
+option llm-scheduler --headless-idle-timeout
+option llm-scheduler --headless-question-timeout
+option llm-scheduler --log-dir
+option llm-scheduler --max-unavailable-wait
+option llm-scheduler --min-remaining
+option llm-scheduler --model
+option llm-scheduler --no-auto-confirm
+option llm-scheduler --no-retry
+option llm-scheduler --not-before
+option llm-scheduler --poll-interval
+option llm-scheduler --prompt
+option llm-scheduler --prompt-file
+option llm-scheduler --provider
+option llm-scheduler --retry-delays
+option llm-scheduler --run-dir
+option llm-scheduler --scope
+option llm-scheduler --suspend-until-ready
+option llm-scheduler --tmux
+option llm-scheduler --wake
+option llm-scheduler --wake-test
+option llm-scheduler --window
+option llm-scheduler -C
+option llm-scheduler -F
+option llm-scheduler -H
+option llm-scheduler -I
+option llm-scheduler -L
+option llm-scheduler -M
+option llm-scheduler -O
+option llm-scheduler -P
+option llm-scheduler -Q
+option llm-scheduler -R
+option llm-scheduler -T
+option llm-scheduler -U
+option llm-scheduler -W
+option llm-scheduler -Y
+option llm-scheduler -a
+option llm-scheduler -d
+option llm-scheduler -e
+option llm-scheduler -f
+option llm-scheduler -i
+option llm-scheduler -k
+option llm-scheduler -m
+option llm-scheduler -p
+option llm-scheduler -r
+option llm-scheduler -s
+option llm-scheduler -u
+option llm-scheduler -x
+option llm-scheduler -y
+option llm-sleep-soak --cycles
+option llm-sleep-soak --gap
+option llm-sleep-soak --json
+option llm-sleep-soak --min-lead
+option llm-sleep-soak --period
+option llm-sleep-soak --watchdog
+option llm-sleep-soak -W
+option llm-sleep-soak -g
+option llm-sleep-soak -l
+option llm-sleep-soak -n
+option llm-sleep-soak -p
+option llm-usage --copilot-monthly-reset-offset-days
+option llm-usage --hide-codex-spark
+option llm-usage --hide-daily-budget
+option llm-usage --hide-remaining-time
+option llm-usage --hide-source
+option llm-usage --json
+option llm-usage --log-only
+option llm-usage --no-header
+option llm-usage --no-service
+option llm-usage --provider-parallelism
+option llm-usage --service-foreground
+option llm-usage --service-install
+option llm-usage --service-interval
+option llm-usage --service-run
+option llm-usage --service-start
+option llm-usage --service-status
+option llm-usage --service-stop
+option llm-usage --service-uninstall
+option llm-usage --show-codex-spark
+option llm-usage --show-copilot-credits
+option llm-usage --show-daily-budget
+option llm-usage --show-remaining-time
+option llm-usage --show-source
+option llm-usage --statusline
+option llm-usage --watch
+option llm-usage -C
+option llm-usage -D
+option llm-usage -K
+option llm-usage -M
+option llm-usage -R
+option llm-usage -S
+option llm-usage -d
+option llm-usage -j
+option llm-usage -k
+option llm-usage -l
+option llm-usage -n
+option llm-usage -p
+option llm-usage -r
+option llm-usage -s
+option llm-usage -t
+option llm-usage -w
+option ralph-robin --auto-confirm
+option ralph-robin --command-template
+option ralph-robin --command-template-providers
+option ralph-robin --cwd
+option ralph-robin --dry-run
+option ralph-robin --even-burn
+option ralph-robin --fresh
+option ralph-robin --headless
+option ralph-robin --headless-idle-timeout
+option ralph-robin --headless-question-timeout
+option ralph-robin --log-dir
+option ralph-robin --max-duration
+option ralph-robin --max-iterations
+option ralph-robin --max-unavailable-wait
+option ralph-robin --min-iteration-seconds
+option ralph-robin --min-remaining
+option ralph-robin --no-auto-confirm
+option ralph-robin --no-even-burn
+option ralph-robin --no-retry
+option ralph-robin --poll-interval
+option ralph-robin --prefix
+option ralph-robin --prefix-usage-interval
+option ralph-robin --prompt
+option ralph-robin --prompt-file
+option ralph-robin --providers
+option ralph-robin --retry-delays
+option ralph-robin --routes
+option ralph-robin --scope
+option ralph-robin --state-file
+option ralph-robin --suspend-until-ready
+option ralph-robin --tmux
+option ralph-robin --wake
+option ralph-robin --watchdog
+option ralph-robin --window
+option ralph-robin -C
+option ralph-robin -D
+option ralph-robin -E
+option ralph-robin -F
+option ralph-robin -H
+option ralph-robin -I
+option ralph-robin -L
+option ralph-robin -P
+option ralph-robin -Q
+option ralph-robin -R
+option ralph-robin -S
+option ralph-robin -T
+option ralph-robin -U
+option ralph-robin -W
+option ralph-robin -X
+option ralph-robin -Y
+option ralph-robin -d
+option ralph-robin -e
+option ralph-robin -f
+option ralph-robin -g
+option ralph-robin -i
+option ralph-robin -k
+option ralph-robin -m
+option ralph-robin -n
+option ralph-robin -p
+option ralph-robin -q
+option ralph-robin -r
+option ralph-robin -s
+option ralph-robin -u
+option ralph-robin -x
+option ralph-robin -y
+route DELETE /api/v1/auth/passkeys/{id}
+route DELETE /api/v1/auth/sessions/{id}
+route DELETE /api/v1/missions/{id}
+route DELETE /api/v1/security/notifications/{id}
+route DELETE /api/v1/tokens/{name}
+route DELETE /api/v1/workers/{name}
+route GET /api/docs
+route GET /api/v1/audit
+route GET /api/v1/auth/passkeys
+route GET /api/v1/auth/sessions
+route GET /api/v1/auth/state
+route GET /api/v1/commands/{id}
+route GET /api/v1/diagnostics
+route GET /api/v1/events
+route GET /api/v1/missions
+route GET /api/v1/missions/{id}
+route GET /api/v1/missions/{id}/agents
+route GET /api/v1/missions/{id}/events
+route GET /api/v1/missions/{id}/operations
+route GET /api/v1/missions/{id}/proposals
+route GET /api/v1/missions/{id}/rotation
+route GET /api/v1/missions/{id}/settings
+route GET /api/v1/missions/{id}/station
+route GET /api/v1/missions/{id}/tasks
+route GET /api/v1/missions/{id}/tasks/{n}
+route GET /api/v1/openapi.json
+route GET /api/v1/security/notifications
+route GET /api/v1/stream
+route GET /api/v1/terminal
+route GET /api/v1/tokens
+route GET /api/v1/worker/connect
+route GET /api/v1/worker/terminal/{session_id}
+route GET /api/v1/workers
+route GET /api/v1/workers/{name}
+route GET /api/v1/workers/{name}/agents
+route GET /api/v1/workers/{name}/audit
+route GET /api/v1/workers/{name}/doctor
+route GET /api/v1/workers/{name}/missions
+route GET /api/v1/workers/{name}/sessions
+route GET /api/v1/workers/{name}/usage
+route GET /healthz
+route PATCH /api/v1/auth/passkeys/{id}
+route PATCH /api/v1/missions/{id}/settings
+route PATCH /api/v1/missions/{id}/tasks/{n}
+route POST /api/v1/auth/login
+route POST /api/v1/auth/logout
+route POST /api/v1/auth/passkeys/assertion/finish
+route POST /api/v1/auth/passkeys/assertion/start
+route POST /api/v1/auth/passkeys/re-enroll
+route POST /api/v1/auth/passkeys/registration/finish
+route POST /api/v1/auth/passkeys/registration/start
+route POST /api/v1/auth/passkeys/step-up/finish
+route POST /api/v1/auth/passkeys/step-up/start
+route POST /api/v1/auth/password
+route POST /api/v1/auth/setup
+route POST /api/v1/auth/step-up
+route POST /api/v1/auth/totp/confirm
+route POST /api/v1/auth/totp/disable
+route POST /api/v1/auth/totp/enroll
+route POST /api/v1/commands
+route POST /api/v1/missions
+route POST /api/v1/missions/{id}/finish
+route POST /api/v1/missions/{id}/proposals
+route POST /api/v1/missions/{id}/proposals/{n}/{action}
+route POST /api/v1/missions/{id}/steer
+route POST /api/v1/missions/{id}/suspend-until-credits
+route POST /api/v1/missions/{id}/tasks
+route POST /api/v1/missions/{id}/tasks/{n}/verify
+route POST /api/v1/missions/{id}/tasks/{n}/{action}
+route POST /api/v1/missions/{id}/{action}
+route POST /api/v1/tokens
+route POST /api/v1/workers
+route POST /api/v1/workers/{name}/gc
+route POST /api/v1/workers/{name}/restore
+route PUT /api/v1/missions/{id}/rotation
+setting bridge.notify
+setting bridge.retention
+setting bridge.retention.events_days
+setting bridge.retention.finished_missions_days
+setting bridge.retention.migration_backups_keep
+setting bridge.retention.operations_days
+setting bridge.task_notices
+setting bridge.teams
+setting bridge.theme
+setting bridge.token_spend
+setting bridge.verifiers
+setting budget.currency
+setting budget.monthly
+setting capacity_policy.label
+setting capacity_policy.policy
+setting capacity_policy.provider
+setting capacity_policy.scope
+setting copilot.currency
+setting copilot.monthly_spend_limit
+setting cost_policy.amount
+setting cost_policy.currency
+setting cost_policy.period
+setting cost_policy.policy
+setting defaults.min_remaining
+setting defaults.providers
+setting defaults.scope
+setting provider.allow_fallback
+setting provider.capacity_provider
+setting provider.min_remaining
+setting provider.model
+setting provider.scope
+setting ralph.even_burn
+setting ralph.failure_backoff_base
+setting ralph.failure_backoff_max
+setting ralph.max_duration
+setting ralph.max_iterations
+setting ralph.max_unavailable_wait
+setting ralph.min_iteration_seconds
+setting ralph.min_remaining
+setting ralph.poll_interval
+setting ralph.prefix
+setting ralph.prefix_usage_interval
+setting ralph.providers
+setting ralph.retry_delays
+setting ralph.routes
+setting ralph.scope
+setting route.allow_fallback
+setting route.capacity
+setting route.cost
+setting route.model
+setting route.provider
+setting scheduler.max_unavailable_wait
+setting scheduler.min_remaining
+setting scheduler.poll_interval
+setting scheduler.provider
+setting scheduler.retry_delays
+setting scheduler.scope
+setting top_level.bridge
+setting top_level.budget
+setting top_level.copilot
+setting top_level.defaults
+setting top_level.providers
+setting top_level.ralph
+setting top_level.routes
+setting top_level.scheduler
+setting top_level.usage
+setting usage.providers
+setting verifier.argv
+setting verifier.files
+setting verifier.timeout_seconds
+table amendments
+table commands
+table events
+table managed_processes
+table mission_group_members
+table mission_groups
+table mission_task_counts
+table mission_tombstones
+table missions
+table operations
+table task_dependencies
+table tasks
+template policy.auto_continue
+template policy.capacity_refresh_seconds
+template policy.commit
+template policy.isolate
+template policy.log_max_bytes
+template policy.log_retained_runs
+template policy.log_rotations
+template policy.mode
+template policy.push
+template policy.teams
+template policy.token_spend
+template policy.trust_folder
+template rotation.providers
+template rotation.routes
+template task.acceptance
+template task.body
+template task.depends_on
+template task.id
+template task.title
+template top.name
+template top.objective
+template top.policy
+template top.rotation
+template top.tasks
+template top.template
+template top.verifier
+template verifier.argv
+template verifier.command
+template verifier.files
+template verifier.timeout_seconds

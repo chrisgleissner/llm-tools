@@ -151,6 +151,10 @@ class Target:
         self._n = 0
 
     def enrol(self, name: str) -> str:
+        # Adding a worker over the API takes a signed-in person; a token cannot. A coordinator this script
+        # started is enrolled on the host instead.
+        if self.coordinator:
+            return self.coordinator.run("worker", "add", name)
         status, body = self.api.request("POST", "/api/v1/workers", {"name": name})
         if status == 409 and body.get("code") == "worker-exists":  # a coordinator that is reused between steps
             self.api.request("DELETE", f"/api/v1/workers/{name}")

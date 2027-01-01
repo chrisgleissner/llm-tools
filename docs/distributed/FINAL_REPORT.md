@@ -1,23 +1,21 @@
 # Distributed Bridge: final report
 
-Summary: the optional distributed mode for LLM Bridge is implemented on
-`feat/distributed-bridge` (pull request #30). Its original 169 specification IDs and operator
-addenda 2 to 7 remain verified. The unified register now has 510 IDs, including tracking
-requirements, the physical Pi work, the follow-up groups (`API`, `SEC2`, `PK`, `UX`, `REV`, `DOG`, `PAR`)
-the release-readiness group `PRD` and the redesign group `UXR`; current in-progress and blocked rows are listed below.
-CI run 42181869238 on c81ccde is green on every job,
-across Linux x86-64 and ARM64, macOS ARM64 and Intel, and Windows x86-64 and ARM64.
+Summary: the optional distributed mode for LLM Bridge was implemented in pull request
+#30, is merged into `main` and ships in 1.5.0. The unified register now has 511 IDs,
+including tracking requirements, the physical Pi work, the follow-up groups (`API`,
+`SEC2`, `PK`, `UX`, `REV`, `DOG`, `PAR`), the release-readiness group `PRD` and the
+redesign group `UXR`. Not all of them are done: section 2 counts the incomplete and
+not-started rows, which are listed in `SPEC_STATUS.md`.
+The test results in section 3 are those of CI run 42181869238 on c81ccde, the run
+for the original implementation; later work added tests and screenshot baselines.
 ARM64 deployment was verified under emulation and on the physical Raspberry Pi Zero 2 W.
 The physical board's deployment and coordinator measurements are recorded separately
 from QEMU and derived figures in `benchmarks.md` and `install.md`. The first physical
 card-write sample is retained with its unresolved writer attribution; the operator waived
 a second capture and real-phone passkey checks. Other open hardware checks remain listed
-as limitations, not reported as verified. This report is derived from `SPEC_STATUS.md`; the decisions it cites are in
-`DECISIONS.md`.
-Standalone Bridge is unchanged and opens no network connection. This report is derived
-from `SPEC_STATUS.md`; the decisions it cites are in `DECISIONS.md`.
-Main CI run 42258350255 exposed a tmux 3.4 first-run test expectation mismatch. PR #33
-corrected it and merged; main CI run 42269767860 is green on every job.
+as limitations, not reported as verified. This report is derived from `SPEC_STATUS.md`;
+the decisions it cites are in `DECISIONS.md`. Standalone Bridge needs no coordinator and
+opens no network listener.
 
 ## 1. Implementation summary
 
@@ -44,8 +42,8 @@ corrected it and merged; main CI run 42269767860 is green on every job.
   keeps the worker index and the replicated events, relays commands and terminal
   sessions, serves the browser UI and handles one administrator login. It binds to
   loopback by default.
-- **Browser UI** (`web/`, TypeScript, xterm.js, no UI framework). Views: overview,
-  workers, missions, mission detail with tasks, approvals, lifecycle controls and a
+- **Browser UI** (`web/`, TypeScript, xterm.js, no UI framework). Views: an inbox of
+  missions that need you, workers, missions, mission detail with tasks, approvals, lifecycle controls and a
   terminal, sessions, provider usage, diagnostics and account. Setup, sign-in,
   remember-device and account flows; phone layouts with touch targets of at least
   44 px and a terminal key bar. A live refresh keeps keyboard focus on the element
@@ -71,18 +69,18 @@ corrected it and merged; main CI run 42269767860 is green on every job.
 
 | Status | Count |
 |---|---:|
-| Verified `[x]` | 331 |
-| Waived `[w]` | 12 |
+| Verified `[x]` | 364 |
+| Waived `[w]` | 13 |
 | Deferred `[d]` | 4 |
-| Incomplete `[~]` | 81 |
+| Incomplete `[~]` | 94 |
 | Blocked `[!]` | 0 |
-| Not started `[ ]` | 82 |
-| **Total** | **510** |
+| Not started `[ ]` | 36 |
+| **Total** | **511** |
 
-The original implementation IDs and operator addenda 2 to 7 remain verified. New physical and shared-tracking rows are counted from `SPEC_STATUS.md`; open rows are not described as complete. Rows closed by an operator decision rather than by verification (DOG-023, PI-VERIFY-013, PK-012) and the hardware-limited Pi rows are waived `[w]` by D46. The convergence addendum of 2026-11-12 adds 62 IDs (D40 to D47). `python scripts/spec_open.py --release 1.5.0` and `--release 1.6.0` list the open IDs per release. The counts in this table are brought up to date in the release commit and checked by the release workflow (D54); between releases `scripts/spec_open.py` gives the current open IDs.
+New physical and shared-tracking rows are counted from `SPEC_STATUS.md`; open rows are not described as complete. Rows closed by an operator decision rather than by verification (DOG-023, PI-VERIFY-013, PK-012) and the hardware-limited Pi rows are waived `[w]` by D46. The convergence addendum of 2026-11-12 adds 62 IDs (D40 to D47). `python scripts/spec_open.py --release 1.5.0` and `--release 1.6.0` list the open IDs per release. The counts in this table are brought up to date in the release commit and checked by the release workflow (D54); between releases `scripts/spec_open.py` gives the current open IDs.
 ## 3. Test results and coverage
 
-CI run 42181869238 on c81ccde:
+CI run 42181869238 on c81ccde (pull request #30):
 
 - Python on Linux x86-64 (3.11 and 3.15): full suite. Coverage is 92% total (gate
   85%) and 94% for the Bridge modules (gate 90%). mypy reports no issues.
@@ -99,7 +97,7 @@ CI run 42181869238 on c81ccde:
   CPU throttling are enforced.
 - ARM64 container: built natively on the GitHub-hosted ARM64 runner, smoke test,
   memory limits and the benchmark harness within 512 MB and one CPU.
-- No existing test lost lines.
+- No existing test lost lines in that change.
 
 The distributed tests cover:
 
@@ -191,7 +189,8 @@ Details and methods are in `benchmarks.md`; every figure there names its platfor
 - Server certificates pass strict X.509 verification (Python 3.15
   `VERIFY_X509_STRICT`: key usage, authority and subject key identifiers).
 - Every coordinator route is tested without credentials and with invalid ones.
-- `cargo audit` and `npm audit` report no vulnerabilities.
+- `cargo audit` and `npm audit` reported no vulnerabilities in that run; a weekly
+  workflow (`audit.yml`) repeats both.
 
 ## 7. Architecture deviations
 

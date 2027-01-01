@@ -108,6 +108,64 @@ async fn concurrent_wrong_logins_from_one_address_are_limited_before_argon2() {
     env.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn global_mutation_budget_limits_signed_in_writes_but_not_sign_in() {
+    let env = boot_with(set("mutation_limit_global", "2")).await;
+    let mut api = env.admin().await;
+    assert_eq!(api.post("/api/v1/tokens", json!({"name":"one","scopes":["read"]})).await.0, 201);
+    assert_eq!(api.post("/api/v1/tokens", json!({"name":"two","scopes":["read"]})).await.0, 201);
+    let response = api
+        .rb(Method::POST, "/api/v1/tokens")
+        .json(&json!({"name":"three","scopes":["read"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 429);
+    assert_eq!(response.headers()["retry-after"], "60");
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "mutation-rate-limit");
+    // Signing in does not count against the budget, so the budget cannot lock anyone out.
+    assert_eq!(api.login("admin", "correct horse battery").await, 200);
+    env.stop().await;
+}
+
+#[test]
+fn repeated_bursts_from_one_address_get_a_longer_retry_after() {
+    let limiter = RateLimiter::new(1, Duration::from_secs(1), 8);
+    let key = ["ip:192.0.2.44".to_string()];
+    limiter.acquire(&key, false).unwrap().fail();
+    assert!(matches!(limiter.acquire(&key, false), Err(1)));
+    std::thread::sleep(Duration::from_millis(1100));
+    limiter.acquire(&key, false).unwrap().fail();
+    assert!(matches!(limiter.acquire(&key, false), Err(2)));
+}
+
+#[test]
+fn a_user_name_key_never_grows_and_attempts_in_progress_install_no_block() {
+    let limiter = RateLimiter::new(1, Duration::from_secs(1), 8);
+    let user = ["user:admin".to_string()];
+    for _ in 0..2 {
+        limiter.acquire(&user, false).unwrap().fail();
+        assert!(matches!(limiter.acquire(&user, false), Err(1)));
+        std::thread::sleep(Duration::from_millis(1100));
+    }
+    let address = ["ip:192.0.2.45".to_string()];
+    let running = limiter.acquire(&address, false).unwrap();
+    assert!(matches!(limiter.acquire(&address, false), Err(1)));
+    running.succeed();
+    assert!(limiter.acquire(&address, false).is_ok());
+}
+
+#[test]
+fn a_full_key_table_forgets_old_blocks_before_it_refuses_new_addresses() {
+    let limiter = RateLimiter::new(1, Duration::from_millis(100), 1);
+    let first = ["ip:192.0.2.46".to_string()];
+    limiter.acquire(&first, false).unwrap().fail();
+    assert!(limiter.acquire(&first, false).is_err());
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(limiter.acquire(&["ip:192.0.2.47".to_string()], false).is_ok());
+}
+
 #[test]
 fn ipv6_clients_are_keyed_by_their_64() {
     let a: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();

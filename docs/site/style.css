@@ -549,24 +549,6 @@ section { position: relative; padding-block: clamp(36px, 5vw, 56px); }
 
 /* ---------- built with itself ---------- */
 
-.proof { padding-block: clamp(24px, 3vw, 40px); }
-.proof-box {
-  display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); gap: var(--s6); align-items: start;
-  padding: var(--s6); border: 1px solid var(--border); border-radius: 20px;
-  background: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--surface) 55%, transparent));
-}
-.proof h2 { font-size: clamp(1.75rem, 3.2vw, 2.25rem); margin-top: var(--s2); letter-spacing: -0.03em; font-weight: 750; }
-.proof .proof-lede { margin-top: var(--s2); color: var(--text); font-size: 1.0625rem; }
-.proof .proof-src { margin-top: 6px; font-size: .85rem; color: var(--faint); }
-.proof .proof-link { display: inline-block; margin-top: var(--s2); font-size: .95rem; font-weight: 600; }
-.facts { display: grid; gap: var(--s2); }
-.facts li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--s2); align-items: start; }
-.fact-n {
-  display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px;
-  font-family: var(--mono); font-weight: 700; font-size: .9rem; color: var(--brand);
-  background: var(--brand-soft); border: 1px solid color-mix(in srgb, var(--brand) 30%, transparent);
-}
-.facts p { color: var(--muted); }
 
 /* ---------- before you install ---------- */
 
@@ -618,14 +600,9 @@ section { position: relative; padding-block: clamp(36px, 5vw, 56px); }
 .install-box > .req:last-child { margin-top: var(--s3); color: var(--faint); }
 
 
-/* ---------- section sub-line, control cards, Bridge feature list ---------- */
+/* ---------- section sub-line, Bridge feature list ---------- */
 
 .sub { margin-top: var(--s1); font-size: 1.125rem; font-weight: 600; color: var(--brand-2); }
-.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
-.card { padding: var(--s3); border: 1px solid var(--border); border-radius: 20px; background: var(--surface); }
-.card h3 { font-size: 1.25rem; font-weight: 750; letter-spacing: -0.02em; }
-.card p { margin-top: var(--s1); color: var(--muted); font-size: 1rem; line-height: 1.6; }
-.card kbd { font-size: .8rem; }
 .feats { margin-top: var(--s4); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3) var(--s4); }
 .feats li { padding-top: var(--s1); border-top: 1px solid var(--border-strong); color: var(--muted); font-size: .98rem; line-height: 1.55; }
 .feats b { display: block; margin-bottom: 4px; color: var(--text); font-weight: 650; }
@@ -661,7 +638,6 @@ dialog.demo-dialog video { width: 100%; aspect-ratio: 1128 / 648; background: va
 /* ---------- responsive ---------- */
 
 @media (max-width: 1000px) {
-  .proof-box { grid-template-columns: minmax(0, 1fr); padding: var(--s4); gap: var(--s3); }
   .tl-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .split, .split.split-out { grid-template-columns: minmax(0, 1fr); }
   .split.has-head { grid-template-areas: "head" "fig" "body"; row-gap: var(--s3); }
@@ -672,7 +648,6 @@ dialog.demo-dialog video { width: 100%; aspect-ratio: 1128 / 648; background: va
 @media (max-width: 860px) {
   .step { grid-template-columns: minmax(0, 1fr); }
   .edges { grid-template-columns: minmax(0, 1fr); }
-  .cards, .feats { grid-template-columns: minmax(0, 1fr); }
   .privacy dl > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
 @media (max-width: 600px) {
@@ -680,7 +655,6 @@ dialog.demo-dialog video { width: 100%; aspect-ratio: 1128 / 648; background: va
   body { font-size: 1.0625rem; }
   .site-nav .links { display: none; }
   .icon-btn .label { display: none; }
-  .proof-box { padding: var(--s3); border-radius: 16px; }
 
   /* install command: break after "install" and at "@", and at slashes inside the URL, never mid-word */
   .cmd code { font-size: .85rem; }

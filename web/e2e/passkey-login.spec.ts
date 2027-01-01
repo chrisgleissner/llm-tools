@@ -1,4 +1,4 @@
-import { expect, test, FIRST_RENDER, PASSWORD } from "./fixtures";
+import { expect, test, FIRST_RENDER, PASSWORD, setupWithPasskey } from "./fixtures";
 import { mockApp } from "./mock";
 import { supportsPasskeysOnHost } from "../src/passkeys";
 
@@ -114,91 +114,7 @@ test("another hostname keeps password sign-in and links to the canonical passkey
 test("Chromium virtual authenticator completes registration and passwordless sign-in", async ({ page, coord, browserName }) => {
   test.skip(browserName !== "chromium", "Chromium DevTools Protocol provides the virtual authenticator");
 
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
-  // Keep this test on the explicit button path. Conditional mediation is covered separately;
-  // leaving it pending here can race the deliberate user click below.
-  await page.addInitScript(() => {
-    const pk = window.PublicKeyCredential as typeof PublicKeyCredential & {
-      isConditionalMediationAvailable?: () => Promise<boolean>;
-      getClientCapabilities?: () => Promise<{ conditionalGet?: boolean }>;
-    };
-    Object.defineProperty(pk, "isConditionalMediationAvailable", { configurable: true, value: async () => false });
-    Object.defineProperty(pk, "getClientCapabilities", { configurable: true, value: async () => ({ conditionalGet: false }) });
-  });
-
-  // The test CA includes localhost as a DNS SAN. Using that name exercises the same secure,
-  // DNS-origin path that passkeys require, while the coordinator still binds only to loopback.
-  const localUrl = coord.url.replace("127.0.0.1", "localhost");
-  await page.goto(localUrl);
-  await expect(page.getByRole("heading", { name: "First-run setup" })).toBeVisible();
-  await page.getByLabel("Setup token").fill(coord.setupToken());
-  await page.getByLabel("Administrator username").fill("admin");
-  await page.getByLabel("New password", { exact: true }).fill(PASSWORD);
-  await page.getByLabel("Repeat password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Create administrator" }).click();
-  await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
-
-  const registration = await page.evaluate(async () => {
-    const state = await fetch("/api/v1/auth/state").then((response) => response.json()) as { csrf_token: string };
-    const started = await fetch("/api/v1/auth/passkeys/registration/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrf_token },
-      body: JSON.stringify({ name: "Virtual authenticator" }),
-    });
-    if (!started.ok) throw new Error(`registration start failed: ${started.status} ${await started.text()}`);
-    const ceremony = await started.json() as { challenge_id: string; options: { publicKey: Record<string, unknown> } };
-    const publicKey = ceremony.options.publicKey as Record<string, unknown> & {
-      challenge: string;
-      user: { id: string };
-      excludeCredentials?: Array<{ id: string; type: "public-key"; transports?: AuthenticatorTransport[] }>;
-    };
-    const decode = (value: string) => Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
-    const credential = await navigator.credentials.create({ publicKey: {
-      ...publicKey,
-      challenge: decode(publicKey.challenge),
-      user: { ...publicKey.user, id: decode(publicKey.user.id) },
-      excludeCredentials: publicKey.excludeCredentials?.map((item) => ({ ...item, id: decode(item.id) })),
-    } as unknown as PublicKeyCredentialCreationOptions }) as PublicKeyCredential;
-    const response = credential.response as AuthenticatorAttestationResponse;
-    const encode = (value: ArrayBuffer | ArrayBufferView) => {
-      const bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-      let binary = "";
-      for (const byte of bytes) binary += String.fromCharCode(byte);
-      return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-    };
-    const payload = {
-      challenge_id: ceremony.challenge_id,
-      credential: {
-        id: credential.id,
-        rawId: encode(credential.rawId),
-        type: credential.type,
-        response: {
-          clientDataJSON: encode(response.clientDataJSON),
-          attestationObject: encode(response.attestationObject),
-          transports: response.getTransports(),
-        },
-        clientExtensionResults: credential.getClientExtensionResults(),
-      },
-    };
-    const finished = await fetch("/api/v1/auth/passkeys/registration/finish", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrf_token },
-      body: JSON.stringify(payload),
-    });
-    return { status: finished.status, body: await finished.text() };
-  });
-  expect(registration.status, registration.body).toBe(201);
+  const localUrl = await setupWithPasskey(page, coord);
 
   await page.evaluate(async () => {
     const state = await fetch("/api/v1/auth/state").then((response) => response.json()) as { csrf_token: string };
@@ -209,14 +125,54 @@ test("Chromium virtual authenticator completes registration and passwordless sig
     });
     if (!response.ok) throw new Error(`sign-out failed: ${response.status}`);
   });
+  // Signing out closes the page's stream, so the console shows the sign-in page by itself.
+  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
   await page.goto(`${localUrl}/login`);
   await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
   const categories = await page.evaluate(async () => (await fetch("/api/v1/security/notifications").then((r) => r.json()) as { notifications: Array<{ category: string }> }).notifications.map((item) => item.category));
   expect(categories).toContain("new_sign_in_device");
+  expect(categories).toContain("passkey_added");
   // The notices are behind the header button that carries their count.
   await page.getByRole("button", { name: /^Security notifications, \d+$/ }).click();
   await expect(page.getByText("A sign-in came from a new device.")).toBeVisible();
-  await cdp.detach();
+
+  // Signing in with the passkey covers creating a token and managing the passkeys for ten minutes.
+  await page.goto(`${localUrl}/account`);
+  await page.getByRole("button", { name: "Create token" }).click();
+  const form = page.getByRole("dialog", { name: "Create an API token" });
+  await form.getByLabel("Token name").fill("passkey-token");
+  await form.getByRole("button", { name: "Create token" }).click();
+  await page.getByRole("dialog", { name: "Token created" }).getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Actions for passkey Test passkey" }).click();
+  await page.getByRole("menuitem", { name: "Rename passkey" }).click();
+  const rename = page.getByRole("dialog", { name: "Rename passkey" });
+  await rename.getByLabel("Passkey name").fill("Primary device");
+  await rename.getByRole("button", { name: "Rename" }).click();
+  const list = page.getByRole("list", { name: "Registered passkeys" });
+  await expect(list).toContainText("Primary device");
+  await page.getByRole("button", { name: "Actions for passkey Primary device" }).click();
+  await page.getByRole("menuitem", { name: "Remove passkey" }).click();
+  await expect(list).toContainText("No passkeys registered.");
+});
+
+test("a passkey the coordinator refuses at verification leaves the form open", async ({ page, coord, browserName }) => {
+  test.skip(browserName !== "chromium", "Chromium DevTools Protocol provides the virtual authenticator");
+  await setupWithPasskey(page, coord);
+  // The coordinator verifies the signature; one that does not match is refused there, not in the browser.
+  await page.route("**/api/v1/auth/passkeys/step-up/finish", (route) => {
+    const body = route.request().postDataJSON() as { credential: { response: { signature: string } } };
+    body.credential.response.signature = "AAAA";
+    return route.continue({ postData: JSON.stringify(body) });
+  });
+  await page.getByRole("button", { name: "Create token" }).click();
+  const form = page.getByRole("dialog", { name: "Create an API token" });
+  await form.getByLabel("Token name").fill("refused");
+  await form.getByRole("button", { name: "Create token" }).click();
+  const verify = page.getByRole("dialog", { name: "Verify it is you" });
+  await verify.getByRole("button", { name: "Use a passkey" }).click();
+  await expect(verify.getByRole("alert")).toContainText("could not be verified");
+  await verify.getByRole("button", { name: "Cancel" }).click();
+  await expect(form.getByLabel("Token name")).toHaveValue("refused");
 });

@@ -13,6 +13,11 @@ const LABELS: Record<string, string> = {
   new_sign_in_device: "A sign-in came from a new device.",
   api_token_created: "An API token was created.",
   repeated_sign_in_failures: "Repeated sign-in failures were blocked.",
+  totp_enabled: "The authenticator app was turned on.",
+  totp_disabled: "The authenticator app was turned off.",
+  passkey_added: "A passkey was added.",
+  passkey_removed: "A passkey was removed.",
+  recovery_code_used: "A recovery code was used.",
   passkey_origin_reenrolled: "Passkeys were reset for a new trusted address.",
 };
 
