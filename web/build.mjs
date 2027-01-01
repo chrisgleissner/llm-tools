@@ -64,7 +64,6 @@ const result = await build({
   entryNames: "[name]-[hash]",
   metafile: true,
   legalComments: "none",
-  charset: "utf8",
   logLevel: "warning",
 });
 // xterm.js is published minified and is left as esbuild wrote it.
