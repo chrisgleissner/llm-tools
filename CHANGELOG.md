@@ -52,9 +52,7 @@ Scripts: exit statuses and `--json` error objects now follow the [command-line c
 
 ### Security
 
-- Coordinator: creating and revoking API tokens and workers, and changing the password, needs a browser session. Managing tokens and workers also needs a sign-in verified within the last ten minutes, and creating a token needs a passkey. An API token is refused with `403 session-required`, whatever its scopes. Scripts on the coordinator host use `bridge-coordinator token create`, `token revoke`, `worker add` and `worker revoke`. Anyone who ran a development build of the coordinator must change scripts that did this over the REST API.
-- Coordinator: logout, session revocation, a password change and an expired or revoked API token close the open terminals and event streams. New passwords need at least 15 bytes; shorter ones set earlier still sign in.
-- The llm-tools cache and Bridge state files are private to the user, and the `llm-usage` service unit is hardened. The coordinator gains an authenticator app, passkey management, a renewed sign-in before sensitive actions, a session list and a hash-chained audit log; streams and terminals close when their session or token ends. New passwords need 15 characters. **API tokens can no longer create or revoke tokens or workers, or change the password**: use a browser session (creating a token there needs a passkey) or `bridge-coordinator token create|revoke` and `worker add|revoke` on the host.
+- The llm-tools cache and Bridge state files are private to the user, and the `llm-usage` service unit is hardened. The coordinator gains an authenticator app, passkey management, a renewed sign-in before sensitive actions, a session list and a hash-chained audit log; streams and terminals close when their session or token ends. New passwords need at least 15 characters; existing ones keep working. **API tokens can no longer create or revoke tokens or workers, or change the password**: use a browser session (creating a token there needs a passkey) or `bridge-coordinator token create|revoke` and `worker add|revoke` on the host.
 
 ## [1.4.0] - 2026-11-05
 
