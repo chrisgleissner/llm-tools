@@ -315,6 +315,8 @@ PROCFS_ONLY_MODULES = frozenset({
 # Single tests in otherwise portable modules that read a process start token or /proc/self/cmdline.
 PROCFS_ONLY_TESTS = frozenset({
     "tests/test_bridge_verifier_failed.py::test_a_failed_verifier_is_named_in_every_command_with_a_command_that_prints_its_output",
+    "tests/test_bridge_verifier_failed.py::test_the_console_names_the_failed_verifier_where_it_asks_for_the_decision",
+    "tests/test_bridge_verifier_failed.py::test_a_new_run_or_a_pass_ends_the_notice",
     "tests/test_bridge_wait.py::test_approval_during_a_real_verifier_run",
     "tests/test_bridge_status_honesty.py::test_stop_force_with_no_provider_process_succeeds_and_says_so",
     "tests/test_bridge_status_honesty.py::test_start_after_stop_force_runs_the_interrupted_task_again",
