@@ -691,6 +691,53 @@
    "subprocess"
   ]
  },
+ "tests/test_bridge_groups.py": {
+  "test_a_managed_provider_may_read_group_status_only": [
+   "subprocess"
+  ],
+  "test_a_waiter_that_pauses_or_loses_its_controller_blocks_nobody": [
+   "subprocess"
+  ],
+  "test_create_saves_one_isolated_mission_per_heading_and_starts_nothing": [
+   "subprocess"
+  ],
+  "test_deleting_the_last_member_removes_the_group_and_cancel_skips_finished": [
+   "subprocess"
+  ],
+  "test_t12_the_member_that_waits_gets_the_next_place_before_a_member_with_more_tasks": [
+   "subprocess"
+  ],
+  "test_t17_delete_keeps_the_unmerged_member_and_names_it": [
+   "subprocess"
+  ],
+  "test_t18_the_schema_version_is_unchanged_and_the_tables_are_created_by_the_first_group": [
+   "subprocess"
+  ],
+  "test_t1_start_runs_at_most_at_once_providers_and_every_member_finishes": [
+   "subprocess"
+  ],
+  "test_t3_create_killed_after_two_members": [
+   "subprocess"
+  ],
+  "test_t4_eight_processes_never_exceed_a_limit_of_two": [
+   "subprocess"
+  ],
+  "test_t5_a_killed_controller_keeps_its_place_while_its_provider_lives": [
+   "subprocess"
+  ],
+  "test_t6_blocked_failed_and_paused_members_use_no_place": [
+   "subprocess"
+  ],
+  "test_t7_stop_can_be_repeated_and_start_continues_after_it": [
+   "subprocess"
+  ],
+  "test_t8_one_member_that_cannot_start_does_not_stop_the_others": [
+   "subprocess"
+  ],
+  "test_unknown_group_is_exit_3": [
+   "subprocess"
+  ]
+ },
  "tests/test_bridge_hangup.py": {
   "test_a_curses_program_exits_when_its_terminal_is_hung_up_with_sighup_ignored": [
    "pty",
@@ -2093,6 +2140,20 @@
    "subprocess"
   ],
   "test_resume_argv_uses_exact_id_only_when_installed_help_advertises_support": [
+   "subprocess"
+  ]
+ },
+ "tests/test_bridge_setup.py": {
+  "test_a_failed_setup_holds_the_mission_without_a_provider_run": [
+   "subprocess"
+  ],
+  "test_resume_after_a_failed_setup_runs_it_again": [
+   "subprocess"
+  ],
+  "test_setup_never_runs_without_the_option": [
+   "subprocess"
+  ],
+  "test_setup_runs_in_the_worktree_once_and_its_output_is_kept": [
    "subprocess"
   ]
  },
