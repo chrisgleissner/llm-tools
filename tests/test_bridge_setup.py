@@ -10,10 +10,11 @@ import pytest
 from llm_tools import bridge_commands as commands
 from llm_tools import bridge_remote as remote
 from llm_tools.bridge import _build_parser
+from llm_tools.bridge_groups import _wrap
 from llm_tools.bridge_store import BridgeStore, store_path
 
 from .conftest import wait_for
-from .test_bridge_groups import _free, _run, world  # noqa: F401 - the fixture
+from .test_bridge_groups import _free, _git, _run, world  # noqa: F401 - the fixture
 
 
 def _create(world, capsys, setup: str, *extra: str) -> str:
@@ -108,3 +109,83 @@ def test_setup_never_runs_without_the_option(world, capsys) -> None:
     mission_id = _create(world, capsys, "true")
     assert _mission(mission_id)["config"]["setup"]["argv"] == ["true"]
     assert not Path(store_path().parent / "runtime" / f"mission-{mission_id}" / "setup.log").exists()
+
+
+# -- review findings -----------------------------------------------------------------------------
+
+
+def test_f3_ignored_setup_files_do_not_keep_a_merged_worktree(world, capsys) -> None:
+    (world.repo / ".gitignore").write_text("node_modules/\nprepared\n", encoding="utf-8")
+    _git(world.repo, "add", ".gitignore")
+    _git(world.repo, "commit", "-q", "-m", "ignore")
+    mission_id = _create(world, capsys, "sh -c 'mkdir node_modules; touch node_modules/x prepared'")
+    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["status"] == "COMPLETED", timeout=60, message="the mission finishes")
+    wait_for(lambda: _free(mission_id), timeout=60, message="the controller exits")
+    worktree = Path(_mission(mission_id)["worktree_path"])
+    _git(worktree, "add", "-A")
+    _git(worktree, "commit", "-q", "-m", "work")
+    code, _out, err = _run(capsys, "mission", "delete", mission_id, "--yes")
+    assert code == 4 and "not merged" in err, err
+    _git(world.repo, "merge", "-q", _mission(mission_id)["branch"])
+    (worktree / "mine.txt").write_text("x", encoding="utf-8")
+    assert _run(capsys, "mission", "delete", mission_id, "--yes")[0] == 4
+    (worktree / "mine.txt").unlink()
+    code, out, err = _run(capsys, "mission", "delete", mission_id, "--yes")
+    assert code == 0 and not worktree.exists(), out + err
+
+
+def test_f3_commands_are_not_wrapped() -> None:
+    command = "git -C /a/rather/long/path/to/a/worktree/of/some/repository worktree remove --force /another/long/path"
+    text = _wrap(f"the branch is not merged. Discard it with: {command}; or keep it", "     ")
+    assert any(command in line for line in text.splitlines())
+
+
+def test_f5_mission_set_changes_a_wrong_setup(world, capsys) -> None:
+    mission_id = _create(world, capsys, "no-such-program-for-setup")
+    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["status"] == "PAUSED", timeout=30, message="the mission is held")
+    assert f"llm-bridge mission set --mission {mission_id[:8]} --setup" in _run(capsys, "status", "--mission", mission_id)[1]
+    code, out, err = _run(capsys, "mission", "set", "--mission", mission_id, "--setup", "touch prepared")
+    assert code == 0, out + err
+    assert _run(capsys, "resume", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["status"] == "COMPLETED", timeout=60, message="the mission finishes")
+    request = _build_parser().parse_args(["mission", "set", "--mission", "x", "--setup", "true"])
+    with pytest.raises(ValueError, match="--setup"):
+        remote.request_for(request, "w1")
+
+
+@pytest.mark.parametrize("command", ["touch a && touch b", "npm ci || true", "cd x; make", "make | tee log", "make > log"])
+def test_f6_shell_operators_are_refused(world, capsys, command) -> None:
+    code, _out, err = _run(capsys, "mission", "create", "--prompt", "x", "--isolate", "worktree", "--setup", command)
+    assert code == 2 and "sh -c '...'" in err
+
+
+def test_f7_a_running_setup_is_shown_and_stop_ends_its_tree(world, capsys) -> None:
+    child = world.tmp / "child"
+    mission_id = _create(world, capsys, f"sh -c 'setsid sleep 60 & echo $! > {child}; wait'")
+    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
+    wait_for(lambda: child.exists() and child.read_text().strip(), timeout=30, message="the setup runs")
+    assert "setting up · " in _run(capsys, "status", "--mission", mission_id)[1]
+    assert _run(capsys, "stop", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["status"] == "STOPPED", timeout=20, message="stop does not wait for the setup")
+    wait_for(lambda: _gone(int(child.read_text())), timeout=10, message="the child in its own session is gone")
+
+
+def _gone(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except FileNotFoundError:
+        return True
+
+
+def test_f12_the_events_name_only_the_program_and_export_says_what_it_leaves_out(world, capsys) -> None:
+    mission_id = _create(world, capsys, "sh -c 'exit 1' --token=s3cret")
+    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["status"] == "PAUSED", timeout=30, message="the mission is held")
+    with BridgeStore(store_path()) as store:
+        events = [row[0] for row in store.db.execute("SELECT data_json FROM events WHERE mission_id=? AND kind IN ('setup-failed','mission-held')",
+                                                     (mission_id,))]
+    assert len(events) == 2 and "s3cret" not in "".join(events)
+    code, _out, err = _run(capsys, "mission", "export", "--mission", mission_id, "--template", "-")
+    assert code == 0 and "--setup" in err

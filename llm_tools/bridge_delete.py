@@ -11,7 +11,9 @@ nothing.
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +68,21 @@ def _remove_station_files(mission_id: str) -> bool:
         return False
 
 
+def sweep_interrupted(prefix: str = "") -> list[tuple[str, str | None]]:
+    """Remove the worktrees and branches of creations that were killed; what is kept is named on stderr."""
+    from . import bridge_isolation
+
+    def exists(mission_id: str) -> bool:
+        with BridgeStore(store_path(), readonly=True) as reader:
+            return reader.db.execute("SELECT 1 FROM missions WHERE id=?", (mission_id,)).fetchone() is not None
+
+    found = bridge_isolation.discard_leftovers(default_state_dir(), prefix, exists)
+    for _mission_id, reason in found:
+        if reason:
+            print(f"note: {reason}", file=sys.stderr)
+    return found
+
+
 def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
     """Delete one mission by its full ID; raises ``TransitionError`` when it is not in a deletable state.
 
@@ -77,6 +94,8 @@ def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
     state = default_state_dir()
     with BridgeStore(store_path(), readonly=True) as reader:
         before = reader.get_mission(mission_id)
+        before["setup_ran"] = bool((before.get("config") or {}).get("setup_done") or reader.db.execute(
+            "SELECT 1 FROM managed_processes WHERE mission_id=? AND kind='setup'", (mission_id,)).fetchone())
     status = str(before["status"])
     if status not in DELETABLE_MISSION_STATUSES:
         raise TransitionError(mission_delete_refusal(mission_id, status))
@@ -88,7 +107,7 @@ def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
         if reason:
             raise TransitionError(
                 f"mission {short} has work in its worktree {before['worktree_path']} on branch {before['branch']}: {reason}. "
-                f"Merge it from the repository with: git merge {before['branch']}; discard it with: git worktree remove --force {before['worktree_path']}; "
+                f"Merge it from the repository with: git merge {before['branch']}; discard it with: git worktree remove --force {shlex.quote(str(before['worktree_path']))}; "
                 f"or delete the mission and keep the worktree and branch with: llm-bridge mission delete {short} --force")
     lock = MissionLock(state / "locks", mission_id)
     try:
@@ -118,6 +137,7 @@ def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
         from . import bridge_isolation
 
         worktree = bridge_isolation.release(before)
+    sweep_interrupted()
     return {
         "status": "DELETED",
         "mission_id": mission_id,
@@ -139,4 +159,4 @@ def _worktree_note(worktree: dict[str, Any] | None) -> str:
         return f" · removed worktree {worktree['path']} and branch {worktree['branch']}"
     return (f" · kept worktree {worktree['path']} on branch {worktree['branch']}: {worktree.get('reason', 'unmerged work')}; "
             f"merge it from the repository with: git merge {worktree['branch']}; "
-            f"discard it with: git worktree remove --force {worktree['path']}")
+            f"discard it with: git worktree remove --force {shlex.quote(worktree['path'])}")

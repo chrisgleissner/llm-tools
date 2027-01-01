@@ -11,11 +11,17 @@ touches the database.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
 
 ISOLATION_NONE = "none"
 ISOLATION_WORKTREE = "worktree"
@@ -28,10 +34,11 @@ class IsolationError(ValueError):
     """The mission cannot be isolated; the message says why and what to do."""
 
 
-def _git(directory: str | Path, *args: str) -> subprocess.CompletedProcess[str]:
+def _git(directory: str | Path, *args: str, env: dict[str, str] | None = None, pass_fds: tuple[int, ...] = ()) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(["git", "-C", str(directory), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True, timeout=_GIT_TIMEOUT_SECONDS, check=False)
+                              text=True, timeout=_GIT_TIMEOUT_SECONDS, check=False, pass_fds=pass_fds,
+                              env={**os.environ, **env} if env else None)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise IsolationError(f"git could not run in {directory}: {exc}") from exc
 
@@ -69,7 +76,7 @@ def source_facts(origin_cwd: str | Path) -> tuple[Path, Path, str]:
     return origin, root, head.stdout.strip()
 
 
-def prepare(origin_cwd: str | Path, *, mission_id: str, name: str, state_dir: Path) -> dict[str, Any]:
+def prepare(origin_cwd: str | Path, *, mission_id: str, name: str, state_dir: Path, intent: int | None = None) -> dict[str, Any]:
     """Create the worktree and branch for a new mission and return its facts.
 
     Refuses a folder that is not in a git repository, a repository without a commit, and a working
@@ -85,8 +92,11 @@ def prepare(origin_cwd: str | Path, *, mission_id: str, name: str, state_dir: Pa
     if path.exists():
         raise IsolationError(f"cannot isolate: {path} already exists")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if intent is not None:  # recorded first, so a killed process leaves something `discard_leftovers` can act on
+        os.write(intent, json.dumps({"origin": str(root), "branch": branch, "base": base, "path": str(path)}).encode())
+        os.fsync(intent)
     try:
-        made = _git(root, "worktree", "add", "-b", branch, str(path), base)
+        made = _git(root, "worktree", "add", "-b", branch, str(path), base, pass_fds=() if intent is None else (intent,))
         if made.returncode != 0:
             raise IsolationError(f"git could not create the worktree: {made.stderr.strip() or made.stdout.strip()}")
         try:
@@ -111,6 +121,98 @@ def discard(origin_cwd: str | Path, worktree: str | Path, branch: str) -> None:
     shutil.rmtree(worktree, ignore_errors=True)
 
 
+@contextlib.contextmanager
+def creating(state_dir: Path, mission_id: str) -> Iterator[int]:
+    """The record of a worktree that has no mission yet, locked while this process (or its ``git``) makes it.
+
+    It is removed when the block succeeds, or fails and leaves neither the worktree nor the branch.
+    """
+    marker = worktrees_root(state_dir) / f"{mission_id}.intent"
+    marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle = os.open(marker, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield handle
+        except BaseException:
+            facts = _intent(marker)
+            if not facts or not (Path(facts["path"]).exists() or _tip(facts["origin"], facts["branch"])):
+                marker.unlink(missing_ok=True)
+            raise
+        marker.unlink(missing_ok=True)
+    finally:
+        os.close(handle)
+
+
+def _intent(marker: Path) -> dict[str, str] | None:
+    try:
+        facts = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None  # written before `git worktree add`, so an unreadable record made nothing
+    return facts if isinstance(facts, dict) and {"origin", "branch", "base", "path"} <= facts.keys() else None
+
+
+def _tip(origin: str, branch: str) -> str:
+    return _git(origin, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").stdout.strip()
+
+
+def _beyond_start(facts: dict[str, str]) -> str | None:
+    """What the leftover holds that its start commit does not; a file that is merely missing does not count."""
+    origin, path, base = facts["origin"], Path(facts["path"]), facts["base"]
+    heads = [_tip(origin, facts["branch"])]
+    if (path / ".git").exists():
+        heads.append(_git(path, "rev-parse", "--verify", "--quiet", "HEAD").stdout.strip())
+    if any(head and head != base for head in heads):
+        return "it has commits of its own"
+    if not path.is_dir():
+        return None
+    git_dir = _git(origin, "rev-parse", "--absolute-git-dir").stdout.strip()
+    with tempfile.TemporaryDirectory() as scratch:  # a fresh index of the start commit: the leftover's own may be half written
+        where, env = ("--git-dir", git_dir, "--work-tree", str(path)), {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
+        if _git(path, *where, "read-tree", base, env=env).returncode != 0:
+            return "its files cannot be compared with its start commit"
+        _git(path, *where, "update-index", "-q", "--refresh", env=env)
+        changed = _git(path, *where, "diff-files", "--name-only", "--diff-filter=d", env=env)
+        extra = _git(path, *where, "ls-files", "--others", env=env)
+    if changed.returncode != 0 or extra.returncode != 0:
+        return "its files cannot be compared with its start commit"
+    names = (changed.stdout + extra.stdout).splitlines()
+    return f"it holds files that are not in its start commit ({', '.join(names[:5])})" if names else None
+
+
+def discard_leftovers(state_dir: Path, prefix: str, exists: Callable[[str], bool]) -> list[tuple[str, str | None]]:
+    """Remove what a killed ``mission create`` or ``group create`` left: ``(mission id, why it was kept or None)``."""
+    found: list[tuple[str, str | None]] = []
+    for marker in sorted(worktrees_root(state_dir).glob(f"{prefix}*.intent")):
+        with marker.open("rb") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue  # still being created
+            facts = _intent(marker)
+            if facts is None or exists(marker.stem):
+                marker.unlink(missing_ok=True)
+                continue
+            origin, path, branch = facts["origin"], facts["path"], facts["branch"]
+            try:
+                reason = _beyond_start(facts)
+                if reason is None:
+                    _git(origin, "worktree", "unlock", path)  # an interrupted `worktree add` leaves it locked
+                    shutil.rmtree(path, ignore_errors=True)
+                    _git(origin, "worktree", "prune")
+                    if _tip(origin, branch) and _git(origin, "branch", "-D", branch).returncode != 0:
+                        reason = f"git could not delete branch {branch}"
+            except IsolationError as exc:
+                reason = str(exc)
+            if reason is None:
+                marker.unlink(missing_ok=True)
+            else:
+                reason = (f"kept the worktree {path} and branch {branch} of an interrupted create: {reason}; "
+                          f"discard it with: git -C {shlex.quote(origin)} worktree remove -f -f {shlex.quote(path)}")
+            found.append((marker.stem, reason))
+    return found
+
+
 def unmerged_reason(mission: dict[str, Any]) -> str | None:
     """Why deleting the mission's worktree would lose work or cannot be shown safe; ``None`` when it is clean and merged.
 
@@ -133,7 +235,7 @@ def unmerged_reason(mission: dict[str, Any]) -> str | None:
                 return "the worktree has uncommitted changes"
             ignored = _git(path, "status", "--porcelain", "--ignored")
             names = [line[3:] for line in ignored.stdout.splitlines() if line.startswith("!! ")]
-            if names:
+            if names and not mission.get("setup_ran"):  # what `--setup` installed is not the operator's work
                 shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
                 return f"the worktree holds git-ignored files that deleting it would lose ({shown})"
         into = f"refs/heads/{target}" if target else "HEAD"

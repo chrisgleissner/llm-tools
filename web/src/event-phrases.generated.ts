@@ -17,6 +17,7 @@ mission-budget-changed	Budget changed
 mission-colour	Mission colour back to automatic
 mission-commit-policy-changed	Commit policy 
 mission-hold-released	Hold released
+mission-setup-changed	Setup command changed
 mission-status	Mission changed
 mission-suspend-when-rate-limited	Capacity-wait suspend off
 mission-waiting-for-operator	Waiting for you · no task can run

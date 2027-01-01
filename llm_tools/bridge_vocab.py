@@ -237,6 +237,7 @@ class EventKind(StrEnum):
     SUSPEND_WORK_RESUMED = "suspend-work-resumed"
     STATION_HANDOFF = "station-handoff"
     STATION_OBSERVATION = "station-observation"
+    MISSION_SETUP_CHANGED = "mission-setup-changed"
     SETUP_FAILED = "setup-failed"
     SETUP_FINISHED = "setup-finished"
     STATION_STOPPED = "station-stopped"

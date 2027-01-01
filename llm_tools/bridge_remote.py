@@ -447,6 +447,8 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
         request = make("mission.delete", {"confirm": True})
         return request, lambda value: str(value.get("detail") or f"Deleted mission {fmt.short_id(request.mission_id or '')}")
     if command == "mission" and args.mission_action == "set":
+        if args.setup is not None or args.setup_timeout is not None:
+            raise ValueError("--setup runs on this computer only and cannot be set through --target")
         params = {
             "auto_continue": None if args.auto_continue is None else args.auto_continue == "on",
             "teams": None if args.teams is None else args.teams == "on",

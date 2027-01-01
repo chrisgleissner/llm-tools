@@ -16,7 +16,8 @@ from typing import Any, Collection
 _ACTIVE = "('INTENT','PREPARED','RUNNING')"
 _TABLES = (
     "CREATE TABLE IF NOT EXISTS mission_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, at_once INTEGER NOT NULL, "
-    "expected INTEGER NOT NULL, origin_cwd TEXT NOT NULL, origin_branch TEXT, created_at TEXT NOT NULL, merge_json TEXT)",
+    "expected INTEGER NOT NULL, origin_cwd TEXT NOT NULL, origin_branch TEXT, created_at TEXT NOT NULL, merge_json TEXT, "
+    "complete INTEGER NOT NULL DEFAULT 0)",
     "CREATE TABLE IF NOT EXISTS mission_group_members (mission_id TEXT PRIMARY KEY REFERENCES missions(id) ON DELETE CASCADE, "
     "group_id TEXT NOT NULL, position INTEGER NOT NULL, waiting_since REAL)",
 )
@@ -36,6 +37,19 @@ def create_group(store: Any, *, group_id: str, name: str, at_once: int, expected
             store.db.execute(statement)
         store.db.execute("INSERT INTO mission_groups(id,name,at_once,expected,origin_cwd,origin_branch,created_at) VALUES(?,?,?,?,?,?,?)",
                          (group_id, name, at_once, expected, origin_cwd, origin_branch, created_at))
+
+
+def mark_complete(store: Any, group_id: str) -> None:
+    with store._transaction():
+        store.db.execute("UPDATE mission_groups SET complete=1 WHERE id=?", (group_id,))
+
+
+def waiting_place(db: sqlite3.Connection, mission_id: str) -> dict[str, Any] | None:
+    """``{"group", "at_once"}`` while the member waits for a place."""
+    member = _member(db, mission_id)
+    if member is None or member["waiting_since"] is None:
+        return None
+    return {"group": member["group_id"], "at_once": member["at_once"]}
 
 
 def add_member(store: Any, group_id: str, mission_id: str, position: int) -> None:

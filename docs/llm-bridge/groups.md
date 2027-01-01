@@ -36,14 +36,16 @@ Bridge does not merge. Merge the branches yourself, or add `--push per-mission -
 
 - `--issue 12,13,14`: the same references as `mission create --issue`, read with `gh` before anything is saved.
 - `--file PLAN.md`: each `## ` heading outside a code block starts a mission (the heading is its name, the text its objective). Text before the first
-  heading is added to every objective. `-` reads standard input.
+  heading is added to every objective. Code blocks follow the CommonMark fence rules. `-` reads standard input.
 
 A group has 2 to 8 missions. `--at-once N` (1 to 8, default 3) is the number of provider runs at the same time. All other options are those of
 `mission create` and apply to every mission. Three are fixed: each mission has its own worktree, commits per task, and needs a verifier (`--verifier`
 or `--verifier-name`). A budget applies to each mission, so three missions may use three times the budget.
 
 If any step fails, `create` removes what it made. If the process is killed, `group status` shows for example `2 of 3 created`; `group start` refuses
-and `llm-bridge group delete GROUP` removes the rest.
+and `llm-bridge group delete GROUP` removes the rest. That includes the worktree and branch of a member whose creation was cut off, unless they
+hold commits or files beyond the start commit; those are kept and named. For a single `mission create`, the branch name ends in the ID that
+`llm-bridge mission delete ID` takes, and every `mission delete` also removes such leftovers.
 
 ## A new worktree needs setup
 
@@ -55,13 +57,16 @@ llm-bridge group create --issue 12,13 --setup "npm ci" --verifier "npm test"
 llm-bridge mission create --isolate worktree --setup "uv sync" --prompt "Fix the parser"
 ```
 
-The command is split into words and not run through a shell (use `sh -c '...'` for a shell). It has 600 seconds (`--setup-timeout`), and its output
-is in `runtime/mission-<id>/setup.log` under the Bridge state directory. When it fails, the mission is held: `status` shows the command, the exit
-status and the log path. Fix the cause and run `llm-bridge resume --mission ID`, which runs the command again. Setup uses no place of the group, so
+The command is split into words and not run through a shell; `&&`, `||`, `|`, `;`, `>` and `<` are refused (use `sh -c '...'` for a shell). It has 600 seconds (`--setup-timeout`), and its output
+is in `runtime/mission-<id>/setup.log` under the Bridge state directory. While it runs, `status` shows `setting up`, and `stop` ends it with its
+child processes. When it fails, the mission is held: `status` shows the program, the exit status and the log path; events hold the program name
+only, not its arguments. Fix the cause, or change the command with `llm-bridge mission set --mission ID --setup CMD`, and run
+`llm-bridge resume --mission ID`, which runs the command again. Setup uses no place of the group, so
 several can run at the same time. Like a verifier it can only be set by the local operator, not through a coordinator or MCP.
 
-A setup command usually creates git-ignored files. `group delete` and `mission delete` keep a worktree that holds them, as for any ignored file;
-`llm-bridge mission delete ID --force` deletes the mission and keeps the worktree, which `git worktree remove --force` then removes.
+A setup command usually creates git-ignored files. In a worktree where `--setup` ran they do not count as your work: once the branch is merged,
+`group delete` and `mission delete` remove the worktree. Uncommitted changes, untracked files that are not ignored, and unmerged commits still
+keep it. `mission export` does not save the setup command.
 
 ## Status, stop and delete
 
@@ -78,7 +83,8 @@ A setup command usually creates git-ignored files. `group delete` and `mission d
 `mission list --json` shows `group` for each mission. `group status --json` returns `group`, `counts` and `members`.
 
 `group stop` is the ordinary `stop` for every mission: a provider run in progress ends first, and its result then waits for you, as for a single
-mission (`task approve` or `task reject`).
+mission (`task approve` or `task reject`). Until then the group shows `stopping`, `group start` refuses those members with exit status 1, and
+`group stop` prints the `wait` command that returns when they have stopped.
 
 A mission that waits for a place shows `waiting for a place`; the one that waited longest is next. A mission that is blocked, failed, paused or
 watching its pull request uses no place, and the others continue. If a controller is killed while its provider runs, the place stays taken until the

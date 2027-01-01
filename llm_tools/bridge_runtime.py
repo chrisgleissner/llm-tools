@@ -367,7 +367,10 @@ class BridgeMissionHooks:
                 if not retry_pending(self.store, self.store.get_mission(self.mission_id)):
                     continue
             hold = self.store.sync_review_hold_events(self.mission_id)
+            from . import bridge_group_store
+
             if hold is not None:
+                bridge_group_store.give_up_turn(self.store, self.mission_id)
                 # A native operator is at the station: do not start the next
                 # task (and its paid run) until they decide on the reviewed one.
                 self._show_review_hold(hold)
@@ -377,6 +380,8 @@ class BridgeMissionHooks:
 
             # A read-only look first: an idle controller must not take the write lock every poll.
             tasks = self.store.ready_tasks(self.mission_id, limit=1) if self.store.runnable_task_ids(self.mission_id, limit=1) else []
+            if not tasks:
+                bridge_group_store.give_up_turn(self.store, self.mission_id)  # nothing to run, so nobody queues behind it
             if tasks:
                 self._operator_wait_state = None
                 self._wait_baseline = None  # a wait that ended is over; scheduler waits must not compare against it

@@ -503,3 +503,183 @@ def test_wait_needs_missions_or_a_group(world, capsys) -> None:
         code, _out, err = _run(capsys, *argv)
         assert code == 2 and "--group" in err
     assert bridge.package_version()
+
+
+# -- review findings -----------------------------------------------------------------------------
+
+
+def _controller_pid(mission_id: str) -> int:
+    lock = default_state_dir() / "locks" / f"mission-{mission_id}.lock"
+    return int(json.loads(lock.read_text(encoding="utf-8"))["pid"])
+
+
+def test_f1_a_waiter_without_a_runnable_task_gives_up_its_turn(world, capsys) -> None:
+    value = _create(world, capsys, "--at-once", "1")
+    group_id, ids = value["group"]["id"], [m["mission"] for m in value["members"]]
+    world.hold.touch()
+    assert _run(capsys, "group", "start", group_id)[0] == 0
+    owner = wait_for(lambda: next((op["mission_id"] for op in _active() if op["process_pid"]), None), timeout=30, message="a provider runs")
+    waiter, third = [i for i in ids if i != owner]
+
+    def waiting() -> set[str]:
+        with BridgeStore(store_path()) as store:
+            return {str(r[0]) for r in store.db.execute("SELECT mission_id FROM mission_group_members WHERE waiting_since IS NOT NULL")}
+
+    wait_for(lambda: waiting() == {waiter, third}, timeout=30, message="both wait")
+    with BridgeStore(store_path()) as store:
+        oldest = str(store.db.execute("SELECT mission_id FROM mission_group_members WHERE waiting_since IS NOT NULL "
+                                      "ORDER BY waiting_since,position LIMIT 1").fetchone()[0])
+    other = third if oldest == waiter else waiter
+    assert _run(capsys, "status", "--mission", oldest)[1].count("for a place in group") == 1
+    os.kill(_controller_pid(oldest), signal.SIGKILL)
+    wait_for(lambda: _free(oldest), timeout=10, message="the controller is gone")
+    assert _run(capsys, "task", "pause", "--mission", oldest, "1")[0] == 0
+    assert _run(capsys, "group", "start", group_id)[0] == 0  # the controller is back and has nothing to run
+    world.hold.unlink()
+    wait_for(lambda: _mission_status(other) == "COMPLETED", timeout=40, message="the member behind it still gets a place")
+
+
+def test_f2_start_after_stop_never_claims_to_start_a_stopping_member(world, capsys) -> None:
+    value = _create(world, capsys, "--at-once", "2")
+    group_id = value["group"]["id"]
+    world.hold.touch()
+    assert _run(capsys, "group", "start", group_id)[0] == 0
+    wait_for(lambda: len(_active()) == 2, timeout=30, message="two providers run")
+    code, out, err = _run(capsys, "group", "stop", group_id)
+    assert code == 0 and out.startswith(f"Group {group_id[:8]}: stopping"), out + err
+    advice = next(line for line in out.splitlines() if line.startswith("Next  llm-bridge wait"))
+    code, out, _ = _run(capsys, "group", "status", group_id)
+    assert "· stopping ·" in out and "no controller" not in out and advice.strip() in out
+    code, out, _ = _run(capsys, "group", "start", group_id)
+    assert code == 1 and "still stopping" in out and "already running" not in out
+    world.hold.unlink()
+    argv = advice.split()[2:]
+    assert _run(capsys, *argv, "--timeout", str(scaled(60)))[0] == 0
+    code, out, err = _run(capsys, "group", "start", group_id)
+    assert code == 0 and "already running" not in out and out.count("started") + out.count("already finished") == 4, out + err
+
+
+def test_f2_start_of_a_stopping_member_without_a_controller_really_starts_it(world, capsys) -> None:
+    value = _create(world, capsys, plan="## alpha\na\n## beta\nb\n")
+    first = value["members"][0]["mission"]
+    with BridgeStore(store_path()) as store:
+        store.set_mission_status(first, "RUNNING")
+        store.set_mission_status(first, "STOPPING")
+    code, out, err = _run(capsys, "group", "start", value["group"]["id"])
+    assert code == 0, out + err
+    wait_for(lambda: _mission_status(first) == "COMPLETED", timeout=60, message="it was started, not only stopped")
+
+
+_KILLED = """
+import os, signal, sys
+from llm_tools import bridge, bridge_isolation
+real = bridge_isolation._git
+def git(directory, *args, **kwargs):
+    done = real(directory, *args, **kwargs)
+    if args[:2] == ("worktree", "add"):
+        os.kill(os.getpid(), signal.SIGKILL)
+    return done
+bridge_isolation._git = git
+bridge.main(sys.argv[1:])
+"""
+
+
+def _killed_in_worktree_add(world, *argv: str) -> None:
+    done = subprocess.run([sys.executable, "-c", _KILLED, *argv], cwd=world.repo, env={**os.environ, "PYTHONPATH": str(ROOT)},
+                          capture_output=True, timeout=scaled(60), check=False)
+    assert done.returncode == -signal.SIGKILL, done.stderr
+    assert _git(world.repo, "branch", "--list", "bridge/*")
+
+
+def test_f4_group_delete_removes_what_a_killed_worktree_add_left(world, capsys) -> None:
+    _killed_in_worktree_add(world, "group", "create", "--file", str(world.plan), "--verifier", "true")
+    short = _run(capsys, "group", "status")[1].split()[1]
+    code, out, err = _run(capsys, "group", "delete", short, "--yes")
+    assert code == 0, out + err
+    _nothing_remains(world)
+
+
+def test_f4_mission_delete_removes_it_and_keeps_what_holds_work(world, capsys) -> None:
+    _killed_in_worktree_add(world, "mission", "create", "--prompt", "x", "--isolate", "worktree")
+    branch = _git(world.repo, "branch", "--list", "bridge/*").split()[-1]
+    path = next((default_state_dir() / "worktrees").glob("*/README.md")).parent
+    (path / "notes.txt").write_text("mine", encoding="utf-8")
+    code, out, err = _run(capsys, "mission", "delete", branch[-8:], "--yes")
+    assert code == 4 and "notes.txt" in out + err and (path / "notes.txt").exists()
+    (path / "notes.txt").unlink()
+    code, out, err = _run(capsys, "mission", "delete", branch[-8:], "--yes")
+    assert code == 0, out + err
+    _nothing_remains(world)
+
+
+@pytest.mark.parametrize("body", [
+    "```npm test``` runs it\n",
+    "```\n```python\n## c inside\n```\n",
+    "    ```\n",
+    "~~~ `x`\n## c inside\n~~~\n",
+])
+def test_f8_fences_follow_commonmark_and_create_lists_the_members(world, capsys, body) -> None:
+    world.plan.write_text(f"## alpha\n{body}\n## beta\nb\n", encoding="utf-8")
+    code, out, err = _run(capsys, "group", "create", "--file", str(world.plan), "--verifier", "true")
+    assert code == 0, err + out
+    assert "2 missions" in out and "  alpha" in out and "  beta" in out and "c inside" not in out
+
+
+def test_f9_messages_name_a_step_that_works(world, capsys) -> None:
+    code, _out, err = _run(capsys, "group", "create", "--issue", "12", "13", "--verifier", "true")
+    assert code == 2 and "--issue 12,13" in err
+    (world.repo / "new.txt").write_text("x", encoding="utf-8")
+    code, _out, err = _run(capsys, "group", "create", "--file", str(world.plan), "--verifier", "true")
+    assert code == 4 and "--isolate" not in err
+    (world.repo / "new.txt").unlink()
+    group_id = _create(world, capsys)["group"]["id"]
+    assert f"llm-bridge group status {group_id[:8]}" in _run(capsys, "group", "status", "0000000000")[2]
+    world.hold.touch()
+    assert _run(capsys, "group", "start", group_id)[0] == 0
+    code, out, _ = _run(capsys, "group", "delete", group_id, "--yes")
+    assert code == 4 and out.count("llm-bridge stop") == 0 and f"llm-bridge group stop {group_id[:8]}" in out
+
+
+def test_f10_a_database_error_during_create_is_reported_and_cleans_up(world, capsys, monkeypatch) -> None:
+    real, calls = bridge._create_mission_with_task, []
+
+    def create(*args):
+        calls.append(1)
+        if len(calls) == 2:
+            raise sqlite3.OperationalError("database or disk is full")
+        return real(*args)
+
+    monkeypatch.setattr(bridge, "_create_mission_with_task", create)
+    code, _out, err = _run(capsys, "group", "create", "--file", str(world.plan), "--verifier", "true")
+    assert code != 0 and "disk is full" in err and "Traceback" not in err
+    _nothing_remains(world)
+
+
+def test_f11_dead_members_are_waited_for_once(world, capsys, monkeypatch) -> None:
+    from llm_tools import bridge_groups
+
+    value = _create(world, capsys)
+    _runnable(value)  # RUNNING without a controller
+    naps: list[float] = []
+    monkeypatch.setattr(bridge_groups.time, "sleep", naps.append)
+    assert _run(capsys, "group", "status", value["group"]["id"])[0] == 0
+    assert naps.count(1.0) == 1
+
+
+def test_f13_start_says_how_to_release_a_run_without_a_process(world, capsys) -> None:
+    value = _create(world, capsys, "--command-template", str(world.provider), plan="## alpha\na\n## beta\nb\n")
+    (first, task), _ = _runnable(value)
+    with BridgeStore(store_path()) as store:
+        operation = store.begin_operation(task, iteration=1, station="codex")
+        store.db.execute("UPDATE operations SET status='RUNNING' WHERE id=?", (operation,))
+    code, out, _ = _run(capsys, "group", "start", value["group"]["id"])
+    assert code == 1 and f"llm-bridge stop --force --mission {first[:8]}" in out
+
+
+def test_f14_a_group_that_was_complete_starts_after_a_member_vanished(world, capsys) -> None:
+    value = _create(world, capsys)
+    with BridgeStore(store_path()) as store:  # what an older llm-bridge does: it knows nothing of groups
+        store.db.execute("PRAGMA foreign_keys=ON")
+        store.db.execute("DELETE FROM missions WHERE id=?", (value["members"][0]["mission"],))
+    code, out, err = _run(capsys, "group", "start", value["group"]["id"])
+    assert code == 0, out + err

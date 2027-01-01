@@ -393,6 +393,8 @@ def _build_parser(
     mission_set.add_argument("--token-spend", choices=("low", "medium", "high"), help="set token spend preference")
     mission_set.add_argument("--suspend-when-rate-limited", choices=("on", "off"), help="on: suspend at an idle capacity wait when no Bridge operation is active; off: wait awake (default)")
     _add_orchestration_args(mission_set, create=False)
+    mission_set.add_argument("--setup", metavar="COMMAND", default=None, help="replace the command that prepares the mission's worktree; it runs before the next provider run")
+    mission_set.add_argument("--setup-timeout", metavar="SECONDS", type=float, default=None, help="with --setup: seconds before it counts as failed (default: 600)")
     _add_json_arg(mission_set)
     mission_pr = mission_sub.add_parser("pr", help="show the mission's pull request: URL, state, checks and feedback rounds")
     _add_mission_arg(mission_pr, default_mission)
@@ -418,6 +420,7 @@ def _build_parser(
     group_create.add_argument("--file", metavar="PATH", default=None, help="a Markdown plan: each '## ' heading starts one mission; text before the first heading goes to all; '-' reads stdin")
     group_create.add_argument("--at-once", metavar="N", type=_db_int, default=None, help="provider runs at the same time, 1 to 8 (default: 3)")
     group_create.set_defaults(isolate="worktree", template=None, prompt=None, prompt_file=None)
+    group_create.add_argument("extra", nargs="*", help=argparse.SUPPRESS)  # `--issue 12 13`: say that commas separate them
     _add_json_arg(group_create)
     for action_name, action_help in (("start", "start every mission of the group that is not running or finished"), ("status", "one line per mission and the next command"),
                                      ("stop", "stop every mission of the group"), ("cancel", "cancel every unfinished mission of the group"),

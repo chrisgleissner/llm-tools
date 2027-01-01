@@ -13,6 +13,7 @@ import io
 import json
 import re
 import shlex
+import sqlite3
 import sys
 import textwrap
 import time
@@ -39,7 +40,10 @@ def _bridge() -> Any:
 
 
 def _wrap(text: str, indent: str = "") -> str:
-    return textwrap.fill(text, _WIDTH, initial_indent=indent, subsequent_indent=indent + "  ", break_long_words=False, break_on_hyphens=False)
+    # A command after "with: " or "run: " is never broken: textwrap does not split at a no-break space.
+    text = re.sub(r"(?<=: )(?:git|llm-bridge) [^;·\n]+", lambda found: found[0].replace(" ", "\xa0"), text)
+    return textwrap.fill(text, _WIDTH, initial_indent=indent, subsequent_indent=indent + "  ", break_long_words=False,
+                         break_on_hyphens=False).replace("\xa0", " ")
 
 
 # -- reading a group ------------------------------------------------------------------------------
@@ -53,9 +57,24 @@ def _repository(path: str | Path) -> str:
     return str(Path(top.stdout.strip()).resolve()) if top.returncode == 0 else ""
 
 
+def _incomplete(group: dict[str, Any], created: int) -> bool:
+    """``create`` did not finish. A complete group stays complete when an older llm-bridge deletes a member."""
+    return not group["complete"] and created < group["expected"]
+
+
+def _stopping(members: list[dict[str, Any]]) -> int:
+    return sum(1 for m in members if m["status"] == "STOPPING" and m["_live"])
+
+
+def _wait_stopped(short: str, statuses: list[str]) -> str:
+    """The ``wait`` that returns once no member is stopping; a member the stop leaves as it is must match too."""
+    names = ["finished" if s in FINISHED_MISSION_STATUSES else "stopped" if s == "STOPPING" else s.lower() for s in statuses]
+    return f"llm-bridge wait --group {short} --for {','.join(dict.fromkeys(['stopped', 'finished', *names]))}"
+
+
 def _unfinished(store: Any, group: dict[str, Any]) -> bool:
     members = store_ops.members(store.db, group["id"])
-    if len(members) < group["expected"]:
+    if _incomplete(group, len(members)):
         return True
     return any(store.get_mission(m["mission_id"])["status"] not in FINISHED_MISSION_STATUSES for m in members)
 
@@ -71,16 +90,17 @@ def resolve_group(ref: str | None) -> dict[str, Any]:
             if len(found) == 1:
                 return found[0]
             what = f"group ID prefix {ref!r} matches {len(found)} groups; type more of it" if found else f"no group matches {ref!r}"
-            listed = " ".join(fmt.short_id(row["id"]) for row in rows[:5])
-            raise KeyError(f"{what}; " + (f"groups: {listed} · see: llm-bridge group status ID" if listed else "create one with: llm-bridge group create --help"))
+            listed = [fmt.short_id(row["id"]) for row in rows[:5]]
+            raise KeyError(f"{what}; " + (f"groups: {' '.join(listed)} · see: llm-bridge group status {listed[0]}" if listed
+                                          else "create one with: llm-bridge group create --help"))
         here = _repository(Path.cwd())
         mine = [row for row in rows if here and _repository(row["origin_cwd"]) == here]
         open_ones = [row for row in mine if _unfinished(store, row)]
         if len(open_ones) == 1:
             return open_ones[0]
         if open_ones:
-            listed = " ".join(fmt.short_id(row["id"]) for row in open_ones)
-            raise KeyError(f"several unfinished groups here: {listed}; name one: llm-bridge group status ID")
+            listed = [fmt.short_id(row["id"]) for row in open_ones]
+            raise KeyError(f"several unfinished groups here: {' '.join(listed)}; name one, for example: llm-bridge group status {listed[0]}")
         if mine:
             raise KeyError(f"no unfinished group in this repository; the newest: llm-bridge group status {fmt.short_id(mine[0]['id'])}")
         raise KeyError("no group in this repository; create one with: llm-bridge group create --help")
@@ -112,14 +132,18 @@ def _merged(mission: dict[str, Any]) -> bool:
         return False
 
 
-def _observe(mission_id: str, position: int, waiting_since: float | None) -> dict[str, Any]:
+def _snapshots(mission_ids: list[str]) -> dict[str, dict[str, Any]]:
+    snapshots = {mission_id: _bridge().status_snapshot(mission_id, prompt_chars=200) for mission_id in mission_ids}
+    dead = [m for m, snapshot in snapshots.items() if (fmt.operator_attention(snapshot) or {}).get("kind") == "controller"]
+    if dead:  # the status is read before the lock is probed: a run that just ended looks dead once
+        time.sleep(1.0)
+        snapshots.update((m, _bridge().status_snapshot(m, prompt_chars=200)) for m in dead)
+    return snapshots
+
+
+def _observe(mission_id: str, position: int, snapshot: dict[str, Any]) -> dict[str, Any]:
     bridge = _bridge()
-    snapshot = bridge.status_snapshot(mission_id, prompt_chars=200)
     attention = fmt.operator_attention(snapshot)
-    if attention and attention.get("kind") == "controller":
-        time.sleep(1.0)  # the status is read before the lock is probed: a run that just ended looks dead once
-        snapshot = bridge.status_snapshot(mission_id, prompt_chars=200)
-        attention = fmt.operator_attention(snapshot)
     mission = snapshot["mission"]
     status = str(mission["status"])
     with bridge.open_store(readonly=True) as store:
@@ -132,7 +156,7 @@ def _observe(mission_id: str, position: int, waiting_since: float | None) -> dic
     live = controller_running(mission_id)
     waiting_for, until = None, None
     if status == "RUNNING" and live and not active and not attention:
-        if waiting_since is not None:
+        if snapshot.get("group_place"):
             waiting_for = "place"
         elif snapshot.get("waiting"):
             waiting_for, until = "capacity", snapshot["waiting"].get("until_epoch")
@@ -144,7 +168,7 @@ def _observe(mission_id: str, position: int, waiting_since: float | None) -> dic
         "branch": saved.get("branch"), "merged": _merged(saved), "pull_request": (config.get("pr") or {}).get("url"),
         # for the text output only
         "_live": live, "_task": int(operation["ordinal"]) if operation is not None else None, "_tasks": total,
-        "_since": operation["created_at"] if active else None, "_until": until,
+        "_since": operation["created_at"] if active else None, "_until": until, "_setup": snapshot.get("setting_up_since"),
     }
 
 
@@ -155,17 +179,20 @@ def report(group_id: str) -> dict[str, Any]:
         if group is None:
             raise KeyError(f"no group matches {group_id[:8]!r}; it has been deleted")
         rows = store_ops.members(store.db, group_id)
-    members = [_observe(row["mission_id"], row["position"], row["waiting_since"]) for row in rows]
+    snapshots = _snapshots([row["mission_id"] for row in rows])
+    members = [_observe(row["mission_id"], row["position"], snapshots[row["mission_id"]]) for row in rows]
     needs = [m for m in members if m["needs_you"]]
     waiting = [m for m in members if m["waiting_for"]]
     running = [m for m in members if m["status"] == "RUNNING" and m["_live"] and not m["waiting_for"] and not m["needs_you"]]
     finished = [m for m in members if m["status"] in FINISHED_MISSION_STATUSES]
-    if needs or len(members) < group["expected"]:
+    if needs or _incomplete(group, len(members)):
         state = "needs-you"
     elif running:
         state = "running"
     elif waiting:
         state = "waiting"
+    elif _stopping(members):
+        state = "stopping"
     elif len(finished) == len(members):
         state = "finished"
     else:
@@ -183,6 +210,9 @@ def _public(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def _detail(member: dict[str, Any], at_once: int) -> str:
+    if member["_setup"]:
+        parsed = fmt._parse_time(member["_setup"])
+        return "setting up" + (f" · {fmt.duration(time.time() - parsed)}" if parsed is not None else "")
     if member["waiting_for"] == "place":
         return f"waiting for a place ({at_once} at once)"
     if member["waiting_for"] == "capacity":
@@ -205,7 +235,8 @@ def format_status(value: dict[str, Any]) -> str:
     counts = value["counts"]
     completed = sum(1 for m in members if m["status"] == "COMPLETED")
     created = len(members)
-    if created < group["expected"]:
+    incomplete = group["state"] == "needs-you" and created < group["expected"] and not counts["needs_you"]
+    if incomplete:
         summary = f"{created} of {group['expected']} created"
     elif group["state"] == "finished":
         summary = f"{completed} of {created} passed the verifier"
@@ -213,7 +244,9 @@ def format_status(value: dict[str, Any]) -> str:
         summary = "not started"
     else:
         labels = (("running", "running"), ("waiting", "waiting"), ("needs_you", "need you"), ("finished", "finished"))
-        summary = " · ".join(f"{counts[key]} {word}" for key, word in labels if counts[key]) or "no controller"
+        parts = [f"{counts[key]} {word}" for key, word in labels if counts[key]]
+        parts += [f"{_stopping(members)} stopping"] if _stopping(members) else []
+        summary = " · ".join(parts) or "no controller"
     lines = [f"Group {short} · {group['state'].replace('-', ' ')} · {summary}"]
     width = min(16, max((len(fmt.printable(m["name"])) for m in members), default=0))
     for member in members:
@@ -228,21 +261,24 @@ def format_status(value: dict[str, Any]) -> str:
             lines.append(_wrap("needs you: " + message, "     "))
         if member["pull_request"]:
             lines.append(f"     {member['pull_request']}")
-    lines += _next_lines(value)
+    lines += _next_lines(value, incomplete)
     return "\n".join(lines)
 
 
-def _next_lines(value: dict[str, Any]) -> list[str]:
+def _next_lines(value: dict[str, Any], incomplete: bool) -> list[str]:
     group, members = value["group"], value["members"]
     short, state = fmt.short_id(group["id"]), group["state"]
-    if len(members) < group["expected"]:
+    if incomplete:
         return [f"Next  llm-bridge group delete {short}"]
+    if state == "stopping":
+        return [f"Next  {_wait_stopped(short, [m['status'] for m in members])}"]
     if state == "needs-you":
         blocked = next(m for m in members if m["needs_you"])
         return [f"Next  llm-bridge status --mission {fmt.short_id(blocked['mission'])}"]
     if state in {"running", "waiting"}:
-        first = next((m for m in members if m["_live"] and not m["waiting_for"]), members[0])
-        return [f"Next  llm-bridge wait --group {short}", f"      watch one: llm-bridge attach --mission {fmt.short_id(first['mission'])}"]
+        first = next((m for m in members if m["_live"] and m["status"] == "RUNNING" and not m["waiting_for"]), None)
+        watch = [f"      watch one: llm-bridge attach --mission {fmt.short_id(first['mission'])}"] if first else []
+        return [f"Next  llm-bridge wait --group {short}", *watch]
     if state == "stopped":
         return [f"Next  llm-bridge group start {short}"]
     open_branches = [m for m in members if m["status"] == "COMPLETED" and not m["merged"] and not m["pull_request"]]
@@ -260,12 +296,11 @@ def parse_plan(text: str) -> list[tuple[str, str]]:
     sections: list[tuple[str, list[str]]] = []
     fence = ""
     for line in text.splitlines():
-        marker = re.match(r"\s*(`{3,}|~{3,})", line)
-        if marker:
-            if not fence:
-                fence = marker[1]
-            elif marker[1].startswith(fence):
-                fence = ""
+        marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)  # CommonMark fences
+        if marker and not fence:
+            fence = "" if marker[1][0] == "`" and "`" in marker[2] else marker[1]
+        elif marker and marker[1].startswith(fence) and not marker[2].strip():
+            fence = ""
         if not fence and line.startswith("## ") and line[3:].strip():
             sections.append((line[3:].strip(), []))
         else:
@@ -294,6 +329,8 @@ def _member_requests(args: argparse.Namespace) -> list[tuple[str, dict[str, Any]
 
 
 def _validate(args: argparse.Namespace) -> None:
+    if args.extra:
+        raise ValueError(f"separate issue references with commas: --issue {','.join([args.issue or '', *args.extra]).strip(',')}")
     if args.at_once is None:
         args.at_once = DEFAULT_AT_ONCE
     if not 1 <= args.at_once <= MAX_MEMBERS:
@@ -316,7 +353,9 @@ def create(args: argparse.Namespace) -> dict[str, Any]:
     try:
         origin, root, _head = bridge_isolation.source_facts(args.cwd)
     except bridge_isolation.IsolationError as exc:
-        raise TransitionError(str(exc)) from None
+        # A group cannot run in place, so the advice to leave --isolate out does not apply.
+        raise TransitionError(re.sub(r"run the mission in place \(omit --isolate\) or | (or )?omit --isolate|, or omit --isolate", "", str(exc))
+                              .replace(", or", " or").rstrip(" ;,")) from None
     if args.push not in (None, "never"):
         _check_push(root)
     notes = io.StringIO()
@@ -328,6 +367,8 @@ def create(args: argparse.Namespace) -> dict[str, Any]:
                 prompt, config = bridge._mission_creation_inputs(member, auto_continue=bool(member.auto_continue))
                 prepared.append((member, prompt, config))
             group_id = _save(args, origin, prepared)
+    except sqlite3.Error as exc:
+        raise TransitionError(f"cannot save the group: {exc}") from None
     finally:
         for line in dict.fromkeys(notes.getvalue().splitlines()):  # each note once, not once per member
             print(line, file=sys.stderr)
@@ -356,9 +397,11 @@ def _save(args: argparse.Namespace, origin: Path, prepared: list[tuple[argparse.
             for position, (member, prompt, config) in enumerate(prepared, 1):
                 member.group_member = (group_id, position)  # saved in the same transaction as the mission
                 created.append(bridge._create_mission_with_task(store, member, prompt, config)["mission"])
+            store_ops.mark_complete(store, group_id)
         except BaseException:
             _discard(created)
-            store_ops.remove_group(store, group_id)
+            with contextlib.suppress(sqlite3.Error):  # `group delete` removes it; the first error is the one to report
+                store_ops.remove_group(store, group_id)
             raise
     return group_id
 
@@ -369,7 +412,7 @@ def _discard(missions: list[dict[str, Any]]) -> None:
     for mission in missions:
         try:
             delete_mission(str(mission["id"]), force=True)
-        except (OSError, RuntimeError, TransitionError):
+        except (OSError, RuntimeError, TransitionError, sqlite3.Error):
             print(f"warning: could not remove mission {fmt.short_id(mission['id'])}; remove it with: llm-bridge mission delete "
                   f"{fmt.short_id(mission['id'])} --yes", file=sys.stderr)
 
@@ -378,6 +421,7 @@ def format_created(value: dict[str, Any], config: dict[str, Any]) -> str:
     group = value["group"]
     short, count = fmt.short_id(group["id"]), len(value["members"])
     lines = [f"Created group {short} · {count} missions · {group['at_once']} at once"]
+    lines += [f"  {m['position']}  {fmt.short_id(m['mission'])}  {fmt._clip(m['name'], 60)}" for m in value["members"]]
     budget = config.get("budget")
     if budget:
         from .bridge_budget import summary
@@ -396,8 +440,17 @@ def _start_member(mission: dict[str, Any]) -> str:
     if status in FINISHED_MISSION_STATUSES:
         return "already finished"
     if controller_running(mission_id):
-        if status != "PAUSED":
+        if status in {"RUNNING", "CREATED"}:
             return "already running"
+        if status == "STOPPING":
+            raise TransitionError(f"still stopping, not started; wait for it, then run group start again: llm-bridge wait {mission_id[:8]} --for stopped,finished")
+        if status != "PAUSED":  # it has stopped and its controller is about to exit
+            deadline = time.monotonic() + 10
+            while controller_running(mission_id):
+                if time.monotonic() > deadline:
+                    raise TransitionError("its controller has not exited yet, not started; run group start again")
+                time.sleep(0.1)
+    if controller_running(mission_id):
         with bridge.open_store() as store:
             result = bridge._apply_operator_command(store, mission_id, {"action": "resume"})
         if result.get("status") == "REJECTED":
@@ -406,9 +459,26 @@ def _start_member(mission: dict[str, Any]) -> str:
     from .bridge_runtime import launch_controller
 
     bridge.require_launchable_rotation(config, config.get("providers"), config.get("routes"), explicit=False)
-    with contextlib.redirect_stdout(io.StringIO()):
-        code = launch_controller(mission_id, headless=bool(config.get("headless", False)), native_tui=bool(config.get("native_tui", False)),
-                                 providers=config.get("providers"), routes=config.get("routes"), attach=False)
+    with bridge.open_store(readonly=True) as store:
+        unproven = store.db.execute("SELECT 1 FROM operations WHERE mission_id=? AND status='RUNNING' AND process_pid IS NULL", (mission_id,)).fetchone()
+    def launch() -> int:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return int(launch_controller(mission_id, headless=bool(config.get("headless", False)), native_tui=bool(config.get("native_tui", False)),
+                                         providers=config.get("providers"), routes=config.get("routes"), attach=False))
+
+    try:
+        try:
+            code = launch()
+        except RuntimeError:
+            with bridge.open_store(readonly=True) as store:
+                # A controller that died while stopping left STOPPING; that launch only recorded STOPPED.
+                if status != "STOPPING" or store.get_mission(mission_id)["status"] != "STOPPED":
+                    raise
+            code = launch()
+    except RuntimeError as exc:
+        if not unproven:
+            raise
+        raise RuntimeError(f"{exc} · if no provider is running, run: llm-bridge stop --force --mission {mission_id[:8]}") from None
     return "started" if code == 0 else "already running"
 
 
@@ -427,7 +497,8 @@ def _stop_member(mission: dict[str, Any]) -> str:
     if status in {"CREATED", "STOPPED", "FAILED"} and not controller_running(mission_id):
         return "not running"
     _command("mission.stop", mission_id)
-    return "stopping"
+    with _bridge().open_store(readonly=True) as store:
+        return "stopping" if store.get_mission(mission_id)["status"] == "STOPPING" else "stopped"
 
 
 def _cancel_member(mission: dict[str, Any]) -> str:
@@ -440,6 +511,8 @@ def _cancel_member(mission: dict[str, Any]) -> str:
 def _delete_member(mission: dict[str, Any]) -> str:
     from .bridge_delete import delete_mission
 
+    if controller_running(str(mission["id"])):
+        raise TransitionError("still running")
     result = delete_mission(str(mission["id"]))
     worktree = result.get("worktree") or {}
     if worktree and not worktree["removed"]:
@@ -458,7 +531,7 @@ def _apply(action: str, group: dict[str, Any]) -> list[dict[str, Any]]:
     for position, mission in missions:
         try:
             ok, outcome = True, _ACTIONS[action](mission)
-        except (ValueError, KeyError, OSError, RuntimeError, TransitionError, SystemExit) as exc:
+        except (ValueError, KeyError, OSError, RuntimeError, TransitionError, SystemExit, sqlite3.Error) as exc:
             ok, outcome = False, str(exc)
         results.append({"position": position, "mission": str(mission["id"]), "name": str(mission["name"]), "ok": ok, "outcome": outcome})
     return results
@@ -468,6 +541,9 @@ def format_results(action: str, group_id: str, results: list[dict[str, Any]]) ->
     short = fmt.short_id(group_id)
     failed = [r for r in results if not r["ok"]]
     title = {"start": "started", "stop": "stopped", "cancel": "cancelled", "delete": "deleted"}[action]
+    stopping = any(r["outcome"] == "stopping" for r in results)
+    if stopping and not failed:
+        title = "stopping"
     lines = [f"Group {short}: {len(results) - len(failed)} of {len(results)} {title}" if failed else f"Group {short}: {title}"]
     for item in results:
         head = f"  {item['position']}  {fmt.short_id(item['mission'])}  {fmt._clip(item['name'], 16)}"
@@ -478,6 +554,12 @@ def format_results(action: str, group_id: str, results: list[dict[str, Any]]) ->
             lines.append(_wrap(fmt.printable(item["outcome"]), "     "))
     if action == "start":
         lines.append(f"Next  llm-bridge group status {short}")
+    elif stopping:
+        with _bridge().open_store(readonly=True) as store:
+            statuses = [str(store.get_mission(r["mission"])["status"]) for r in results]
+        lines.append(f"Next  {_wait_stopped(short, statuses)}")
+    elif action == "delete" and any(r["outcome"] == "still running" for r in failed):
+        lines.append(f"Next  llm-bridge group stop {short}")
     elif action == "delete" and failed:
         lines.append(f"Next  after what is named above is done: llm-bridge group delete {short}")
     elif failed:
@@ -519,6 +601,8 @@ def run_group(args: argparse.Namespace) -> int:
 
         try:
             value = create(args)
+        except KeyboardInterrupt:
+            return int(bridge._fail("interrupted · nothing was created", "failed", 130, as_json))
         except GithubError as exc:
             if not str(exc).startswith("cannot read issue"):
                 raise
@@ -534,9 +618,8 @@ def run_group(args: argparse.Namespace) -> int:
         _print(_public(value), as_json, format_status(value))
         return 0
     if action == "start":
-        with bridge.open_store(readonly=True) as store:
-            created = len(store_ops.members(store.db, group["id"]))
-        if created < group["expected"]:
+        created = len(member_ids(group["id"]))
+        if _incomplete(group, created):
             return int(bridge._fail(
                 f"group {short} is incomplete: {created} of {group['expected']} created; delete it and create it again: llm-bridge group delete {short}",
                 "group-incomplete", 4, as_json))
@@ -544,8 +627,11 @@ def run_group(args: argparse.Namespace) -> int:
         return 2
     results = _apply(action, group)
     if action == "delete":
-        with bridge.open_store() as store:
-            if not store_ops.members(store.db, group["id"]):
+        from .bridge_delete import sweep_interrupted
+
+        sweep_interrupted()
+        if not results:  # otherwise deleting the last member removes the group
+            with bridge.open_store() as store:
                 store_ops.remove_group(store, group["id"])
     ok = all(item["ok"] for item in results)
     _print({"schema_version": 1, "group": {"id": group["id"], "name": group["name"]}, "ok": ok, "results": results},

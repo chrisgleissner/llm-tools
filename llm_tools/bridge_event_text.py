@@ -844,6 +844,11 @@ def _h_setup_finished(ctx: _EventContext) -> str:
     return "Worktree setup finished"
 
 
+@_humanizer(EventKind.MISSION_SETUP_CHANGED)
+def _h_mission_setup_changed(ctx: _EventContext) -> str:
+    return "Setup command changed"
+
+
 @_humanizer(EventKind.SETUP_FAILED)
 def _h_setup_failed(ctx: _EventContext) -> str:
     outcome = ctx.data.get("outcome")

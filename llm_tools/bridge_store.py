@@ -2569,7 +2569,8 @@ class BridgeStore:
                 self.set_mission_status(mission_id, "PAUSED")
         return self.get_mission(mission_id)
 
-    def set_mission_config_values(self, mission_id: str, values: dict[str, Any], *, event_kind: str) -> dict[str, Any]:
+    def set_mission_config_values(self, mission_id: str, values: dict[str, Any], *, event_kind: str,
+                                  event_data: dict[str, Any] | None = None) -> dict[str, Any]:
         """Atomically persist a related set of controller configuration values."""
         if not values or any(not key or key in {"id", "cwd", "objective"} for key in values):
             raise ValueError("invalid mutable mission config values")
@@ -2583,7 +2584,7 @@ class BridgeStore:
                     "UPDATE missions SET config_json=?,updated_at=? WHERE id=?",
                     (self._json(config), utc_now(), mission_id),
                 )
-                self._event(mission_id, event_kind, {"values": changed})
+                self._event(mission_id, event_kind, event_data or {"values": changed})
         return self.get_mission(mission_id)
 
     def record_pruned_operation_log(self, mission_id: str, path: str, *, size_bytes: int, sha256: str) -> int:
