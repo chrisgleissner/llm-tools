@@ -182,7 +182,7 @@ function signInView(root: HTMLElement, opts: LoginOpts): void {
   const tick = (): void => {
     const left = Math.ceil((blockedUntil - Date.now()) / 1000);
     if (left <= 0) {
-      window.clearInterval(timer);
+      clearInterval(timer);
       error.textContent = "";
       error.setAttribute("role", "alert");
       submit.disabled = false;
@@ -257,8 +257,8 @@ function signInView(root: HTMLElement, opts: LoginOpts): void {
         announcedAt = 0;
         error.setAttribute("role", "status");
         tick();
-        window.clearInterval(timer);
-        timer = window.setInterval(tick, 1000);
+        clearInterval(timer);
+        timer = setInterval(tick, 1000);
         announce("Sign-in is temporarily blocked.", "error");
         return;
       }
