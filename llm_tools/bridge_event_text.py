@@ -383,7 +383,7 @@ def _h_task_committed(ctx: _EventContext) -> str:
 
 @_humanizer(EventKind.TASK_COMMIT_FAILED)
 def _h_task_commit_failed(ctx: _EventContext) -> str:
-    return _with_reason(f"{ctx.task} commit failed · mission held", ctx.data, 160)
+    return _with_reason(f"{ctx.task} " + ("not committed" if ctx.data.get("held") is False else "commit failed · mission held"), ctx.data, 160)
 
 
 @_humanizer(EventKind.TASK_PUSHED)

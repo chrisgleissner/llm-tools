@@ -308,13 +308,14 @@ def _hold_text(budget: dict[str, Any], mission_id: str) -> tuple[str, str]:
 def budget_lines(snapshot: dict[str, Any], mission_id: str) -> list[str]:
     """Status lines for commit/push policy, budget usage and a Bridge hold; empty when none applies."""
     from .bridge_budget import summary
-    from .bridge_publish import policy_of
+    from .bridge_publish import policy_of, uncommitted_text
 
     mission = snapshot.get("mission") or {}
     policy = policy_of(mission.get("config"))
     lines: list[str] = []
-    if policy["commit"] != "none":
-        lines.append(f"Commit      {policy['commit']} · push {policy['push']}")
+    uncommitted = uncommitted_text(mission.get("config"))
+    if policy["commit"] != "none" or uncommitted:
+        lines.append(f"Commit      {policy['commit']} · push {policy['push']}" + (f" · {printable(uncommitted)}" if uncommitted else ""))
     budget = snapshot.get("budget")
     if isinstance(budget, dict):
         if budget.get("limits"):

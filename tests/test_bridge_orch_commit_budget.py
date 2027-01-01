@@ -19,12 +19,13 @@ from typing import Any
 
 import pytest
 
-from llm_tools import bridge_budget, bridge_isolation, bridge_publish, bridge_runtime
+from llm_tools import bridge_budget, bridge_isolation, bridge_publish, bridge_runtime, bridge_wait
 from llm_tools.bridge import main
 from llm_tools.bridge_commands import CommandFailure, CommandRequest, dispatch, execute
+from llm_tools.bridge_event_text import _humanize_event
 from llm_tools.bridge_refresh import CapacityRefreshWorker
 from llm_tools.bridge_runtime import BridgeMissionHooks, run_configured_verifier
-from llm_tools.bridge_store import BridgeStore
+from llm_tools.bridge_store import BridgeStore, store_path
 from tests.conftest import wait_for
 
 PASSING = {"argv": [sys.executable, "-c", "import json; print(json.dumps({'passed': True, 'summary': 'all checks passed'}))"], "timeout_seconds": 20}
@@ -228,6 +229,31 @@ def test_commit_failure_holds_the_mission_with_an_event(tmp_path, repo) -> None:
         assert mission["config"]["pending_publish"] == {"task_id": task_id, "stage": "commit"}
         assert "blocked by hook" in _kinds(store, mission_id, "task-commit-failed")[0]["data"]["reason"]
         assert store.get_task(task_id)["status"] == "COMPLETED"  # the verified result is kept
+
+
+def test_a_failed_commit_that_bridge_made_by_default_does_not_hold_the_mission(tmp_path, repo, state, capsys) -> None:
+    hook = _break_commits(repo)
+    with BridgeStore(store_path()) as store:
+        mission_id, (first, second) = _mission(store, repo, {"commit": "per-task", "commit_by_default": True}, tasks=2)
+        _verify(store, mission_id, first, tmp_path, edit=("c.txt", "c\n"))
+        mission = store.get_mission(mission_id)
+        assert mission["status"] == "RUNNING" and not mission["config"].get("hold_reason") and not mission["config"].get("pending_publish")
+        assert (_wt(store, mission_id) / "c.txt").exists() and store.get_task(first)["status"] == "COMPLETED"
+        (failed,) = _kinds(store, mission_id, "task-commit-failed")
+        text = str(_humanize_event(failed)[0])
+        assert "not committed" in text and "blocked by hook" in text and "held" not in text
+    assert main(["status", "--mission", mission_id]) == 0
+    assert "not committed: git commit failed: blocked by hook · the work is in the worktree" in capsys.readouterr().out
+    with BridgeStore(store_path()) as store:
+        store.set_mission_status(mission_id, "CANCELLED")
+    assert "not committed: git commit failed: blocked by hook" in str(bridge_wait.observe(mission_id).next_step)
+
+    hook.unlink()
+    with BridgeStore(store_path()) as store:
+        store.db.execute("UPDATE missions SET status='RUNNING' WHERE id=?", (mission_id,))
+        _verify(store, mission_id, second, tmp_path, edit=("d.txt", "d\n"))
+        assert git(_wt(store, mission_id), "show", "--name-only", "--format=", "HEAD").split() == ["c.txt", "d.txt"]
+        assert not store.get_mission(mission_id)["config"]["uncommitted_reason"]
 
 
 def test_a_mission_that_is_not_isolated_never_commits(tmp_path, repo) -> None:

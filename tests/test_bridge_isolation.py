@@ -396,6 +396,29 @@ def test_a_running_mission_is_not_told_to_commit_in_the_provider_worktree(repo, 
     (["--verifier", "true"], None),
 ])
 def test_an_isolated_mission_with_a_verifier_commits_per_task_by_default(repo, state, capsys, options, commit) -> None:
+    for name in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(repo), "config", name, "a@example.invalid"], check=True)
     mission = _create(capsys, repo, *options)
     with BridgeStore(_path(), readonly=True) as store:
-        assert store.get_mission(mission["id"])["config"].get("commit") == commit
+        config = store.get_mission(mission["id"])["config"]
+        assert config.get("commit") == commit and bool(config.get("commit_by_default")) is (commit == "per-task")
+
+
+@pytest.mark.parametrize("options", [[], ["--commit", "per-task"]])
+def test_without_a_git_identity_the_default_is_no_commit_and_says_why(repo, state, capsys, monkeypatch, options) -> None:
+    for name in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", name], check=False)
+    subprocess.run(["git", "-C", str(repo), "config", "user.useConfigOnly", "true"], check=True)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    assert main(["mission", "create", "--prompt", "work", "--cwd", str(repo), "--isolate", "worktree", "--verifier", "true", "--json", *options]) == 0
+    created = capsys.readouterr()
+    config = json.loads(created.out)["mission"]["config"]
+    if options:  # asked for: Bridge tries, and holds the mission when it fails
+        assert config["commit"] == "per-task" and "note: Bridge will not commit" not in created.err
+        return
+    assert "commit" not in config
+    notes = [line for line in created.err.splitlines() if "will not commit" in line]
+    assert len(notes) == 1 and "git has no user.name and user.email here" in notes[0]
+    assert main(["status", "--mission", json.loads(created.out)["mission"]["id"]]) == 0
+    assert "Commit      none · push never · not committed: git has no user.name and user.email here" in capsys.readouterr().out

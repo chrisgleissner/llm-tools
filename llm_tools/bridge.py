@@ -396,6 +396,7 @@ def _resolve_parsed_mission(args: argparse.Namespace, *, optional: bool = False,
                 prefer_station=getattr(args, "command", "") in {"attach", "detach"},
                 reopen_completed=getattr(args, "command", "") == "task" and getattr(args, "task_action", "") == "add",
                 station_command=getattr(args, "command", "") in {"attach", "detach", "finish", "station"},
+                deleting=getattr(args, "command", "") == "mission" and getattr(args, "mission_action", "") == "delete",
             )
             setattr(args, attribute, resolved)
     except MissionNotFound:
@@ -1651,7 +1652,14 @@ def _orchestration_config(args: argparse.Namespace, config: dict[str, Any] | Non
     commit, push = getattr(args, "commit", None), getattr(args, "push", None)
     out: dict[str, Any] = {}
     if commit is None and getattr(args, "isolate", "none") == "worktree" and (config.get("verifier") or {}).get("argv"):
-        commit = "per-task"  # otherwise the work stays uncommitted in the worktree and merging the branch brings nothing
+        # Otherwise the work stays uncommitted in the worktree and merging the branch brings nothing.
+        missing = bridge_publish.missing_identity(args.cwd) if push is None else ""
+        if missing:
+            out["uncommitted_reason"] = missing
+            print(f"note: Bridge will not commit the tasks of this mission: {missing}. Set them, then use: llm-bridge mission set --commit per-task", file=sys.stderr)
+        else:
+            commit = "per-task"
+            out["commit_by_default"] = push is None
     if commit is not None or push is not None:
         out["commit"], out["push"] = bridge_publish.validate_policy(commit, push)
     if getattr(args, "push_default_branch", False):
@@ -1974,7 +1982,7 @@ def validated_orchestration_patch(mission_id: str, params: dict[str, Any]) -> tu
         commit, push = bridge_publish.validate_policy(
             params["commit"] if params.get("commit") is not None else config.get("commit"),
             params["push"] if params.get("push") is not None else config.get("push"))
-        policy = {"commit": commit, "push": push}
+        policy = {"commit": commit, "push": push, "commit_by_default": False, "uncommitted_reason": None}
         if commit != "none" or push != "never":
             _publish_requirements(row.get("isolation") == "worktree", bool((config.get("verifier") or {}).get("argv")))
     budget: dict[str, Any] | None = None
