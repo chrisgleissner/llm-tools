@@ -713,7 +713,10 @@ def _parse_arguments(arguments: list[str]) -> argparse.Namespace:
         if parsed.template is not None:
             parsed.explicit_options = explicit_options(arguments)  # only a template needs to know what was typed
         if parsed.template is None and parsed.issue is None and parsed.prompt is None and parsed.prompt_file is None:
-            _build_parser().error("one of the arguments --file/--prompt-file --prompt is required")
+            parser = _build_parser()
+            # No parse ran on this parser: give it the command line, so --json decides the form of the error.
+            setattr(type(parser), "_arguments", list(arguments))
+            parser.error("one of the arguments --file/--prompt-file --prompt is required")
     return parsed
 
 
