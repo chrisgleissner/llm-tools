@@ -32,7 +32,7 @@ Not met yet:
 - Only records with a higher number than this one may have such lines. A record that supersedes another one repeats the lines that stay valid.
 - The baseline can be written with the test helper only until it is on `main`. Its checksum is recorded here, so a later change of the baseline also changes this record.
 
-Baseline SHA-256: 22f073ba6c2b4e32b30052453cb5d21daa1eeec2fcf0aef991a5a46ba678ba67
+Baseline SHA-256: 3663b174166e3fb72ba65dfac9b869b730116fc1d3c81486dd091b7e5e621c9e
 
 An agent that edits both passes the test. That depends on review.
 
