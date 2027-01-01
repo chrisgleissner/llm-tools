@@ -80,9 +80,9 @@ function sessions(signOut: () => void): HTMLElement {
       const result = await api.get<{ sessions: Session[] }>("/api/v1/auth/sessions");
       rows.replaceChildren(...result.sessions.map((session) => {
         const revoke = async (): Promise<void> => {
+          if (session.current) return signOut();
           try {
             await api.del(`/api/v1/auth/sessions/${encodeURIComponent(session.id)}`);
-            if (session.current) return signOut();
             status.textContent = "Session signed out.";
             await refresh();
           } catch (err) {
