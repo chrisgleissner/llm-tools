@@ -27,7 +27,7 @@ Code that decides about readiness and rotation works with capacity kinds, not wi
 Not met yet:
 
 - Most reader code for Codex, Claude Code and Copilot is still in `llm_tools/common.py`; their adapter modules call it.
-- These modules still contain rules for single provider names: `bridge_agents.py`, `bridge_budget.py`, `bridge_doctor.py`, `bridge_launcher.py`, `bridge_limit_watch.py`, `bridge_runtime.py`, `bridge_sessions.py`, `bridge_usage.py`, `ralph_robin.py`, `scheduler.py` and `terminal.py`.
+- These modules still contain rules for single provider names: `bridge_agents.py`, `bridge_budget.py`, `bridge_doctor.py`, `bridge_glyphs.py`, `bridge_launcher.py`, `bridge_limit_watch.py`, `bridge_runtime.py`, `bridge_sessions.py`, `bridge_skill.py`, `bridge_usage.py`, `ralph_robin.py`, `scheduler.py` and `terminal.py`.
 - "Adding a provider" in `AGENTS.md` still tells the author to add launch commands in the scheduler, not a registry record.
 
 ## How it is checked
