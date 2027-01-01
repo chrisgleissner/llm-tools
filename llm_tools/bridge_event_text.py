@@ -396,28 +396,28 @@ def _h_push_failed(ctx: _EventContext) -> str:
     return _with_reason("Push refused · mission held" if ctx.data.get("refused") else "Push failed · mission held", ctx.data, 160)
 
 
-@_humanizer(EventKind.PR_CREATED)
+@_humanizer(EventKind.PULL_REQUEST_CREATED)
 def _h_pr_created(ctx: _EventContext) -> str:
     if not ctx.data:
         return _kind_in_words(ctx.kind)
     return ("Pull request found" if ctx.data.get("existing") else "Pull request created") + f" · {_text(ctx.data.get('url') or '', 100)}"
 
 
-@_humanizer(EventKind.PR_UPDATED)
+@_humanizer(EventKind.PULL_REQUEST_UPDATED)
 def _h_pr_updated(ctx: _EventContext) -> str:
     if not ctx.data:
         return _kind_in_words(ctx.kind)
     return "Pull request record saved"
 
 
-@_humanizer(EventKind.PR_FAILED)
+@_humanizer(EventKind.PULL_REQUEST_FAILED)
 def _h_pr_failed(ctx: _EventContext) -> str:
     if not ctx.data:
         return _kind_in_words(ctx.kind)
     return _with_reason("Pull request failed · mission held", ctx.data, 160)
 
 
-@_humanizer(EventKind.PR_CHECKED)
+@_humanizer(EventKind.PULL_REQUEST_CHECKED)
 def _h_pr_checked(ctx: _EventContext) -> str:
     if not ctx.data:
         return _kind_in_words(ctx.kind)
@@ -425,35 +425,35 @@ def _h_pr_checked(ctx: _EventContext) -> str:
     return f"Pull request checked · {_text(data.get('state') or '?', 10)} · {data.get('failed', 0)} failed, {data.get('pending', 0)} pending"
 
 
-@_humanizer(EventKind.PR_CHECK_FAILED)
+@_humanizer(EventKind.PULL_REQUEST_CHECK_FAILED)
 def _h_pr_check_failed(ctx: _EventContext) -> str:
     if not ctx.data:
         return _kind_in_words(ctx.kind)
     return _with_reason("Pull request could not be read", ctx.data, 160)
 
 
-@_humanizer(EventKind.PR_FEEDBACK_TASK)
+@_humanizer(EventKind.PULL_REQUEST_FEEDBACK_TASK)
 def _h_pr_feedback_task(ctx: _EventContext) -> str:
     if not ctx.data:
         return _kind_in_words(ctx.kind)
     return f"Feedback round {ctx.data.get('round', '?')} of {ctx.data.get('limit', '?')} · {_text(ctx.data.get('title') or '', 80)}"
 
 
-@_humanizer(EventKind.PR_FEEDBACK_IGNORED)
+@_humanizer(EventKind.PULL_REQUEST_FEEDBACK_IGNORED)
 def _h_pr_feedback_ignored(ctx: _EventContext) -> str:
     if not ctx.data:
         return _kind_in_words(ctx.kind)
     return f"Ignored {ctx.data.get('count', 0)} review comments from bots or authors who are not an owner, member or collaborator"
 
 
-@_humanizer(EventKind.PR_CLOSED)
+@_humanizer(EventKind.PULL_REQUEST_CLOSED)
 def _h_pr_closed(ctx: _EventContext) -> str:
     if not ctx.data:
         return _kind_in_words(ctx.kind)
     return f"Pull request {_text(str(ctx.data.get('state') or 'closed').lower(), 10)} · watching ended"
 
 
-@_humanizer(EventKind.PR_FOREIGN_HEAD)
+@_humanizer(EventKind.PULL_REQUEST_FOREIGN_HEAD)
 def _h_pr_foreign_head(ctx: _EventContext) -> str:
     if not ctx.data:
         return _kind_in_words(ctx.kind)
