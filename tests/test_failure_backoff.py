@@ -146,3 +146,31 @@ def test_base_zero_disables_the_delay(monkeypatch: pytest.MonkeyPatch, tmp_path:
     sim.main("claude", "--max-iterations", "0", "--max-duration", "0")
     assert len(sim.launches) == 3
     assert sim.times() == [0, 60, 120]  # the unchanged flat poll-interval wait, no exponential delay
+
+
+def test_a_backoff_that_ends_during_the_selection_leads_to_a_new_selection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    sim = _Sim(monkeypatch, tmp_path, lambda provider, n: 1 if n == 1 else 0)
+
+    def slow_select(cfg: Any, logs: Any, current_index: int, skipped: set[str]) -> dict[str, Any]:
+        selection = sim.select(cfg, logs, current_index, skipped)
+        if selection["index"] == -1:
+            sim.clock += 30  # reading the usage takes until the backoff of 30 s has ended
+        return selection
+
+    monkeypatch.setattr(ralph_robin, "select_provider", slow_select)
+    assert sim.main("claude", "--max-iterations", "1", "--max-duration", "0") == 0
+    assert sim.times() == [0, 30]  # not 90, which adds the generic wait of 60 s
+
+
+def test_a_backoff_that_ends_before_the_wait_is_chosen_leads_to_a_new_selection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    sim = _Sim(monkeypatch, tmp_path, lambda provider, n: 1 if n == 1 else 0)
+    record_failure = common.FailureBackoff.record_failure
+
+    def slow_record(self: common.FailureBackoff, key: str, now: int) -> int:
+        delay = record_failure(self, key, now)
+        sim.clock += delay
+        return delay
+
+    monkeypatch.setattr(common.FailureBackoff, "record_failure", slow_record)
+    assert sim.main("claude", "--max-iterations", "1", "--max-duration", "0") == 0
+    assert sim.times() == [0, 30]

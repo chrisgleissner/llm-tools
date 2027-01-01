@@ -20,6 +20,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, watch, OwnedSemaphorePermit, Semaphore};
@@ -62,6 +63,8 @@ pub struct AppState {
     pub dummy_hash: String,
     pub cursor_key: String,
     pub argon_slots: Semaphore,
+    /// Password hashes computed for requests so far. Tests check with it that every refused sign-in costs the same.
+    pub argon_runs: AtomicU64,
     /// Permits for request bodies larger than [`BIG_BODY_BYTES`] (see [`read_body`]).
     pub big_bodies: Arc<Semaphore>,
     pub shutdown: watch::Receiver<bool>,
@@ -689,11 +692,13 @@ impl FromRequestParts<St> for Remote {
 
 async fn hash_blocking(st: &AppState, password: String) -> String {
     let _slot = st.argon_slots.acquire().await.expect("semaphore open");
+    st.argon_runs.fetch_add(1, Ordering::Relaxed);
     tokio::task::spawn_blocking(move || auth::hash_password(&password)).await.expect("hash task")
 }
 
 async fn verify_blocking(st: &AppState, password: String, phc: String) -> bool {
     let _slot = st.argon_slots.acquire().await.expect("semaphore open");
+    st.argon_runs.fetch_add(1, Ordering::Relaxed);
     tokio::task::spawn_blocking(move || auth::verify_password(&password, &phc))
         .await
         .expect("verify task")

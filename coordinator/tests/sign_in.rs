@@ -479,28 +479,6 @@ async fn a_spent_global_budget_does_not_block_ending_or_securing_a_session() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_wrong_recovery_code_costs_the_same_whether_or_not_the_password_is_right() {
-    let env = boot().await;
-    let api = env.admin().await;
-    enable_totp(&api).await;
-    let timed = |password: &'static str| {
-        let env = &env;
-        async move {
-            let api = env.api();
-            let body = json!({"username": "admin", "password": password, "recovery_code": "AAAA-AAAA-AAAA-AAAA"});
-            let start = std::time::Instant::now();
-            assert_eq!(api.send(api.bare(Method::POST, "/api/v1/auth/login").json(&body)).await.0, 401);
-            start.elapsed()
-        }
-    };
-    let right = timed(PASSWORD).await;
-    let wrong = timed("not the password at all").await;
-    // Ten recovery codes to check against one password: without the equal work the ratio is about 0.1.
-    assert!(wrong * 2 > right, "wrong password {wrong:?}, right password {right:?}");
-    env.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn the_api_description_offers_no_token_where_tokens_are_refused() {
     let env = boot().await;
     let (_, doc) = env.api().get("/api/v1/openapi.json").await;
@@ -575,20 +553,20 @@ async fn a_recovery_code_has_80_bits_and_costs_no_password_hashing() {
     let stored = db.recovery_code_hashes(&principal).unwrap();
     assert!(stored.iter().all(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())), "{stored:?}");
 
-    let timed = |body: Value| {
-        let env = &env;
-        async move {
-            let api = env.api();
-            let start = std::time::Instant::now();
-            assert_eq!(api.send(api.bare(Method::POST, "/api/v1/auth/login").json(&body)).await.0, 401);
-            start.elapsed()
-        }
-    };
-    // One password check, and then the same with a recovery code for each way of being refused.
-    let one = timed(json!({"username": "admin", "password": "not the password at all"})).await;
-    for (user, password) in [("admin", "not the password at all"), ("nobody", PASSWORD), ("admin", PASSWORD)] {
-        let with_code = timed(json!({"username": user, "password": password, "recovery_code": "AAAA-AAAA-AAAA-AAAA-AAAA"})).await;
-        assert!(with_code < one * 3, "{user}: {with_code:?} against {one:?}");
+    // Every refused sign-in costs exactly one password hash, with or without a recovery code. Counted, not timed: a time depends on the load of the host.
+    let hashes = || env.srv.state.argon_runs.load(std::sync::atomic::Ordering::Relaxed);
+    let code = "AAAA-AAAA-AAAA-AAAA-AAAA";
+    let wrong = "not the password at all";
+    for body in [
+        json!({"username": "admin", "password": wrong}),
+        json!({"username": "admin", "password": wrong, "recovery_code": code}),
+        json!({"username": "nobody", "password": PASSWORD, "recovery_code": code}),
+        json!({"username": "admin", "password": PASSWORD, "recovery_code": code}),
+    ] {
+        let before = hashes();
+        let api = env.api();
+        assert_eq!(api.send(api.bare(Method::POST, "/api/v1/auth/login").json(&body)).await.0, 401, "{body}");
+        assert_eq!(hashes() - before, 1, "{body}");
     }
     env.stop().await;
 }

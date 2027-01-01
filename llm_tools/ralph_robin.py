@@ -2032,8 +2032,8 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
         known reset, means the failure was a rate limit: its backoff is cleared
         and the existing capacity wait applies.
         """
-        if not backoff.blocked(common.now_epoch()):
-            return False
+        if key not in backoff.not_before and not backoff.blocked(common.now_epoch()):
+            return False  # no delay applies; a delay that has already expired still counts as a failure backoff
         try:
             fresh = refresh_blocked_selection()
         except Exception:  # a failed re-read keeps the existing wait path
@@ -2140,6 +2140,9 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
         selected_provider = str(selection.get("provider", ""))
         if selected_index == -1 or not selected_provider:
             # Every provider is blocked. Do not stop: wait for one to free up.
+            if backed_off - backoff.blocked(common.now_epoch()):
+                skipped = set()  # a backoff ended while the selection ran: select again at once
+                continue
             release = backoff.earliest_release(backed_off, common.now_epoch())
             if release is not None:
                 # Failure backoff alone exhausts the rotation: wait for the
