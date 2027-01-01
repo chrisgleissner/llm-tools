@@ -397,6 +397,9 @@ def _resolve_parsed_mission(args: argparse.Namespace, *, optional: bool = False,
                 reopen_completed=getattr(args, "command", "") == "task" and getattr(args, "task_action", "") == "add",
                 station_command=getattr(args, "command", "") in {"attach", "detach", "finish", "station"},
                 deleting=getattr(args, "command", "") == "mission" and getattr(args, "mission_action", "") == "delete",
+                controlling=getattr(args, "command", "") in {"rotation", "stop", "cancel"},
+                starting=getattr(args, "command", "") == "start",
+                notify=lambda text: print(text, file=sys.stderr),
             )
             setattr(args, attribute, resolved)
     except MissionNotFound:

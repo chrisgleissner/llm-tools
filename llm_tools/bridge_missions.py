@@ -17,7 +17,7 @@ import socket
 import stat
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from .bridge_states import FINISHED_MISSION_STATUSES, LIVE_MISSION_STATUSES
 from .bridge_store import controller_running
@@ -135,6 +135,18 @@ def unfinished_in_folder(store: BridgeStore, cwd: str | Path) -> list[Any]:
     return order_missions([row for row in missions_in_folder(store, here) if row["status"] not in FINISHED_MISSION_STATUSES])
 
 
+def _only_active(pool: list[Any], *, running: bool) -> list[Any]:
+    """The one started mission of ``pool``, or ``pool``: missions that never started do not compete with it."""
+    active = [row for row in pool if row["status"] != "CREATED"]
+    return active if len(active) == 1 and (not running or active[0]["status"] == "RUNNING") else pool
+
+
+def _only_startable(candidates: list[Any]) -> list[Any]:
+    """The one mission of ``candidates`` that ``start`` can start, or all of them."""
+    startable = [row for row in candidates if row["status"] not in {"RUNNING", "STOPPING"} or not controller_running(str(row["id"]))]
+    return startable if len(startable) == 1 else candidates
+
+
 def resolve_mission_ref(
     store: BridgeStore,
     ref: str | None,
@@ -145,6 +157,9 @@ def resolve_mission_ref(
     reopen_completed: bool = False,
     station_command: bool = False,
     deleting: bool = False,
+    controlling: bool = False,
+    starting: bool = False,
+    notify: Callable[[str], None] | None = None,
 ) -> str:
     """Return the full mission ID for an ID, a unique ID prefix, a unique name (exact text), or the current folder.
 
@@ -161,6 +176,10 @@ def resolve_mission_ref(
     qualifies. ``station_command`` (attach, detach, finish, station) names a
     finished mission as having no station instead of suggesting follow-up work.
     ``deleting`` refuses a reused name, and a name that reads like an ID prefix.
+    Missions that never started do not compete with the only started one for a
+    ``read_only`` command, nor with the only running one for a ``controlling``
+    command (rotation, stop, cancel). ``starting`` takes the only mission that
+    can be started. ``notify`` is told about the missions that were passed over.
     """
     if ref:
         exact = store.mission_id_if_exists(ref)
@@ -186,11 +205,19 @@ def resolve_mission_ref(
     created_here = missions_in_folder(store, here, column="origin_cwd")
     candidates = list({row["id"]: row for row in (*in_folder, *created_here) if row["status"] not in FINISHED_MISSION_STATUSES}.values())
     live = [row for row in candidates if row["status"] in LIVE_MISSION_STATUSES]
-    pool = live or candidates
+    competing = candidates if starting else live or candidates
+    if starting:
+        pool = _only_startable(competing)
+    else:
+        pool = _only_active(competing, running=controlling) if read_only or controlling else competing
     if prefer_station and len(pool) > 1:
         with_station = [row for row in pool if station_live(str(row["id"]))]
         pool = with_station or pool
     if len(pool) == 1:
+        others = [row for row in competing if row["id"] != pool[0]["id"]]
+        if others and notify is not None:
+            names = ", ".join(f"{str(row['id'])[:8]} \"{str(row['name'])[:40]}\" ({str(row['status']).lower()})" for row in order_missions(others)[:5])
+            notify(f"using mission {str(pool[0]['id'])[:8]}; also in this folder: {names}{f' and {len(others) - 5} more' if len(others) > 5 else ''}")
         return str(pool[0]["id"])
     if not pool:
         finished = [row for row in in_folder or created_here if row["status"] in FINISHED_MISSION_STATUSES]

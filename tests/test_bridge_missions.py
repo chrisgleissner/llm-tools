@@ -126,6 +126,81 @@ def test_a_live_mission_beats_a_stopped_one_wherever_it_was_created_from(tmp_pat
             bridge_missions.resolve_mission_ref(store, None, cwd=repo)
 
 
+def _folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *statuses: str) -> list[str]:
+    """Missions with these statuses for the current folder; the first works in it, the others in their own worktrees."""
+    monkeypatch.setenv("LLM_BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.chdir(repo)
+    with BridgeStore(bridge.store_path()) as store:
+        ids = [str(store.create_mission("main", "objective", cwd=repo, initial_prompt="work")["id"])]
+        ids += [_isolated(store, f"tree {n}", repo, tmp_path / "trees" / str(n)) for n in range(1, len(statuses))]
+        for mission, status in zip(ids, statuses):
+            store.db.execute("UPDATE missions SET status=? WHERE id=?", (status, mission))
+    return ids
+
+
+READ_COMMANDS = [["status"], ["wait", "--for", "created", "--timeout", "0"], ["task", "list"], ["task", "show", "--task", "1"], ["rotation"]]
+
+
+@pytest.mark.parametrize("command", READ_COMMANDS)
+@pytest.mark.parametrize("active", ["RUNNING", "PAUSED"])
+def test_missions_that_never_started_do_not_hide_the_active_one_from_read_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str], active: str) -> None:
+    if command == ["rotation"] and active == "PAUSED":
+        pytest.skip("rotation needs a running mission")
+    ids = _folder(tmp_path, monkeypatch, active, "CREATED", "CREATED")
+    assert bridge.main([*command, "--json"]) in (0, 1, 124)  # 124: what wait waits for is not met
+    shown = capsys.readouterr()
+    assert shown.err.count("\n") == 1 and shown.err.startswith(f"using mission {ids[0][:8]}; also in this folder: ")
+    assert all(f'{other[:8]} "tree {n}" (created)' in shown.err for n, other in enumerate(ids[1:], 1))
+
+
+@pytest.mark.parametrize("statuses", [("RUNNING", "RUNNING", "CREATED"), ("RUNNING", "PAUSED"), ("CREATED", "CREATED")])
+def test_read_commands_refuse_when_no_mission_or_several_are_active(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, statuses: tuple[str, ...]) -> None:
+    _folder(tmp_path, monkeypatch, *statuses)
+    for command in READ_COMMANDS:
+        assert bridge.main(command) == 3
+
+
+def test_stop_cancel_and_rotation_take_only_a_running_mission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    with BridgeStore(tmp_path / "bridge.sqlite3") as store:
+        plain = str(store.create_mission("plain", "objective", cwd=repo)["id"])
+        other = _isolated(store, "two", repo, tmp_path / "trees" / "two")
+
+        def resolve(**flags: bool) -> str:
+            return bridge_missions.resolve_mission_ref(store, None, cwd=repo, **flags)
+
+        def status(mission: str, value: str) -> None:
+            store.db.execute("UPDATE missions SET status=? WHERE id=?", (value, mission))
+
+        status(other, "RUNNING")
+        assert resolve(controlling=True) == other == resolve(controlling=True, read_only=True)
+        with pytest.raises(bridge_missions.MissionAmbiguous):
+            resolve()  # every other command still asks
+        for first, second in (("CREATED", "PAUSED"), ("PAUSED", "RUNNING"), ("RUNNING", "RUNNING")):
+            status(plain, first)
+            status(other, second)
+            with pytest.raises(bridge_missions.MissionAmbiguous):
+                resolve(controlling=True)
+
+        # start takes the only mission that it can start
+        monkeypatch.setattr(bridge_missions, "controller_running", lambda mission: mission == other)
+        status(plain, "CREATED")
+        status(other, "RUNNING")
+        assert resolve(starting=True) == plain
+        for startable in ("PAUSED", "STOPPED", "CREATED"):
+            status(other, startable)
+            with pytest.raises(bridge_missions.MissionAmbiguous) as refused:
+                resolve(starting=True)
+            assert plain[:8] in str(refused.value) and other[:8] in str(refused.value)
+        monkeypatch.setattr(bridge_missions, "controller_running", lambda _mission: False)
+        status(plain, "CANCELLED")
+        status(other, "RUNNING")
+        assert resolve(starting=True) == other  # its controller is gone
+
+
 def test_a_reused_name_means_the_mission_that_is_not_finished(tmp_path: Path) -> None:
     with BridgeStore(tmp_path / "bridge.sqlite3") as store:
         done = str(store.create_mission("nightly", "objective", cwd=tmp_path)["id"])

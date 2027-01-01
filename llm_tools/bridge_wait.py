@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
@@ -175,7 +176,7 @@ def resolve_missions(refs: Sequence[str]) -> list[str]:
 
     with bridge.open_store(readonly=True) as store:
         if not refs:
-            return [resolve_mission_ref(store, None, read_only=True)]
+            return [resolve_mission_ref(store, None, read_only=True, notify=lambda text: print(text, file=sys.stderr))]
         return list(dict.fromkeys(resolve_mission_ref(store, ref, read_only=True) for ref in refs))
 
 
