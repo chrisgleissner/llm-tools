@@ -628,8 +628,11 @@ class WorkerSession:
 
     def __init__(self, config: WorkerConfig, *, open_store: Callable[[], BridgeStore], software_version: str,
                  save: Callable[[WorkerConfig], None] = _save, terminal_launcher: "TerminalLauncher | None" = None,
-                 audit: Callable[..., None] = audit, outcomes: OutcomeLedger | None = None) -> None:
+                 audit: Callable[..., None] = audit, outcomes: OutcomeLedger | None = None,
+                 open_writable_store: Callable[[], BridgeStore] | None = None) -> None:
         self.config = config
+        # The worker only reads the database, except when it records that a deletion was replicated.
+        self.open_writable_store = open_writable_store if open_writable_store is not None else open_store
         self.outcomes = outcomes if outcomes is not None else OutcomeLedger(worker_dir() / OUTCOMES_FILE)
         self.audit = audit
         self.open_store = open_store
@@ -1041,7 +1044,7 @@ class WorkerSession:
         fenced = self.pending_pongs.popleft() if self.pending_pongs else 0
         if fenced and self.inflight is not None and self.inflight.seq == fenced:
             if self.inflight.tombstones and not self.tombstones_unsupported:
-                with self.open_store() as store:
+                with self.open_writable_store() as store:
                     store.mark_tombstones_replicated(self.inflight.tombstones)
             self.cursor, self.inflight = self.inflight.through, None
 
@@ -1306,8 +1309,8 @@ def run(session: WorkerSession, connect: Connector, *, stop: threading.Event, lo
 
 def default_session(software_version: str, env: dict[str, str] | None = None) -> WorkerSession:
     config = load_config(env)
-    return WorkerSession(config, open_store=lambda: BridgeStore(store_path(env), readonly=True), software_version=software_version,  # every use reads
-                         save=lambda value: _save(value, env), terminal_launcher=TerminalLauncher(terminal_connector(env)))
+    return WorkerSession(config, open_store=lambda: BridgeStore(store_path(env), readonly=True), software_version=software_version,
+                         open_writable_store=lambda: BridgeStore(store_path(env)), save=lambda value: _save(value, env), terminal_launcher=TerminalLauncher(terminal_connector(env)))
 
 
 def terminal_connector(env: dict[str, str] | None = None) -> Callable[[WorkerConfig, str], Any]:

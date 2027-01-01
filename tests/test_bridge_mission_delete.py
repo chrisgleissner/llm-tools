@@ -9,6 +9,7 @@ import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -385,8 +386,12 @@ def test_a_live_mission_through_the_envelope_is_a_conflict(tmp_path, state, caps
 
 def _session(path: Path) -> worker.WorkerSession:
     config = worker.WorkerConfig("worker-id", "ws-1", "wss://coordinator.example", "t" * 40, True)
-    session = worker.WorkerSession(config, open_store=lambda: BridgeStore(path), software_version="9.9",
-                                   save=lambda value: None, audit=lambda *args, **kwargs: None)
+    # The session the worker service uses: it reads through a read-only store, so a write through that store fails here as it does in service.
+    with mock.patch.object(worker, "load_config", return_value=config):
+        session = worker.default_session("9.9")
+    session.save, session.audit = lambda value: None, lambda *args, **kwargs: None
+    with session.open_store() as store:
+        assert store.readonly and store.path == path
     session.clock = lambda: 1000.0
     welcome = Message("welcome", "coordinator", 1, {"generation": 1, "protocol_version": 1, "event_cursor": 0})
     assert session.handle(welcome) == []

@@ -40,7 +40,7 @@ Copy rules: no claim without a source in the code or docs, no social proof the
 project does not have, no exclamation marks, no emoji, and nothing a new user
 cannot observe. The first-run steps and timings must match `docs/llm-bridge/first-run.md`
 and `./llm-bridge help quickstart`. The install command pins a release tag
-(`@1.5.0`): publish the page only after that tag exists, or the install command
+(`@1.5.1`): publish the page only after that tag exists, or the install command
 fails. Key names and commands must match `./llm-bridge help keys`.
 
 Colours follow the semantic roles in `llm_tools/bridge_theme.py`. Keep the CSS
