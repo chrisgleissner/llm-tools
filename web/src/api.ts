@@ -107,7 +107,7 @@ export function onPasswordChangeRequired(fn: () => void): void {
   passwordChangeHandler = fn;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, quiet401 = false, extraHeaders: Record<string, string> = {}, verified = false): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, quiet401 = false, extraHeaders: Record<string, string> = {}, verified = false, refreshed = false): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json", ...extraHeaders };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET") headers["X-CSRF-Token"] = csrfToken;
@@ -129,9 +129,14 @@ async function request<T>(method: string, path: string, body?: unknown, quiet401
     const e = (json as { error?: { code?: string; message?: string } } | null)?.error;
     const ra = Number(res.headers.get("retry-after"));
     if (res.status === 403 && e?.code === "password-change-required") passwordChangeHandler();
+    // A renewed sign-in in another tab replaced the CSRF token: read it once and repeat the request.
+    if (res.status === 403 && e?.code === "bad-csrf" && !refreshed) {
+      await authState();
+      return request<T>(method, path, body, quiet401, extraHeaders, verified, true);
+    }
     // A sensitive action after more than ten minutes: verify again, then repeat the request once.
     if (res.status === 403 && (e?.code === "step-up-required" || e?.code === "passkey-step-up-required") && !verified && (await (await import("./step-up")).stepUp(e.code !== "step-up-required"))) {
-      return request<T>(method, path, body, quiet401, extraHeaders, true);
+      return request<T>(method, path, body, quiet401, extraHeaders, true, refreshed);
     }
     throw new ApiError(res.status, e?.code ?? "http", e?.message ?? `Request failed (${res.status}).`, Number.isFinite(ra) && ra > 0 ? ra : null);
   }
@@ -218,7 +223,7 @@ export const setup = (setup_token: string, username: string, password: string) =
   request<{ username: string }>("POST", "/api/v1/auth/setup", { setup_token, username, password }, true);
 
 export const logout = () => request<unknown>("POST", "/api/v1/auth/logout", {}, true);
-export const changePassword = (current: string, next: string) => request<unknown>("POST", "/api/v1/auth/password", { current, new: next });
+export const changePassword = (current: string, next: string, code: string, keep_api_tokens: boolean) => request<unknown>("POST", "/api/v1/auth/password", { current, new: next, keep_api_tokens, ...factor(code) });
 
 /** Request ids this browser generated. A stream event that carries one of them is the echo of the operator's own action and must not be toasted a second time. */
 export const ownRequests = new Set<string>();

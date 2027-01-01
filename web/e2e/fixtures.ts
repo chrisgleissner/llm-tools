@@ -184,7 +184,6 @@ export async function setupWithPasskey(page: Page, coord: Coordinator): Promise<
   const dialog = page.getByRole("dialog", { name: "Add a passkey" });
   await dialog.getByLabel("Passkey name").fill("Test passkey");
   await dialog.getByRole("button", { name: "Continue" }).click();
-  await verifyIdentity(page);
   await expect(page.getByRole("list", { name: "Registered passkeys" })).toContainText("Test passkey");
   return origin;
 }
@@ -196,7 +195,7 @@ export async function verifyWithPasskey(page: Page): Promise<void> {
   await expect(dialog).toHaveCount(0);
 }
 
-/** Answer the "Verify it is you" dialog that the first sensitive action after signing in opens. */
+/** Answer the "Verify it is you" dialog of a sensitive action more than ten minutes after signing in. */
 export async function verifyIdentity(page: Page, password = PASSWORD): Promise<void> {
   const dialog = page.getByRole("dialog", { name: "Verify it is you" });
   await dialog.getByLabel("Password", { exact: true }).fill(password);

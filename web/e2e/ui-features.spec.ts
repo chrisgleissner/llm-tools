@@ -34,6 +34,12 @@ test.describe("workers page", () => {
     await dialog.getByRole("button", { name: "Add worker" }).click();
     await expect(dialog.locator("#worker-name-error")).toContainText("lowercase letters");
     await dialog.getByLabel("Worker name").fill("build-1");
+    // The sign-in is recent; answer the first attempt as the coordinator does ten minutes later.
+    await page.route(
+      "**/api/v1/workers",
+      (route) => route.fulfill({ status: 403, json: { error: { code: "step-up-required", message: "verify your credentials again" } } }),
+      { times: 1 },
+    );
     await dialog.getByRole("button", { name: "Add worker" }).click();
     await expect(page.getByRole("dialog", { name: "Verify it is you" })).toBeVisible();
     await expectAccessible(page, "verify identity dialog");

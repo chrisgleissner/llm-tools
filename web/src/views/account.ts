@@ -147,7 +147,7 @@ function tokenManagement(): HTMLElement {
   };
   const create = button("Create token", () => createTokenDialog(showSecret), { kind: "primary", icon: "plus" });
   void refresh();
-  return block("api-tokens-title", hc("div", "block-head", h("h2", { id: "api-tokens-title" }, "API tokens"), create), hc("p", "muted", "Use tokens for scripts and tools. Grant only the permissions they need."), rows, status);
+  return block("api-tokens-title", hc("div", "block-head", h("h2", { id: "api-tokens-title" }, "API tokens"), create), hc("p", "muted", "Use tokens for scripts and tools. Grant only the permissions they need."), hint("Creating one here needs a passkey. Without one, run `bridge-coordinator token create NAME` on the host."), rows, status);
 }
 
 function passkeyReenrollment(): HTMLElement {
@@ -173,7 +173,7 @@ function passkeyReenrollment(): HTMLElement {
     try {
       const result = await api.post<{ origin: string }>("/api/v1/auth/passkeys/re-enroll", { current_password: current.input.value, new_origin: location.origin, confirm: confirm.checked });
       current.input.value = "";
-      status.textContent = `Passkeys were removed. Register a new passkey for ${result.origin}.`;
+      status.textContent = `Register a new passkey for ${result.origin} now; it takes the place of the old ones.`;
     } catch (error) {
       status.textContent = apiMsg(error, "Could not reset passkeys.");
     } finally {

@@ -1,5 +1,6 @@
 // First-run registration, sign-in, sessions and the account menu (AUTH-002, AUTH-005, AUTH-006, WEB-003, WEB-009).
-import { expect, expectAccessible, loginViaUi, navTo, PASSWORD, setupViaUi, signOutViaUi, test, verifyIdentity, setupWithPasskey, verifyWithPasskey } from "./fixtures";
+import type { Page } from "@playwright/test";
+import { expect, expectAccessible, loginViaUi, navTo, PASSWORD, setupViaUi, signOutViaUi, test, setupWithPasskey, verifyWithPasskey, type Coordinator } from "./fixtures";
 import { createHmac } from "node:crypto";
 
 /** The RFC 6238 code of a Base32 secret, `offset` seconds from now. */
@@ -11,6 +12,33 @@ function totp(secret: string, offset: number): string {
   const mac = createHmac("sha1", key).update(counter).digest();
   const at = mac[mac.length - 1]! & 0x0f;
   return String((mac.readUInt32BE(at) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+interface TokenRequest { name: string; scopes: string[]; allowed_cidrs: string[]; allowed_workers: string[] }
+
+/**
+ * The Account page, ready to create a token. Chromium registers a virtual passkey and the coordinator creates
+ * the token. The other browsers have no virtual authenticator: there the request is answered with a token made
+ * on the host, so the form, the secret dialog, the list and revoking are still exercised.
+ */
+async function tokenAccount(page: Page, coord: Coordinator, browserName: string): Promise<{ passkey: boolean; sent: TokenRequest[]; approve: () => Promise<void> }> {
+  const sent: TokenRequest[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/tokens") sent.push(request.postDataJSON() as TokenRequest);
+  });
+  if (browserName === "chromium") {
+    await setupWithPasskey(page, coord);
+    return { passkey: true, sent, approve: () => verifyWithPasskey(page) };
+  }
+  await setupViaUi(page, coord);
+  await page.route("**/api/v1/tokens", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { name, scopes } = route.request().postDataJSON() as TokenRequest;
+    const out = coord.cli("token", "create", name, ...scopes.flatMap((scope) => ["--scope", scope]));
+    await route.fulfill({ status: 201, json: { token: { name }, secret: /lbr_pat_\w+/.exec(out)?.[0] } });
+  });
+  await page.goto("/account");
+  return { passkey: false, sent, approve: async () => {} };
 }
 
 test.describe("first-run registration", () => {
@@ -150,20 +178,29 @@ test.describe("sign-in", () => {
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, origin: body.new_origin, registration_required: true }) });
     });
     await page.getByRole("button", { name: "Reset passkeys for this address" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Passkeys were removed" })).toContainText("Register a new passkey");
+    await expect(page.getByRole("status").filter({ hasText: "Register a new passkey" })).toContainText("takes the place of the old ones");
   });
 
   test("creating a token produces a dismissible security banner", async ({ page, coord, browserName }) => {
-    test.skip(browserName !== "chromium", "token creation needs a passkey; the virtual authenticator is a Chromium DevTools feature");
-    await setupWithPasskey(page, coord);
+    // The notice is written by the coordinator's own token route, which only a passkey reaches.
+    if (browserName !== "chromium") {
+      let notices = [{ id: "n1", category: "api_token_created", created_at: 0 }];
+      await page.route("**/api/v1/security/notifications", (route) => route.fulfill({ json: { notifications: notices } }));
+      await page.route("**/api/v1/security/notifications/*", (route) => {
+        notices = [];
+        return route.fulfill({ json: { ok: true } });
+      });
+    }
+    const account = await tokenAccount(page, coord, browserName);
     await page.getByRole("button", { name: "Create token" }).click();
     const form = page.getByRole("dialog", { name: "Create an API token" });
     await form.getByLabel("Token name").fill("banner-test");
     await form.getByLabel("Allowed client networks (optional)").fill("192.0.2.0/24");
     await form.getByRole("button", { name: "Create token" }).click();
-    await verifyWithPasskey(page);
+    await account.approve();
     await page.getByRole("dialog", { name: "Token created" }).getByRole("button", { name: "Done" }).click();
-    await expect(page.getByRole("list", { name: "API tokens" })).toContainText("Networks 192.0.2.0/24");
+    expect(account.sent.at(-1)?.allowed_cidrs).toEqual(["192.0.2.0/24"]);
+    await expect(page.getByRole("list", { name: "API tokens" })).toContainText(account.passkey ? "Networks 192.0.2.0/24" : "banner-test");
     // The notices are behind a header button with their count (no banner above the page: a late notice would move the content).
     await page.getByRole("button", { name: /^Security notifications, \d+$/ }).click();
     const banner = page.getByRole("region", { name: "Security notifications" });
@@ -376,6 +413,27 @@ test.describe("account menu and password change", () => {
     await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
   });
 
+  test("a tab keeps working after another tab renewed the sign-in", async ({ page, coord, context }) => {
+    await setupViaUi(page, coord);
+    coord.cli("token", "create", "two-tabs");
+    await page.goto("/account");
+    await expect(page.getByRole("list", { name: "API tokens" })).toContainText("two-tabs");
+    const other = await context.newPage();
+    await other.goto("/account");
+    await other.evaluate(async (password) => {
+      const state = (await fetch("/api/v1/auth/state").then((r) => r.json())) as { csrf_token: string };
+      const response = await fetch("/api/v1/auth/step-up", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrf_token },
+        body: JSON.stringify({ password }),
+      });
+      if (!response.ok) throw new Error(`step-up failed: ${response.status}`);
+    }, PASSWORD);
+    await page.getByRole("button", { name: "Actions for token two-tabs" }).click();
+    await page.getByRole("menuitem", { name: "Revoke token" }).click();
+    await expect(page.getByRole("list", { name: "API tokens" })).not.toContainText("two-tabs");
+  });
+
   test("password change checks the current password and the new password rules inline, then signs out", async ({ page, coord }) => {
     await setupViaUi(page, coord);
     await navTo(page, "Account");
@@ -396,8 +454,7 @@ test.describe("account menu and password change", () => {
   });
 
   test("API tokens can be scoped, shown once, listed and revoked from account settings", async ({ page, coord, browserName }) => {
-    test.skip(browserName !== "chromium", "token creation needs a passkey; the virtual authenticator is a Chromium DevTools feature");
-    await setupWithPasskey(page, coord);
+    const account = await tokenAccount(page, coord, browserName);
     await expect(page.getByRole("heading", { name: "API tokens" })).toBeVisible();
     // Creating a token happens in a dialog that ends in the one-time secret.
     await page.getByRole("button", { name: "Create token" }).click();
@@ -406,7 +463,7 @@ test.describe("account menu and password change", () => {
     await form.getByLabel("read", { exact: true }).uncheck();
     await form.getByLabel("operate", { exact: true }).check();
     await form.getByRole("button", { name: "Create token" }).click();
-    await verifyWithPasskey(page);
+    await account.approve();
     const shown = page.getByRole("dialog", { name: "Token created" });
     const secret = shown.locator(".token-secret code");
     await expect(secret).toContainText(/^.{30,}$/);
@@ -425,8 +482,7 @@ test.describe("account menu and password change", () => {
   });
 
   test("API tokens can be restricted to selected workers", async ({ page, coord, browserName }) => {
-    test.skip(browserName !== "chromium", "token creation needs a passkey; the virtual authenticator is a Chromium DevTools feature");
-    await setupWithPasskey(page, coord);
+    const account = await tokenAccount(page, coord, browserName);
     coord.cli("worker", "add", "token-worker-a");
     coord.cli("worker", "add", "token-worker-b");
     await page.getByRole("button", { name: "Create token" }).click();
@@ -436,8 +492,10 @@ test.describe("account menu and password change", () => {
     await workers.selectOption("token-worker-a");
     await form.getByLabel("Token name").fill("worker-limited-key");
     await form.getByRole("button", { name: "Create token" }).click();
-    await verifyWithPasskey(page);
+    await account.approve();
     await page.getByRole("dialog", { name: "Token created" }).getByRole("button", { name: "Done" }).click();
+    expect(account.sent.at(-1)?.allowed_workers).toEqual(["token-worker-a"]);
+    if (!account.passkey) return;
     await expect(page.getByRole("list", { name: "API tokens" })).toContainText("Workers token-worker-a");
     await expect(page.getByRole("list", { name: "API tokens" })).not.toContainText("Workers token-worker-b");
   });
