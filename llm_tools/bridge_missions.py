@@ -12,6 +12,7 @@ database reads go through named ``BridgeStore`` methods (``mission_id_if_exists`
 from __future__ import annotations
 
 import os
+import re
 import socket
 import stat
 from datetime import datetime, timezone
@@ -143,14 +144,14 @@ def resolve_mission_ref(
     prefer_station: bool = False,
     reopen_completed: bool = False,
     station_command: bool = False,
+    deleting: bool = False,
 ) -> str:
     """Return the full mission ID for an ID, a unique ID prefix, a unique name (exact text), or the current folder.
 
     With no ``ref`` the single unfinished mission whose folder equals or
     contains the current directory is used. A live mission (created, running,
     paused or stopping) wins over stopped or failed ones in the same folder.
-    A mission in its own worktree is also found from the folder it was created
-    from, when no mission that works in this folder itself qualifies.
+    A mission in its own worktree counts for the folder it was created from, too.
     ``prefer_station`` narrows several matches to the ones with a running
     station (attach and detach). ``read_only`` lets a folder whose only
     missions are finished resolve to the finished one, so ``status`` and
@@ -159,15 +160,20 @@ def resolve_mission_ref(
     because a new task reopens a completed mission; a cancelled one never
     qualifies. ``station_command`` (attach, detach, finish, station) names a
     finished mission as having no station instead of suggesting follow-up work.
+    ``deleting`` refuses a reused name, and a name that reads like an ID prefix.
     """
     if ref:
         exact = store.mission_id_if_exists(ref)
         if exact is not None:
             return exact
         named = store.missions_named(ref)
+        if not deleting:
+            named = [row for row in named if row["status"] not in FINISHED_MISSION_STATUSES] or named  # a reused name means the open mission
         if len(ref) < MIN_MISSION_PREFIX and not named:
             raise ValueError(f"mission ID prefix {ref!r} is too short, and no mission has this name (use at least {MIN_MISSION_PREFIX} characters); run llm-bridge mission list")
         rows = store.missions_with_id_prefix(ref) if len(ref) >= MIN_MISSION_PREFIX else []
+        if deleting and named and not rows and re.fullmatch(r"[0-9a-f]+", ref):
+            raise MissionNotFound(f"no mission ID begins with {ref!r}; a mission has this name, pass its ID to delete it:\n{mission_choices(named)}")
         known = {str(row["id"]) for row in rows}
         rows = [*rows, *(row for row in named if str(row["id"]) not in known)]
         if not rows:
@@ -178,9 +184,7 @@ def resolve_mission_ref(
     here = Path(cwd if cwd is not None else Path.cwd()).expanduser().resolve()
     in_folder = missions_in_folder(store, here)
     created_here = missions_in_folder(store, here, column="origin_cwd")
-    if not any(row["status"] not in FINISHED_MISSION_STATUSES for row in in_folder) and (not in_folder or any(row["status"] not in FINISHED_MISSION_STATUSES for row in created_here)):
-        in_folder = created_here
-    candidates = [row for row in in_folder if row["status"] not in FINISHED_MISSION_STATUSES]
+    candidates = list({row["id"]: row for row in (*in_folder, *created_here) if row["status"] not in FINISHED_MISSION_STATUSES}.values())
     live = [row for row in candidates if row["status"] in LIVE_MISSION_STATUSES]
     pool = live or candidates
     if prefer_station and len(pool) > 1:
@@ -189,7 +193,7 @@ def resolve_mission_ref(
     if len(pool) == 1:
         return str(pool[0]["id"])
     if not pool:
-        finished = [row for row in in_folder if row["status"] in FINISHED_MISSION_STATUSES]
+        finished = [row for row in in_folder or created_here if row["status"] in FINISHED_MISSION_STATUSES]
         if read_only and len(finished) == 1:
             return str(finished[0]["id"])
         if read_only and finished:

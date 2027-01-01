@@ -94,12 +94,58 @@ def test_folder_inference_finds_an_isolated_mission_from_the_folder_it_was_creat
             resolve(store, None, cwd=repo)
         assert first[:8] in str(refused.value) and second[:8] in str(refused.value)
         plain = str(store.create_mission("plain", "objective", cwd=repo)["id"])
-        assert resolve(store, None, cwd=repo) == plain  # it works in the folder itself
-        store.set_mission_status(plain, "CANCELLED")
         store.set_mission_status(second, "CANCELLED")
+        with pytest.raises(bridge_missions.MissionAmbiguous) as refused:
+            resolve(store, None, cwd=repo)
+        assert first[:8] in str(refused.value) and plain[:8] in str(refused.value)
+        store.set_mission_status(plain, "CANCELLED")
         assert resolve(store, None, cwd=repo) == first
         store.set_mission_status(first, "CANCELLED")
         assert resolve(store, None, cwd=repo, read_only=True) == plain
+
+
+@pytest.mark.parametrize("old", ["STOPPED", "FAILED"])
+@pytest.mark.parametrize("live", ["RUNNING", "PAUSED", "CREATED"])
+def test_a_live_mission_beats_a_stopped_one_wherever_it_was_created_from(tmp_path: Path, old: str, live: str) -> None:
+    repo = tmp_path / "home" / "repo"
+    repo.mkdir(parents=True)
+    with BridgeStore(tmp_path / "bridge.sqlite3") as store:
+        def status(mission: str, value: str) -> None:
+            store.db.execute("UPDATE missions SET status=? WHERE id=?", (value, mission))
+
+        parent = str(store.create_mission("old", "objective", cwd=tmp_path / "home")["id"])  # a folder above counts as well
+        isolated = _isolated(store, "new", repo, tmp_path / "trees" / "new")
+        status(parent, old)
+        status(isolated, live)
+        assert bridge_missions.resolve_mission_ref(store, None, cwd=repo) == isolated
+        status(parent, live)
+        status(isolated, old)
+        assert bridge_missions.resolve_mission_ref(store, None, cwd=repo) == parent
+        status(isolated, live)
+        with pytest.raises(bridge_missions.MissionAmbiguous):
+            bridge_missions.resolve_mission_ref(store, None, cwd=repo)
+
+
+def test_a_reused_name_means_the_mission_that_is_not_finished(tmp_path: Path) -> None:
+    with BridgeStore(tmp_path / "bridge.sqlite3") as store:
+        done = str(store.create_mission("nightly", "objective", cwd=tmp_path)["id"])
+        store.set_mission_status(done, "CANCELLED")
+        assert bridge_missions.resolve_mission_ref(store, "nightly") == done
+        current = str(store.create_mission("nightly", "objective", cwd=tmp_path)["id"])
+        assert bridge_missions.resolve_mission_ref(store, "nightly") == current
+        with pytest.raises(bridge_missions.MissionAmbiguous):
+            bridge_missions.resolve_mission_ref(store, "nightly", deleting=True)
+
+
+def test_delete_does_not_take_a_name_that_reads_like_the_id_of_a_deleted_mission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("LLM_BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    with BridgeStore(tmp_path / "state" / "bridge.sqlite3") as store:
+        named = str(store.create_mission("abcdef", "objective", cwd=tmp_path)["id"])
+        store.set_mission_status(named, "CANCELLED")
+        assert bridge_missions.resolve_mission_ref(store, "abcdef") == named
+    assert bridge.main(["mission", "delete", "--mission", "abcdef", "--yes"]) != 0
+    assert named[:8] in capsys.readouterr().err
+    assert bridge.main(["mission", "delete", "--mission", named, "--yes"]) == 0
 
 
 def test_wait_without_a_mission_uses_the_folder_like_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
