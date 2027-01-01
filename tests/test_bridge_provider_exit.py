@@ -137,6 +137,8 @@ def test_with_no_other_provider_the_reset_is_waited_for(world) -> None:
 def test_a_crash_is_retried_and_each_wait_is_an_event_and_visible(world, capsys) -> None:
     world.provider("claude", 'echo "the usage limit reached handler has a bug"\nexit 1')
     world.provider("codex", "echo done")
+    (world.tmp_path / "other").mkdir()
+    world.store.create_mission("other", "o", cwd=world.tmp_path / "other", initial_prompt="o", config={})  # its task takes the first internal ID
     mission_id, hooks = world.mission("claude,codex")
     seen: list[dict[str, Any]] = []
     outputs: list[str] = []
@@ -154,6 +156,9 @@ def test_a_crash_is_retried_and_each_wait_is_an_event_and_visible(world, capsys)
     assert world.launched() == ["claude"] * 4 + ["codex"]
     waits = _events(world, mission_id, "provider-retry-wait")
     assert [(e["data"]["delay_seconds"], e["data"]["exit_code"], e["data"]["provider"]) for e in waits] == [(60, 1, "claude"), (180, 1, "claude"), (600, 1, "claude")]
+    assert {e["task_ordinal"] for e in waits} == {1} and waits[0]["data"]["task_id"] != 1  # the operator sees the mission's own task number
+    assert " exited with status 1 on task 1 · " in _humanize_event(waits[0])[0]
+    assert {e.get("task_ordinal") for e in seen[1]["events"] if e["kind"] == "provider-retry-wait"} == {1}
     assert not _events(world, mission_id, "provider-usage-limit") and not routes.is_locally_blocked("claude")
     assert seen[0]["retry_wait"]["exit_code"] == 1 and seen[0]["retry_wait"]["provider"] == "claude"
     assert "claude exited with status 1 · next try in " in outputs[0]
@@ -484,3 +489,64 @@ def test_the_usage_decides_about_the_block(world, usage: dict[str, Any], stated:
     world.usage(claude=usage)
     limit = judge_usage_limit(SchedulerConfig(provider="claude"), UsageLimitNotice("claude", "x", None, None if stated is None else now + stated))
     assert (limit.usage, limit.blocked_until - now if limit.blocked_until else None) == expected
+
+
+def _as_member(world, mission_id: str, hooks: BridgeMissionHooks, providers: int) -> None:
+    from llm_tools.bridge_shared_capacity import failure_limits
+
+    world.store.create_group(group_id="g" * 32, name="g", at_once=3, expected=1, origin_cwd=str(world.tmp_path), origin_branch=None, created_at="2027-01-01T00:00:00+00:00")
+    with world.store._transaction():
+        world.store._join_group("g" * 32, mission_id, 1)
+    for name in ("BASE", "MAX"):
+        world.patch.delenv(f"LLM_TOOLS_FAILURE_BACKOFF_{name}", raising=False)
+    hooks.max_provider_failures, hooks.hard_fail_limit = failure_limits(world.store, mission_id, providers)
+
+
+def _stop_when_the_operator_is_needed(world, mission_id: str, hooks: BridgeMissionHooks) -> list[dict[str, Any]]:
+    needed: list[dict[str, Any]] = []
+    real = hooks.before_iteration
+
+    def look() -> Any:
+        if world.store.db.execute("SELECT status FROM tasks WHERE mission_id=?", (mission_id,)).fetchone()[0] in {"BLOCKED", "FAILED"}:
+            needed.append(status_snapshot(mission_id)["needs_you"])
+            world.store.set_mission_status(mission_id, "STOPPING")
+        return real()
+
+    world.patch.setattr(hooks, "before_iteration", look)
+    return needed
+
+
+def test_a_group_member_gets_through_an_outage_of_130_seconds(world) -> None:
+    tries = _simulated_clock(world)
+    start = common.now_epoch()
+    world.provider("claude", f'echo $LLM_USAGE_NOW_EPOCH >> {world.tmp_path / "times"}\n[ $LLM_USAGE_NOW_EPOCH -ge {start + 130} ] && exit 0\necho "API Error: 529 Overloaded"\nexit 1')
+    mission_id, hooks = world.mission("claude")
+    _as_member(world, mission_id, hooks, 1)
+    needed = _stop_when_the_operator_is_needed(world, mission_id, hooks)
+    assert world.run("claude", hooks) == 0 and not needed
+    assert tries() == [0, 30, 90, 210]
+    assert world.store.db.execute("SELECT status FROM tasks WHERE mission_id=?", (mission_id,)).fetchone()[0] in {"VERIFYING", "COMPLETED"}
+
+
+@pytest.mark.parametrize("providers", ["claude", "claude,codex"])
+def test_a_permanent_failure_of_a_group_member_ends_for_the_operator_after_the_time_a_single_mission_tries(world, providers: str) -> None:
+    tries = _simulated_clock(world)
+    for name in ("claude", "codex"):
+        world.provider(name, f'echo $LLM_USAGE_NOW_EPOCH >> {world.tmp_path / "times"}\necho "API Error: 529 Overloaded"\nexit 1')
+    mission_id, hooks = world.mission(providers)
+    count = len(providers.split(","))
+    _as_member(world, mission_id, hooks, count)
+    needed = _stop_when_the_operator_is_needed(world, mission_id, hooks)
+    world.run(providers, hooks)
+    assert needed and needed[0]["kind"] == "failed"
+    retries = sum(int(delay) for delay in scheduler.SchedulerConfig.retry_delays.split(","))
+    assert tries()[-1] >= retries == 840
+    assert sorted(set(tries())) == [0, 30, 90, 210, 450, 930] and len(tries()) == 5 * count + 1
+
+
+def test_the_failure_limits_of_a_single_mission_stay(world) -> None:
+    from llm_tools.bridge_shared_capacity import failure_limits
+
+    mission_id, _hooks = world.mission("claude")
+    assert failure_limits(world.store, mission_id, 1) == (2, 0)
+    assert failure_limits(world.store, mission_id, 3) == (6, 0)

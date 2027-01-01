@@ -9,7 +9,7 @@ from collections import OrderedDict
 from datetime import datetime
 from typing import Any, cast
 
-from . import local_blocks
+from . import bridge_group_store, local_blocks
 from .bridge_format import countdown, needs_attention, plain_capacity_reason, retry_text
 from .bridge_store import BridgeStore
 from .bridge_events import recent_hidden_kinds
@@ -359,15 +359,20 @@ def waiting_message(waiting: dict[str, Any], now: float, *, console: bool = Fals
 
 
 def _attach_task_ordinals(store: BridgeStore, records: list[dict[str, Any]]) -> None:
-    """Add ``task_ordinal`` (the per-mission task number) next to each record's global ``task_id``."""
-    ids = sorted({int(record["task_id"]) for record in records if record.get("task_id") is not None})
-    if not ids:
+    """Add ``task_ordinal`` (the per-mission task number) next to each record's global ``task_id``, which a runtime event has in its data."""
+    named = []
+    for record in records:
+        data = record.get("data")
+        task_id = record["task_id"] if record.get("task_id") is not None else data.get("task_id") if isinstance(data, dict) else None
+        if isinstance(task_id, int):
+            named.append((record, task_id))
+    if not named:
         return
+    ids = sorted({task_id for _record, task_id in named})
     marks = ",".join("?" for _ in ids)
     ordinals = {int(row[0]): int(row[1]) for row in store.db.execute(f"SELECT id,ordinal FROM tasks WHERE id IN ({marks})", ids)}
-    for record in records:
-        if record.get("task_id") is not None:
-            record["task_ordinal"] = ordinals.get(int(record["task_id"]))
+    for record, task_id in named:
+        record["task_ordinal"] = ordinals.get(task_id)
 
 
 def project_snapshot(
@@ -652,6 +657,10 @@ def _project_snapshot(
     rotations = mission["config"].get("routes") or mission["config"].get("providers") or ""
     rotation_count = len([item for item in str(rotations).split(",") if item.strip()])
     configured_failure_budget = max(2, rotation_count * 2) if rotation_count else None
+    if rotation_count and bridge_group_store.is_member(store.db, str(mission["id"])):
+        from .bridge_shared_capacity import failure_limits  # loads the scheduler
+
+        configured_failure_budget = failure_limits(store, str(mission["id"]), rotation_count)[0]
     handoff_budget = (latest_handoff or {}).get("data", {}).get("max_failures")
     failure_budget = handoff_budget if isinstance(handoff_budget, int) else configured_failure_budget
     controller_data = (latest_controller or {}).get("data", {})

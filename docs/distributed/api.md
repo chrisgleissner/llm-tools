@@ -384,6 +384,7 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `--log-retained-runs` | `mission.create` body `log_retained_runs` (1 to 1000). |
 | `--setup` | Local only, like a verifier: remote mission creation returns `unsupported-remote-option`, and no MCP tool accepts it. |
 | `--setup-timeout` | Local only, with `--setup`. |
+| `--unblock` | Local only, with `rotation`: the block is stored on the machine that runs the provider. |
 | `--group` | `wait` only; exclusion, as `wait` is. |
 | `--at-once` | `group create` only; exclusion, as `group` is. |
 | `--approve-verifier` | `group merge` only; exclusion, as `group` is. |

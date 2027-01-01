@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from llm_tools import bridge, bridge_github, bridge_group_store, bridge_isolation
+from llm_tools import bridge, bridge_github, bridge_group_store, bridge_groups, bridge_isolation
 from llm_tools.bridge import main
 from llm_tools.bridge_store import SCHEMA_VERSION, BridgeStore, MissionLock, default_state_dir, store_path
 
@@ -142,8 +142,16 @@ def test_issue_list_names_each_mission_after_its_issue(world, capsys, monkeypatc
     code, out, err = _run(capsys, "group", "create", "--issue", "12,13,14", "--verifier", "true")
     assert code == 0, err
     assert "3 missions · 3 at once" in out and "Next  llm-bridge group start " in out
+    assert "Bridge commits each task on its mission's own branch" in " ".join(out.split()) and max(map(len, out.splitlines())) <= 80
     code, out, _ = _run(capsys, "group", "status")
     assert "not started" in out and "Issue 12" in out and max(map(len, out.splitlines())) <= 80
+
+
+def test_group_create_help_says_that_it_commits(capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(["group", "create", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    assert "a group always commits per task" in text and "none (default)" not in text
 
 
 def _issue(ref, cwd, explicit_repo=None):
@@ -261,12 +269,12 @@ import os, sys, time
 from pathlib import Path
 from llm_tools import bridge_group_store
 from llm_tools.bridge_store import BridgeStore, store_path
-real = bridge_group_store.take_place
+real = BridgeStore._take_group_place
 def slow(*args):
     answer = real(*args)
     time.sleep(0.2)  # widens the window between counting and writing
     return answer
-bridge_group_store.take_place = slow
+BridgeStore._take_group_place = slow
 with BridgeStore(store_path()) as store:
     print("ready", flush=True)
     while not Path(sys.argv[2]).exists():
@@ -334,7 +342,7 @@ def test_t6_blocked_failed_and_paused_members_use_no_place(world, capsys) -> Non
         assert store.begin_operation(c_task, iteration=1, station="codex")
 
 
-def test_t18_the_schema_version_is_unchanged_and_the_tables_are_created_by_the_first_group(world, capsys) -> None:
+def test_t18_the_schema_version_is_unchanged_and_the_tables_are_part_of_it(world, capsys) -> None:
     code, _out, err = _run(capsys, "mission", "create", "--prompt", "x")
     assert code == 0, err
     def facts():
@@ -344,7 +352,7 @@ def test_t18_the_schema_version_is_unchanged_and_the_tables_are_created_by_the_f
         finally:
             db.close()
     version, tables = facts()
-    assert version == SCHEMA_VERSION == 11 and "mission_groups" not in tables
+    assert version == SCHEMA_VERSION == 11 and {"mission_groups", "mission_group_members"} <= tables
     _create(world, capsys)
     version, tables = facts()
     assert version == 11 and {"mission_groups", "mission_group_members"} <= tables
@@ -487,6 +495,56 @@ def test_deleting_the_last_member_removes_the_group_and_cancel_skips_finished(wo
     for member in value["members"]:
         assert _run(capsys, "mission", "delete", member["mission"], "--yes")[0] == 0
     assert _run(capsys, "group", "status", group_id)[0] == 3
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_delete_after_cancel_waits_for_the_controller_to_end(world, capsys, monkeypatch, ends) -> None:
+    value = _create(world, capsys, plan="## alpha\na\n## beta\nb\n")
+    group_id = value["group"]["id"]
+    assert _run(capsys, "group", "cancel", group_id, "--yes")[0] == 0
+    asked: list[str] = []
+
+    def running(mission_id: str) -> bool:
+        asked.append(mission_id)
+        return not ends or len(asked) < 3
+
+    monkeypatch.setattr(bridge_groups, "controller_running", running)
+    if not ends:
+        monkeypatch.setattr(bridge_groups, "_EXIT_WAIT_SECONDS", 0)
+    code, out, err = _run(capsys, "group", "delete", group_id, "--yes")
+    if ends:
+        assert code == 0 and len(asked) >= 3, out + err
+    else:
+        text = " ".join(out.split())
+        assert code == 4 and "it is cancelled, but its controller has not ended yet" in text and f"llm-bridge group delete {group_id[:8]}" in text
+        assert "still running" not in text and "group stop" not in text
+
+
+def _no_identity(world, monkeypatch) -> None:
+    for name in ("user.name", "user.email"):
+        _git(world.repo, "config", "--unset", name)
+    _git(world.repo, "config", "user.useConfigOnly", "true")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+
+_IDENTITY_COMMANDS = ('git config --global user.name "Your Name"', "git config --global user.email you@example.com")
+
+
+def test_create_without_a_git_identity_is_refused_and_leaves_nothing(world, capsys, monkeypatch) -> None:
+    _no_identity(world, monkeypatch)
+    code, _out, err = _run(capsys, "group", "create", "--file", str(world.plan), "--verifier", "true")
+    assert code == 4 and all(command in err for command in _IDENTITY_COMMANDS)
+    _nothing_remains(world)
+
+
+def test_start_without_a_git_identity_starts_no_member(world, capsys, monkeypatch) -> None:
+    value = _create(world, capsys)
+    _no_identity(world, monkeypatch)
+    code, _out, err = _run(capsys, "group", "start", value["group"]["id"])
+    assert code == 4 and all(command in err for command in _IDENTITY_COMMANDS) and _active() == []
+    with BridgeStore(store_path()) as store:
+        assert {store.get_mission(member["mission"])["status"] for member in value["members"]} == {"CREATED"}
 
 
 def test_a_managed_provider_may_read_group_status_only(world, capsys, monkeypatch) -> None:

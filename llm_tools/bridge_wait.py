@@ -23,7 +23,6 @@ from .bridge_missions import resolve_mission_ref
 from .bridge_redraw import StoreChangeProbe, probe_interval
 from .bridge_states import FINISHED_MISSION_STATUSES, MISSION_STATES
 from .bridge_store import store_path
-from .bridge_publish import uncommitted_text
 from .bridge_wording import controller_hint, finished_next
 
 NEEDS_YOU = "needs-you"
@@ -90,10 +89,12 @@ def observe(mission_id: str) -> Observation:
         next_step: str | None = str(attention["message"])
     else:
         short = bridge_format.short_id(mission_id)
-        next_step = finished_next(status, "cli", short) or controller_hint(status, "cli", short)
-        uncommitted = uncommitted_text(mission.get("config"))
-        if uncommitted and status in FINISHED_MISSION_STATUSES:
-            next_step = f"{uncommitted} · {next_step}"
+        bring_in = ""
+        if status in FINISHED_MISSION_STATUSES and mission.get("isolation") == "worktree":
+            from . import bridge_isolation
+
+            bring_in = bridge_isolation.bring_in(mission)
+        next_step = finished_next(status, "cli", short, bring_in) or controller_hint(status, "cli", short)
     dead = attention is not None and attention.get("kind") == "controller"
     return Observation(mission_id, str(mission.get("name") or ""), status, attention is not None, next_step, dead)
 

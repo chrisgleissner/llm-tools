@@ -1,13 +1,14 @@
 // PRD-017 (command palette reaches every page, mission, worker and action), PRD-018 (two more notification triggers) and
 // PRD-021 (a plain message on a browser that lacks what the console needs). Runs on every project, WebKit included.
 import { expect, test } from "./fixtures";
-import { MISSIONS, mockApp } from "./mock";
+import { changeWorker, listsShown, MISSIONS, mockApp } from "./mock";
 
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 const IN = { auth: "in" } as const;
 
 async function openPalette(page: import("@playwright/test").Page): Promise<import("@playwright/test").Locator> {
   await expect(page.locator("#conn")).toContainText("Live");
+  await listsShown(page);
   await page.keyboard.press(`${mod}+k`);
   const dialog = page.getByRole("dialog", { name: "Command palette" });
   await expect(dialog.getByRole("combobox")).toBeFocused();
@@ -15,7 +16,10 @@ async function openPalette(page: import("@playwright/test").Page): Promise<impor
 }
 
 // The alerts chunk is loaded after the first paint; it takes the workers that are offline at that moment as already known. It fills the offer panel when it is there.
-const alertsReady = (page: import("@playwright/test").Page) => expect(page.locator(".notify-offer")).toBeAttached();
+const alertsReady = async (page: import("@playwright/test").Page) => {
+  await expect(page.locator(".notify-offer")).toBeAttached();
+  await listsShown(page);
+};
 
 test.describe("command palette", () => {
   const PAGES: Array<[string, RegExp]> = [
@@ -72,6 +76,18 @@ test.describe("command palette", () => {
     await expect(dialog2).toBeHidden();
   });
 
+  // A closed dialog stays in the document until its `close` event runs, which is a task later: a key pressed in between must still open the palette.
+  test("opens again when the shortcut follows Escape at once", async ({ page }) => {
+    await mockApp(page, IN);
+    await page.goto("/");
+    const dialog = await openPalette(page);
+    await page.evaluate((meta) => {
+      (document.getElementById("palette") as HTMLDialogElement).close(); // what Escape does
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: !meta, metaKey: meta, bubbles: true }));
+    }, mod === "Meta");
+    await expect(dialog.getByRole("combobox")).toBeFocused();
+  });
+
   test("offers the actions of the open mission page (Approve, Pause) and runs them", async ({ page }) => {
     const app = await mockApp(page, IN);
     await page.goto(`/missions/alpha/${MISSIONS[0]!.mission.id}`);
@@ -106,8 +122,7 @@ test.describe("notifications for a worker that is offline and a rate limit that 
     await expect(page.locator("#conn")).toContainText("Live");
     await page.clock.runFor(2000);
     await alertsReady(page);
-    app.setWorker("alpha", { state: "offline" });
-    app.emitStream({ type: "worker", worker: "alpha", state: "offline" });
+    await changeWorker(page, app, "alpha", { state: "offline" });
     await page.clock.runFor(3 * 60_000);
     await expect(toasts(page), "3 minutes: not yet").not.toContainText("offline for");
     await page.clock.runFor(3 * 60_000);
@@ -131,8 +146,7 @@ test.describe("notifications for a worker that is offline and a rate limit that 
     await expect(page.locator("#conn")).toContainText("Live");
     await page.clock.runFor(2000);
     await alertsReady(page);
-    app.setWorker("alpha", { state: "offline" });
-    app.emitStream({ type: "worker", worker: "alpha", state: "offline" });
+    await changeWorker(page, app, "alpha", { state: "offline" });
     await page.clock.runFor(10 * 60_000);
     await expect(toasts(page), "10 minutes with a 15 minute setting").not.toContainText("offline for");
     await page.clock.runFor(6 * 60_000);

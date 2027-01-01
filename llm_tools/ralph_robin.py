@@ -1759,6 +1759,9 @@ def suspend_block_reason(state: SuspendState) -> str:
         awake = monotonic() - state.last_resume_monotonic
         if awake < min_awake:
             return f"min-awake({int(awake)}s<{min_awake}s)"
+    machine = common.seconds_since_resume()  # the suspend may have been another controller's
+    if machine is not None and machine < min_awake:
+        return f"min-awake({machine}s<{min_awake}s)"
     return ""
 
 
@@ -1872,12 +1875,12 @@ def suspend_machine_until(
     def recheck_suspend_safety() -> str:
         if callable(suspend_allowed) and not suspend_allowed():
             return "Bridge suspend eligibility changed before sleep"
-        return ""
+        return suspend_block_reason(state)
 
     outcome = common.suspend_with_wake(
         target_epoch, who="ralph-robin", logs=logs, watchdog=cfg.watchdog,
         cycle_id=cycle_id, wake_arm=wake_arm,
-        pre_suspend_check=recheck_suspend_safety if callable(suspend_allowed) else None,
+        pre_suspend_check=recheck_suspend_safety,
         should_interrupt=should_interrupt if callable(should_interrupt) else None,
     )
     outcome_data = {
@@ -2119,6 +2122,15 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
             apply_handoff = getattr(bridge_hooks, "apply_handoff_preference", None)
             if callable(apply_handoff):
                 selection = apply_handoff(selection)
+            busy = getattr(bridge_hooks, "busy_providers", lambda _selection: set())(selection)
+            if busy:
+                rest = select_provider(cfg, logs, current_index, skipped | backed_off | busy)
+                if (rest.get("decision") or {}).get("usable") is not True:
+                    now = common.now_epoch()
+                    bridge_hooks.wait_for_busy_provider(selection, busy, min(soonest_wait_until(rest) or now + int(cfg.poll_interval), now + int(cfg.poll_interval)))
+                    skipped = set()
+                    continue
+                selection = rest
         common.log_event(logs, "selection", {**selection, "skipped": sorted(skipped)})
         if bridge_hooks is not None:
             observe_selection = getattr(bridge_hooks, "on_selection", None)
@@ -2321,7 +2333,7 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
         common.log_text(logs, f"scheduler hard failure for provider={selected_provider} exit={status} streak={hard_fail_streak}; re-evaluating rotation")
         common.log_event(logs, "provider_failed", {"provider": selected_provider, "index": selected_index, "exit_code": status, "streak": hard_fail_streak})
         status_line(f"{selected_provider} failed (exit {status}); re-evaluating rotation", level="error")
-        if hard_fail_streak >= HARD_FAIL_ABORT_STREAK:
+        if hard_fail_streak >= (getattr(bridge_hooks, "hard_fail_limit", 0) or HARD_FAIL_ABORT_STREAK):
             common.log_event(logs, "final", {"status": "failed", "exit_code": status, "reason": "hard-fail-streak", "streak": hard_fail_streak})
             status_line(f"{hard_fail_streak} provider failures in a row with no progress; stopping", level="error")
             if limit is not None:

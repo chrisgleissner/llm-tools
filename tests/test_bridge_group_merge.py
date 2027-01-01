@@ -175,6 +175,29 @@ def test_t15_sigkill_during_a_run_and_the_next_call_repeats_the_member(group, sl
     assert not Path(f"/proc/{child}/stat").exists() or Path(f"/proc/{child}/stat").read_text().split()[2] == "Z"
 
 
+def test_a_command_does_not_run_before_its_pid_is_saved(group) -> None:
+    group.make()
+    _finish(group, 0, a_txt="a")
+    script = f"""
+import os, signal, sys, time
+from llm_tools import bridge_group_merge as m
+from llm_tools.bridge import main
+real = m._save
+def save(group_id, state, **event):
+    if "process" in state:
+        time.sleep(0.5)
+        os.kill(os.getpid(), signal.SIGKILL)
+    real(group_id, state, **event)
+m._save = save
+main(["group", "merge", {group.id!r}])
+"""
+    done = subprocess.run([sys.executable, "-c", script], cwd=group.repo, env={**os.environ, "PYTHONPATH": str(ROOT)}, capture_output=True)
+    assert done.returncode == -signal.SIGKILL, done
+    time.sleep(0.5)
+    assert not (group.tmp / "runs").exists()
+    assert group.merge()[0] == 0 and (group.tmp / "runs").read_text().split() == ["run"]
+
+
 def test_sigkill_right_after_the_merge_and_before_the_state_is_saved(group) -> None:
     group.make()
     for index, name in enumerate("abc"):
@@ -185,9 +208,9 @@ import os, signal, sys
 from llm_tools import bridge_group_merge as m
 from llm_tools.bridge import main
 real = m._save
-def save(group_id, state):
+def save(group_id, state, **event):
     if {point!r} == "merged" and state.get("merged"): os.kill(os.getpid(), signal.SIGKILL)
-    real(group_id, state)
+    real(group_id, state, **event)
     if {point!r} == "verified" and state["verified"] != state["previous"]: os.kill(os.getpid(), signal.SIGKILL)
 m._save = save
 sys.exit(main(["group", "merge", {group.id!r}]))

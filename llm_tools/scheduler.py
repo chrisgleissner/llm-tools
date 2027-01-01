@@ -164,6 +164,8 @@ class SchedulerConfig:
     unavailable_wait_done: bool = field(default=False, repr=False, compare=False)
     # Set by ``submit_once`` under Ralph when the provider exited after printing a usage-limit notice.
     # Ralph then rotates instead of retrying the same provider.
+    # Set by Bridge for a member of a group: an exit with a 429 and no usage-limit notice is compared with the usage too.
+    bare_429_is_limit: bool = field(default=False, repr=False, compare=False)
     usage_limit: ReachedLimit | None = field(default=None, repr=False, compare=False)
     # Internal Bridge callback, called before each wait between two attempts:
     # (exit status, attempts so far, delay in seconds, epoch of the next attempt).
@@ -2052,9 +2054,10 @@ def record_limit_block(key: str, limit: ReachedLimit) -> None:
 
 def _record_usage_limit_exit(cfg: SchedulerConfig, logs: common.RunLogs, output: str) -> bool:
     """Record the usage limit a failed provider run ended with; False when its output holds no such notice."""
-    from .bridge_limit_notice import detect_limit_at_exit
+    from .bridge_limit_notice import bare_429_at_exit, detect_limit_at_exit
 
-    notice = detect_limit_at_exit(cfg.provider, common.strip_ansi(output), now=common.now_epoch())
+    text, now = common.strip_ansi(output), common.now_epoch()
+    notice = detect_limit_at_exit(cfg.provider, text, now=now) or (bare_429_at_exit(cfg.provider, text, now=now) if cfg.bare_429_is_limit else None)
     if notice is None:
         return False
     limit = cfg.usage_limit = judge_usage_limit(cfg, notice)

@@ -191,5 +191,16 @@ def detect_limit_at_exit(provider: str, output: str, *, now: float, tz: tzinfo |
     ``output`` is the cleaned log of the run. It also holds what the agent wrote about its work, so only the
     last few lines count, and the caller compares the notice with the provider's usage.
     """
-    lines = [line for line in output[-16384:].splitlines() if line.strip()][-EXIT_TAIL_LINES:]
-    return _detect(provider, [_ERROR_PREFIX.sub("", line) for line in lines], now, tz)
+    return _detect(provider, [_ERROR_PREFIX.sub("", line) for line in _last_lines(output)], now, tz)
+
+
+def _last_lines(output: str) -> list[str]:
+    return [line for line in output[-16384:].splitlines() if line.strip()][-EXIT_TAIL_LINES:]
+
+
+def bare_429_at_exit(provider: str, output: str, *, now: float) -> UsageLimitNotice | None:
+    """An HTTP 429 in the provider's own words just before it exited with a failure, as a notice for the same comparison."""
+    spec = bridge_providers.REGISTRY.get(provider)
+    pattern = spec.http_429_pattern if spec is not None else None
+    line = next((line for line in reversed(_last_lines(output)) if pattern.match(line)), None) if pattern is not None else None
+    return UsageLimitNotice(provider, line.strip()[:NOTICE_CHARS], *parse_reset(line, now)) if line is not None else None

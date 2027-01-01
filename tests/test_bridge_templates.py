@@ -230,7 +230,7 @@ def test_export_round_trips_config_and_task_graph(env, tmp_path, capsys) -> None
     assert _graph(first["id"])[-1][3] == [1]
 
 
-@pytest.mark.parametrize(("options", "expected"), [(["--commit", "none"], "none"), ([], None)])
+@pytest.mark.parametrize(("options", "expected"), [(["--commit", "none"], "none"), (["--commit", "per-task"], "per-task"), ([], None)])
 def test_export_keeps_the_commit_setting_that_was_chosen(env, tmp_path, capsys, options, expected) -> None:
     for command in (["init", "-q"], ["config", "user.name", "A"], ["config", "user.email", "a@example.invalid"], ["commit", "-q", "--allow-empty", "-m", "base"]):
         subprocess.run(["git", "-C", str(env), *command], check=True)
@@ -239,7 +239,7 @@ def test_export_keeps_the_commit_setting_that_was_chosen(env, tmp_path, capsys, 
     assert _run(capsys, "mission", "export", mission["id"], "--template", str(exported))[0] == 0
     assert tomllib.loads(exported.read_text(encoding="utf-8"))["policy"].get("commit") == expected
     again = _create(capsys, env, "--template", str(exported), "--new")["mission"]
-    assert again["config"]["commit"] == (expected or "per-task")
+    assert again["config"].get("commit") == expected
 
 
 def test_export_to_stdout_and_by_name(env, tmp_path, capsys) -> None:

@@ -173,3 +173,51 @@ def test_the_notice_of_a_provider_that_exited_is_recognized(provider: str, outpu
 def test_output_that_only_mentions_a_limit_is_not_a_notice_at_exit(output: str) -> None:
     assert detect_limit_at_exit("claude", output, now=NOW, tz=BERLIN) is None
     assert detect_limit_at_exit("codex", output, now=NOW, tz=BERLIN) is None
+
+
+@pytest.mark.parametrize(("provider", "line"), [
+    ("claude", 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}'),
+    ("claude", "API Error: Request rejected (429)"),
+    ("claude", "API Error: Request rejected (429) · this may be a temporary capacity issue"),
+    ("codex", "stream error: exceeded retry limit, last status: 429 Too Many Requests"),
+    ("codex", "ERROR: exceeded retry limit, last status: 429 Too Many Requests, request id: 1234"),
+    ("codex", "■ exceeded retry limit, last status: 429 Too Many Requests"),
+])
+def test_the_error_line_of_the_provider_itself_is_a_429(provider: str, line: str) -> None:
+    from llm_tools.bridge_limit_notice import bare_429_at_exit
+
+    found = bare_429_at_exit(provider, f"working\n{line}\n", now=0)
+    assert found is not None and found.provider == provider
+    for other in {"claude", "codex", "copilot", "kilo"} - {provider}:
+        assert bare_429_at_exit(other, line, now=0) is None
+
+
+@pytest.mark.parametrize("line", [
+    "FAILED tests/test_client.py::test_retry - AssertionError: HTTP 429 expected 200",
+    "HTTP 429 Too Many Requests",
+    "Error: 429",
+    "429 Too Many Requests",
+    "status: 429",
+    '{"type":"error","error":{"type":"rate_limit_error"}}',
+    '+    raise ApiError("API Error: Request rejected (429)")',
+    "+API Error: Request rejected (429)",
+    "-API Error: Request rejected (429)",
+    "> API Error: Request rejected (429)",
+    "    API Error: Request rejected (429)",
+    "`API Error: Request rejected (429)`",
+    '"API Error: Request rejected (429)"',
+    "| API Error: Request rejected (429) |",
+    "log/app.log:12:API Error: Request rejected (429)",
+    "2026-12-31T10:00:00Z worker API Error: Request rejected (429)",
+    "The run ended with API Error: Request rejected (429)",
+    "API Error: 429 is now handled in client.py",
+    "src/net.rs:8:stream error: exceeded retry limit, last status: 429 Too Many Requests",
+    "+stream error: exceeded retry limit, last status: 429 Too Many Requests",
+    "> ERROR: exceeded retry limit, last status: 429 Too Many Requests",
+    "ERROR: unexpected status 429 Too Many Requests in test_client",
+    "API Error: 529 Overloaded",
+])
+def test_a_429_in_the_output_of_the_work_is_not_one_of_the_provider(line: str) -> None:
+    from llm_tools.bridge_limit_notice import bare_429_at_exit
+
+    assert [bare_429_at_exit(provider, f"working\n{line}\n", now=0) for provider in ("claude", "codex", "copilot", "kilo", "opencode", "minimax")] == [None] * 6
