@@ -208,7 +208,8 @@ curl --cacert ca.pem -H "Authorization: Bearer $OPERATE_TOKEN" \
 ```
 
 Creating and revoking API tokens and workers takes a browser session that was
-verified within the last ten minutes (`POST /api/v1/auth/step-up`); an API token,
+verified within the last ten minutes (`POST /api/v1/auth/step-up`, and for creating a
+token a passkey, `/api/v1/auth/passkeys/step-up/*`); an API token,
 whatever its scopes, is answered with `403 session-required`. Scripts on the
 coordinator host use `bridge-coordinator token create`, `token revoke`, `worker
 add` and `worker revoke`. Listing tokens also works with a token that has `admin`,
@@ -514,6 +515,10 @@ Coordinator router declarations (`http::ROUTES`), including supporting auth, wor
 | `POST /api/v1/auth/passkeys/assertion/start` |
 | `POST /api/v1/auth/passkeys/assertion/finish` |
 | `POST /api/v1/auth/passkeys/re-enroll` |
+| `POST /api/v1/auth/passkeys/step-up/start` |
+| `POST /api/v1/auth/passkeys/step-up/finish` |
+| `PATCH /api/v1/auth/passkeys/{id}` |
+| `DELETE /api/v1/auth/passkeys/{id}` |
 | `GET /api/v1/workers` |
 | `POST /api/v1/workers` |
 | `GET /api/v1/workers/{name}` |

@@ -130,7 +130,7 @@ async function request<T>(method: string, path: string, body?: unknown, quiet401
     const ra = Number(res.headers.get("retry-after"));
     if (res.status === 403 && e?.code === "password-change-required") passwordChangeHandler();
     // A sensitive action after more than ten minutes: verify again, then repeat the request once.
-    if (res.status === 403 && e?.code === "step-up-required" && !verified && (await (await import("./step-up")).stepUp())) {
+    if (res.status === 403 && (e?.code === "step-up-required" || e?.code === "passkey-step-up-required") && !verified && (await (await import("./step-up")).stepUp(e.code !== "step-up-required"))) {
       return request<T>(method, path, body, quiet401, extraHeaders, true);
     }
     throw new ApiError(res.status, e?.code ?? "http", e?.message ?? `Request failed (${res.status}).`, Number.isFinite(ra) && ra > 0 ? ra : null);
@@ -138,6 +138,11 @@ async function request<T>(method: string, path: string, body?: unknown, quiet401
   return json as T;
 }
 
+export const patch = <T>(path: string, body: unknown): Promise<T> => request<T>("PATCH", path, body);
+export async function finishPasskeyStepUp(challenge_id: string, credential: unknown): Promise<void> {
+  const r = await request<{ csrf_token: string }>("POST", "/api/v1/auth/passkeys/step-up/finish", { challenge_id, credential }, false, {}, true);
+  setCsrf(r.csrf_token);
+}
 export const get = <T>(path: string): Promise<T> => request<T>("GET", path);
 export const del = <T>(path: string): Promise<T> => request<T>("DELETE", path);
 export async function post<T>(path: string, body: unknown = {}): Promise<T> {

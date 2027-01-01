@@ -88,9 +88,8 @@ async fn sensitive_actions_need_a_renewed_sign_in_that_replaces_the_session_cred
     let _setup = env.admin().await;
     let mut api = env.api();
     assert_eq!(api.login("admin", PASSWORD).await, 200);
-    let (status, body) = api.post("/api/v1/tokens", json!({"name": "t", "scopes": ["read"]})).await;
+    let (status, body) = api.post("/api/v1/workers", json!({"name": "w"})).await;
     assert_eq!((status, body["code"].as_str()), (403, Some("step-up-required")), "{body}");
-    assert_eq!(api.post("/api/v1/workers", json!({"name": "w"})).await.0, 403);
     assert_eq!(
         api.post("/api/v1/auth/step-up", json!({"password": "not the password at all"})).await.1["code"],
         "invalid-credentials"
@@ -117,6 +116,8 @@ async fn sensitive_actions_need_a_renewed_sign_in_that_replaces_the_session_cred
     assert_eq!(api.get("/api/v1/workers").await.0, 401, "the earlier cookie no longer works");
     api.cookie = Some(cookie);
     api.csrf = Some(body["csrf_token"].as_str().unwrap().to_string());
+    // A token takes a passkey on top (PK-009), which `mark_fresh` stands in for.
+    env.mark_fresh(&api);
     assert_eq!(api.post("/api/v1/tokens", json!({"name": "t", "scopes": ["read"]})).await.0, 201);
     assert_eq!(api.post("/api/v1/workers", json!({"name": "w"})).await.0, 201);
     env.stop().await;
@@ -163,19 +164,7 @@ async fn internet_exposure_refuses_a_password_without_an_authenticator() {
         let hash = bridge_coordinator::auth::hash_password(PASSWORD);
         db.admin_create("admin", &hash).unwrap();
         let principal = db.admin_principal_id().unwrap().unwrap();
-        let passkey = PasskeyCredentialRow {
-            credential_id: "credential".into(),
-            principal_id: principal,
-            credential: "stored-passkey".into(),
-            user_name: "admin".into(),
-            created_at: now(),
-            last_used: None,
-            aaguid: None,
-            transports: "[]".into(),
-            backup_eligible: false,
-            backed_up: false,
-            sign_count: 0,
-        };
+        let passkey = stored_passkey(&principal, "credential");
         db.passkey_put_at_origin(&passkey, "https://bridge.example.test").unwrap();
     }
     edit_config(&dir, |t| {
@@ -253,4 +242,89 @@ fn the_host_password_reset_turns_the_authenticator_off() {
     assert!(db.audit_chain_valid().unwrap());
     drop(db);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn token_creation_needs_a_passkey_verification_and_passkeys_are_managed_with_a_fresh_sign_in() {
+    let env = boot().await;
+    let _setup = env.admin().await;
+    let mut api = env.api();
+    assert_eq!(api.login("admin", PASSWORD).await, 200);
+    let db = &env.srv.state.db;
+    let principal = db.admin_principal_id().unwrap().unwrap();
+    db.passkey_put(&stored_passkey(&principal, "abc")).unwrap();
+
+    let rename = |api: &Api| api.rb(Method::PATCH, "/api/v1/auth/passkeys/abc").json(&json!({"name": "Laptop"}));
+    assert_eq!(api.send(rename(&api)).await.1["code"], "step-up-required");
+    let response = api
+        .rb(Method::POST, "/api/v1/auth/step-up")
+        .json(&json!({"password": PASSWORD}))
+        .send()
+        .await
+        .unwrap();
+    api.cookie = Some(
+        response.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .split_once('=')
+            .unwrap()
+            .1
+            .to_string(),
+    );
+    api.csrf = Some(response.json::<Value>().await.unwrap()["csrf_token"].as_str().unwrap().to_string());
+
+    let (status, body) = api.post("/api/v1/tokens", json!({"name": "t", "scopes": ["read"]})).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (403, Some("passkey-step-up-required")),
+        "a password is not enough: {body}"
+    );
+
+    assert_eq!(api.send(rename(&api)).await.0, 200);
+    assert_eq!(api.get("/api/v1/auth/passkeys").await.1["passkeys"][0]["name"], "Laptop");
+    assert_eq!(api.send(api.rb(Method::DELETE, "/api/v1/auth/passkeys/other")).await.0, 404);
+    assert_eq!(api.send(api.rb(Method::DELETE, "/api/v1/auth/passkeys/abc")).await.0, 200);
+    assert_eq!(db.passkey_count(&principal).unwrap(), 0);
+    env.stop().await;
+}
+
+#[test]
+fn the_last_passkey_can_be_kept_and_the_host_reset_removes_all_of_them() {
+    use bridge_coordinator::db_account::Removal;
+    let dir = tmp_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = Db::open(&db_path(&dir)).unwrap();
+    db.admin_create("admin", "hash").unwrap();
+    let principal = db.admin_principal_id().unwrap().unwrap();
+    db.passkey_put_at_origin(&stored_passkey(&principal, "abc"), "https://bridge.example.test")
+        .unwrap();
+    assert!(matches!(db.passkey_remove(&principal, "abc", true).unwrap(), Removal::Last));
+    assert_eq!(db.passkey_count(&principal).unwrap(), 1);
+    db.session_create("token", "csrf").unwrap();
+    assert_eq!(db.admin_reset_passkeys().unwrap(), 1);
+    assert_eq!(db.passkey_count(&principal).unwrap(), 0);
+    assert_eq!(db.passkey_origin(&principal).unwrap(), None);
+    assert_eq!(db.session_count().unwrap(), 0);
+    assert!(db.audit_chain_valid().unwrap());
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn stored_passkey(principal: &str, id: &str) -> PasskeyCredentialRow {
+    PasskeyCredentialRow {
+        credential_id: id.into(),
+        principal_id: principal.into(),
+        credential: "stored-passkey".into(),
+        user_name: "admin".into(),
+        created_at: now(),
+        last_used: None,
+        aaguid: None,
+        transports: "[]".into(),
+        backup_eligible: false,
+        backed_up: false,
+        sign_count: 0,
+    }
 }

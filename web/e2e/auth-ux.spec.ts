@@ -1,5 +1,5 @@
 // First-run registration, sign-in, sessions and the account menu (AUTH-002, AUTH-005, AUTH-006, WEB-003, WEB-009).
-import { expect, expectAccessible, loginViaUi, navTo, PASSWORD, setupViaUi, signOutViaUi, test, verifyIdentity } from "./fixtures";
+import { expect, expectAccessible, loginViaUi, navTo, PASSWORD, setupViaUi, signOutViaUi, test, verifyIdentity, setupWithPasskey, verifyWithPasskey } from "./fixtures";
 import { createHmac } from "node:crypto";
 
 /** The RFC 6238 code of a Base32 secret, `offset` seconds from now. */
@@ -21,14 +21,14 @@ test.describe("first-run registration", () => {
     await expect(page.locator("#token-help")).toContainText("bridge-coordinator setup-token");
     await expect(page.locator("#token-help")).toContainText("setup-token");
     await expect(page.locator("#policy-list li")).toHaveCount(2);
-    await expect(page.locator('#policy-list li[data-rule="min"]')).toContainText("At least 12 characters");
+    await expect(page.locator('#policy-list li[data-rule="min"]')).toContainText("At least 15 characters");
     await expect(page.locator('#policy-list li[data-rule="min"]')).not.toHaveClass(/met/);
 
     const pass = page.getByLabel("New password", { exact: true });
     const strengthText = page.locator("#strength-text");
     await pass.fill("short");
     await expect(strengthText).toContainText("Too short");
-    await expect(strengthText).toContainText("5 of 12");
+    await expect(strengthText).toContainText("5 of 15");
     await expect(page.locator(".meter")).toHaveAttribute("data-level", "0");
     await pass.fill("aaaaaaaaaaaaaaaa");
     await expect(strengthText).toContainText("Weak");
@@ -54,7 +54,7 @@ test.describe("first-run registration", () => {
     await expect(page.locator("#setup-token-error")).toHaveAttribute("role", "alert");
     await expect(token).toHaveAttribute("aria-describedby", /setup-token-error/);
     await expect(page.locator("#username-error")).toContainText("Choose a username");
-    await expect(page.locator("#password-error")).toContainText("at least 12 characters");
+    await expect(page.locator("#password-error")).toContainText("at least 15 characters");
     await expect(page.locator("#form-error")).toContainText("Fix the highlighted fields");
     await expectAccessible(page, "setup with validation errors");
 
@@ -153,15 +153,15 @@ test.describe("sign-in", () => {
     await expect(page.getByRole("status").filter({ hasText: "Passkeys were removed" })).toContainText("Register a new passkey");
   });
 
-  test("creating a token produces a dismissible security banner", async ({ page, coord }) => {
-    await setupViaUi(page, coord);
-    await page.goto("/account");
+  test("creating a token produces a dismissible security banner", async ({ page, coord, browserName }) => {
+    test.skip(browserName !== "chromium", "token creation needs a passkey; the virtual authenticator is a Chromium DevTools feature");
+    await setupWithPasskey(page, coord);
     await page.getByRole("button", { name: "Create token" }).click();
     const form = page.getByRole("dialog", { name: "Create an API token" });
     await form.getByLabel("Token name").fill("banner-test");
     await form.getByLabel("Allowed client networks (optional)").fill("192.0.2.0/24");
     await form.getByRole("button", { name: "Create token" }).click();
-    await verifyIdentity(page);
+    await verifyWithPasskey(page);
     await page.getByRole("dialog", { name: "Token created" }).getByRole("button", { name: "Done" }).click();
     await expect(page.getByRole("list", { name: "API tokens" })).toContainText("Networks 192.0.2.0/24");
     // The notices are behind a header button with their count (no banner above the page: a late notice would move the content).
@@ -395,9 +395,9 @@ test.describe("account menu and password change", () => {
     await loginViaUi(page, "admin", "another long passphrase");
   });
 
-  test("API tokens can be scoped, shown once, listed and revoked from account settings", async ({ page, coord }) => {
-    await setupViaUi(page, coord);
-    await navTo(page, "Account");
+  test("API tokens can be scoped, shown once, listed and revoked from account settings", async ({ page, coord, browserName }) => {
+    test.skip(browserName !== "chromium", "token creation needs a passkey; the virtual authenticator is a Chromium DevTools feature");
+    await setupWithPasskey(page, coord);
     await expect(page.getByRole("heading", { name: "API tokens" })).toBeVisible();
     // Creating a token happens in a dialog that ends in the one-time secret.
     await page.getByRole("button", { name: "Create token" }).click();
@@ -406,7 +406,7 @@ test.describe("account menu and password change", () => {
     await form.getByLabel("read", { exact: true }).uncheck();
     await form.getByLabel("operate", { exact: true }).check();
     await form.getByRole("button", { name: "Create token" }).click();
-    await verifyIdentity(page);
+    await verifyWithPasskey(page);
     const shown = page.getByRole("dialog", { name: "Token created" });
     const secret = shown.locator(".token-secret code");
     await expect(secret).toContainText(/^.{30,}$/);
@@ -424,11 +424,11 @@ test.describe("account menu and password change", () => {
     await expect(page.getByRole("list", { name: "API tokens" })).not.toContainText("automation-key");
   });
 
-  test("API tokens can be restricted to selected workers", async ({ page, coord }) => {
-    await setupViaUi(page, coord);
+  test("API tokens can be restricted to selected workers", async ({ page, coord, browserName }) => {
+    test.skip(browserName !== "chromium", "token creation needs a passkey; the virtual authenticator is a Chromium DevTools feature");
+    await setupWithPasskey(page, coord);
     coord.cli("worker", "add", "token-worker-a");
     coord.cli("worker", "add", "token-worker-b");
-    await page.goto("/account");
     await page.getByRole("button", { name: "Create token" }).click();
     const form = page.getByRole("dialog", { name: "Create an API token" });
     const workers = form.getByLabel("Allowed workers (optional)");
@@ -436,7 +436,7 @@ test.describe("account menu and password change", () => {
     await workers.selectOption("token-worker-a");
     await form.getByLabel("Token name").fill("worker-limited-key");
     await form.getByRole("button", { name: "Create token" }).click();
-    await verifyIdentity(page);
+    await verifyWithPasskey(page);
     await page.getByRole("dialog", { name: "Token created" }).getByRole("button", { name: "Done" }).click();
     await expect(page.getByRole("list", { name: "API tokens" })).toContainText("Workers token-worker-a");
     await expect(page.getByRole("list", { name: "API tokens" })).not.toContainText("Workers token-worker-b");

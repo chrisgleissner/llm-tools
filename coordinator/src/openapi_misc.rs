@@ -48,7 +48,11 @@ pub fn response(path: &str, method: &str) -> Option<Value> {
             "type":"object","required":["recovery_codes"],"additionalProperties":false,
             "properties":{"recovery_codes":{"type":"array","items":{"type":"string"}}}
         }),
-        ("/api/v1/auth/totp/disable", "POST") | ("/api/v1/auth/sessions/{id}", "DELETE") => json!({
+        ("/api/v1/auth/passkeys/step-up/finish", "POST") => json!({
+            "type":"object","required":["csrf_token","fresh_auth_until"],"additionalProperties":false,
+            "properties":{"csrf_token":{"type":"string"},"fresh_auth_until":{"type":"integer"}}
+        }),
+        ("/api/v1/auth/passkeys/{id}", "PATCH" | "DELETE") | ("/api/v1/auth/totp/disable", "POST") | ("/api/v1/auth/sessions/{id}", "DELETE") => json!({
             "type":"object","required":["ok"],"additionalProperties":false,
             "properties":{"ok":{"type":"boolean","const":true}}
         }),
@@ -181,6 +185,9 @@ mod tests {
         ("/api/v1/auth/totp/confirm", "POST"),
         ("/api/v1/auth/totp/disable", "POST"),
         ("/api/v1/auth/sessions", "GET"),
+        ("/api/v1/auth/passkeys/step-up/finish", "POST"),
+        ("/api/v1/auth/passkeys/{id}", "PATCH"),
+        ("/api/v1/auth/passkeys/{id}", "DELETE"),
         ("/api/v1/auth/sessions/{id}", "DELETE"),
         ("/api/v1/audit", "GET"),
         ("/api/v1/auth/logout", "POST"),

@@ -464,6 +464,13 @@ so revoke and recreate them with `token create` to get the 90-day default.
 
 ## Locked out or forgot the password
 
+Lost every passkey device: sign in with the password (with the authenticator, if set up) and
+remove the old passkeys on the Account page, or run on the host
+`bridge-coordinator admin reset-passkeys` (in a container:
+`docker compose exec coordinator bridge-coordinator admin reset-passkeys`). Under
+`exposure = "internet"` the server does not start without a passkey: set `exposure = "lan"`,
+restart, sign in, register a passkey, restore `exposure = "internet"` and restart.
+
 Lost the authenticator app: sign in with a recovery code, or reset the password as below,
 which also turns the authenticator off. Under `exposure = "internet"` a password without an
 authenticator does not sign in, so after a reset set `exposure = "lan"`, restart, sign in,

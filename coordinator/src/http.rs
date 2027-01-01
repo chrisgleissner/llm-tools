@@ -1298,39 +1298,27 @@ async fn passkey_assert_start(State(st): State<St>, Remote(ip): Remote, headers:
     Ok(r)
 }
 
-async fn passkey_assert_finish(State(st): State<St>, Remote(ip): Remote, headers: HeaderMap, body: Buffered) -> ApiResult {
-    check_address_mutation_limit(&st, &ip)?;
-    let origin = webauthn_origin(&st, &headers)?;
-    let ticket = passkey_ticket(&headers)?;
-    let m = parse_body(&body.bytes)?;
-    let body: AssertFinishBody =
-        serde_json::from_value(Value::Object(m)).map_err(|_| err(StatusCode::BAD_REQUEST, "invalid-request", "challenge_id and credential are required"))?;
-    let Some((username, _)) = st.db.admin_get()? else {
-        return Err(unauthorized());
-    };
-    let principal_id = st.db.admin_principal_id()?.ok_or_else(unauthorized)?;
-    let Some(row) = st
-        .db
-        .webauthn_challenge_take(&body.challenge_id, &principal_id, &auth::sha256_hex(&ticket), "authentication")?
-    else {
-        return Err(err(
-            StatusCode::GONE,
-            "challenge-expired",
-            "challenge is expired, consumed or bound to another browser",
-        ));
-    };
+/// Verify an assertion against the stored ceremony and the principal's passkeys, and record the use.
+/// Returns the id of the passkey that was used.
+fn verify_passkey_assertion(
+    st: &AppState,
+    principal_id: &str,
+    origin: &str,
+    state: &str,
+    assertion: &webauthn_rs::prelude::PublicKeyCredential,
+) -> Result<String, ApiError> {
     let stored: crate::passkeys::StoredCeremony =
-        serde_json::from_str(&row.state).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "stored ceremony is invalid"))?;
+        serde_json::from_str(state).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "stored ceremony is invalid"))?;
     if origin != stored.origin {
         return Err(err(StatusCode::FORBIDDEN, "bad-origin", "ceremony origin changed"));
     }
     let wa = crate::passkeys::verifier(&stored.origin).map_err(|_| err(StatusCode::BAD_REQUEST, "webauthn-error", "invalid ceremony origin"))?;
-    let mut records = st.db.passkeys_for_principal(&principal_id)?;
+    let mut records = st.db.passkeys_for_principal(principal_id)?;
     let credentials = records
         .iter()
         .map(|row| serde_json::from_str(&row.credential).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "stored passkey is invalid")))
         .collect::<Result<Vec<webauthn_rs::prelude::Passkey>, _>>()?;
-    let result = crate::passkeys::finish_authentication(&wa, &stored.state, &body.credential, &credentials)
+    let result = crate::passkeys::finish_authentication(&wa, &stored.state, assertion, &credentials)
         .map_err(|_| err(StatusCode::UNAUTHORIZED, "webauthn-error", "passkey assertion could not be verified"))?;
     if !result.user_verified() {
         return Err(err(StatusCode::UNAUTHORIZED, "user-verification-required", "passkey did not verify the user"));
@@ -1352,6 +1340,31 @@ async fn passkey_assert_finish(State(st): State<St>, Remote(ip): Remote, headers
     records[index].backed_up = result.backup_state();
     records[index].sign_count = result.counter();
     st.db.passkey_update(&records[index])?;
+    Ok(records.swap_remove(index).credential_id)
+}
+
+async fn passkey_assert_finish(State(st): State<St>, Remote(ip): Remote, headers: HeaderMap, body: Buffered) -> ApiResult {
+    check_address_mutation_limit(&st, &ip)?;
+    let origin = webauthn_origin(&st, &headers)?;
+    let ticket = passkey_ticket(&headers)?;
+    let m = parse_body(&body.bytes)?;
+    let body: AssertFinishBody =
+        serde_json::from_value(Value::Object(m)).map_err(|_| err(StatusCode::BAD_REQUEST, "invalid-request", "challenge_id and credential are required"))?;
+    let Some((username, _)) = st.db.admin_get()? else {
+        return Err(unauthorized());
+    };
+    let principal_id = st.db.admin_principal_id()?.ok_or_else(unauthorized)?;
+    let Some(row) = st
+        .db
+        .webauthn_challenge_take(&body.challenge_id, &principal_id, &auth::sha256_hex(&ticket), "authentication")?
+    else {
+        return Err(err(
+            StatusCode::GONE,
+            "challenge-expired",
+            "challenge is expired, consumed or bound to another browser",
+        ));
+    };
+    let credential_id = verify_passkey_assertion(&st, &principal_id, &origin, &row.state, &body.credential)?;
     remember_login_device(&st, &username, &headers)?;
     let (token, csrf) = (auth::random_token(), auth::random_token());
     st.db.session_create_for(
@@ -1360,12 +1373,8 @@ async fn passkey_assert_finish(State(st): State<St>, Remote(ip): Remote, headers
         &csrf,
         false,
     )?;
-    st.db.audit(
-        &username,
-        "passkey.authentication.success",
-        &format!("credential_id={}", records[index].credential_id),
-        &ip,
-    );
+    st.db
+        .audit(&username, "passkey.authentication.success", &format!("credential_id={credential_id}"), &ip);
     let mut r = json_ok(StatusCode::OK, json!({"csrf_token":csrf}));
     r.headers_mut()
         .insert(header::SET_COOKIE, session_cookie(&token, None).parse().expect("session cookie"));
@@ -1496,7 +1505,7 @@ async fn list_tokens(State(st): State<St>, _a: Authed) -> ApiResult {
 }
 
 async fn create_token(State(st): State<St>, Authed(p, ip): Authed, body: Buffered) -> ApiResult {
-    account::require_fresh(&p)?;
+    account::require_passkey(&p)?;
     let m = parse_body(&body.bytes)?;
     no_extra(&m, &["name", "scopes", "expires_days", "allowed_cidrs", "allowed_workers"])?;
     let name = str_field(&m, "name")?;
@@ -4215,6 +4224,9 @@ pub const ROUTES: &[(&str, &[&str], Access, &str)] = &[
     ("/api/v1/auth/totp/disable", &["POST"], Access::Session, ""),
     ("/api/v1/auth/sessions", &["GET"], Access::Session, ""),
     ("/api/v1/auth/sessions/{id}", &["DELETE"], Access::Session, ""),
+    ("/api/v1/auth/passkeys/step-up/start", &["POST"], Access::Session, ""),
+    ("/api/v1/auth/passkeys/step-up/finish", &["POST"], Access::Session, ""),
+    ("/api/v1/auth/passkeys/{id}", &["PATCH", "DELETE"], Access::Session, ""),
     ("/api/v1/auth/passkeys/registration/start", &["POST"], Access::Session, ""),
     ("/api/v1/auth/passkeys/registration/finish", &["POST"], Access::Session, ""),
     ("/api/v1/auth/passkeys", &["GET"], Access::Session, ""),
@@ -4477,6 +4489,20 @@ fn build_router(st: St, group: Option<crate::config::ListenerGroup>) -> Router {
         )
         .route("/api/v1/auth/sessions", get(account::list_sessions))
         .route("/api/v1/auth/sessions/{id}", delete(account::revoke_session))
+        .route(
+            "/api/v1/auth/passkeys/step-up/start",
+            post(account::passkey_step_up_start).layer(DefaultBodyLimit::max(AUTH_BODY_MAX)),
+        )
+        .route(
+            "/api/v1/auth/passkeys/step-up/finish",
+            post(account::passkey_step_up_finish).layer(DefaultBodyLimit::max(AUTH_BODY_MAX)),
+        )
+        .route(
+            "/api/v1/auth/passkeys/{id}",
+            axum::routing::patch(account::rename_passkey)
+                .delete(account::remove_passkey)
+                .layer(DefaultBodyLimit::max(AUTH_BODY_MAX)),
+        )
         .route("/api/v1/audit", get(account::audit_log))
         .route("/api/v1/auth/passkeys", get(list_passkeys))
         .route(

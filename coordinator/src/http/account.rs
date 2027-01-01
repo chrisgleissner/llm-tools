@@ -42,6 +42,23 @@ pub(super) fn require_fresh(p: &Principal) -> Result<(), ApiError> {
     }
 }
 
+/// A browser session that verified a passkey within the last ten minutes (token creation, PK-009).
+pub(super) fn require_passkey(p: &Principal) -> Result<(), ApiError> {
+    browser(p)?;
+    match p {
+        Principal::Session {
+            fresh_auth_until,
+            fresh_auth_method,
+            ..
+        } if *fresh_auth_until > crate::now() && fresh_auth_method == "passkey" => Ok(()),
+        _ => Err(err(
+            StatusCode::FORBIDDEN,
+            "passkey-step-up-required",
+            "creating an API token in the browser needs a fresh passkey; without a passkey, run `bridge-coordinator token create` on the host",
+        )),
+    }
+}
+
 /// Password sign-in is not enough on its own under Internet exposure.
 pub(super) fn password_blocked(exposure: crate::config::Exposure, totp_enabled: bool) -> bool {
     exposure == crate::config::Exposure::Internet && !totp_enabled
@@ -173,6 +190,128 @@ pub(super) async fn step_up(State(st): State<St>, Authed(p, ip): Authed, body: B
         security_notification(&st, &username, "recovery_code_used");
     }
     Ok(response)
+}
+
+/// Passkey step-up uses the sign-in ceremony, bound to this session instead of a sign-in ticket.
+fn step_up_binding(token_hash: &str) -> String {
+    format!("step-up:{token_hash}")
+}
+
+pub(super) async fn passkey_step_up_start(State(st): State<St>, Authed(p, _): Authed, headers: HeaderMap, body: Buffered) -> ApiResult {
+    let session = browser(&p)?;
+    let origin = webauthn_origin(&st, &headers)?;
+    no_extra(&parse_body(&body.bytes)?, &[])?;
+    let credentials = st
+        .db
+        .passkeys_for_principal(&session.principal_id)?
+        .iter()
+        .map(|row| serde_json::from_str(&row.credential).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "stored passkey is invalid")))
+        .collect::<Result<Vec<webauthn_rs::prelude::Passkey>, _>>()?;
+    if credentials.is_empty() {
+        return Err(err(StatusCode::NOT_FOUND, "unknown-credential", "no passkeys are registered"));
+    }
+    let wa = crate::passkeys::verifier(&origin)
+        .map_err(|_| err(StatusCode::NOT_IMPLEMENTED, "passkeys-unavailable", "passkeys require a trusted HTTPS DNS name"))?;
+    let (options, state) = crate::passkeys::begin_authentication(&wa, &credentials)
+        .map_err(|_| err(StatusCode::BAD_REQUEST, "webauthn-error", "could not start passkey verification"))?;
+    let challenge =
+        crate::passkeys::new_challenge(crate::now()).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "could not generate challenge"))?;
+    let stored = crate::passkeys::StoredCeremony {
+        origin,
+        credential_name: None,
+        state,
+    };
+    let row = crate::db::WebauthnChallengeRow {
+        principal_id: session.principal_id,
+        binding: step_up_binding(&session.token_hash),
+        kind: "authentication".into(),
+        state: serde_json::to_string(&stored).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "could not store ceremony"))?,
+        expires_at: challenge.expires_at,
+    };
+    st.db.webauthn_challenge_put(&challenge.id, &row)?;
+    Ok(json_ok(StatusCode::OK, json!({"challenge_id": challenge.id, "options": options})))
+}
+
+pub(super) async fn passkey_step_up_finish(State(st): State<St>, Authed(p, ip): Authed, headers: HeaderMap, body: Buffered) -> ApiResult {
+    let session = browser(&p)?;
+    let origin = webauthn_origin(&st, &headers)?;
+    let body: AssertFinishBody = serde_json::from_value(Value::Object(parse_body(&body.bytes)?))
+        .map_err(|_| err(StatusCode::BAD_REQUEST, "invalid-request", "challenge_id and credential are required"))?;
+    let (username, _) = admin(&st, &session.principal_id)?;
+    let Some(row) = st.db.webauthn_challenge_take(
+        &body.challenge_id,
+        &session.principal_id,
+        &step_up_binding(&session.token_hash),
+        "authentication",
+    )?
+    else {
+        return Err(err(
+            StatusCode::GONE,
+            "challenge-expired",
+            "challenge is expired, consumed or bound to another session",
+        ));
+    };
+    if let Err(error) = verify_passkey_assertion(&st, &session.principal_id, &origin, &row.state, &body.credential) {
+        st.db
+            .audit(&username, "session.step-up.failure", "passkey assertion could not be verified", &ip);
+        return Err(error);
+    }
+    let response = rotate(&st, &session, "passkey")?;
+    st.db.audit(&username, "session.step-up", "passkey", &ip);
+    Ok(response)
+}
+
+/// A credential handle as registration stores it: unpadded base64url.
+fn passkey_id(id: &str) -> Result<&str, ApiError> {
+    let valid = !id.is_empty() && id.len() <= 1024 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    valid
+        .then_some(id)
+        .ok_or_else(|| err(StatusCode::BAD_REQUEST, "invalid-request", "passkey id is invalid"))
+}
+
+pub(super) async fn rename_passkey(State(st): State<St>, Authed(p, ip): Authed, Path(id): Path<String>, body: Buffered) -> ApiResult {
+    require_fresh(&p)?;
+    let session = browser(&p)?;
+    let m = parse_body(&body.bytes)?;
+    no_extra(&m, &["name"])?;
+    let name = str_field(&m, "name")?;
+    let name = name.trim();
+    if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "invalid-request",
+            "passkey name must be 1-64 printable characters",
+        ));
+    }
+    let (username, _) = admin(&st, &session.principal_id)?;
+    if !st.db.passkey_rename(&session.principal_id, passkey_id(&id)?, name)? {
+        return Err(err(StatusCode::NOT_FOUND, "not-found", "passkey not found"));
+    }
+    st.db.audit(&username, "passkey.renamed", "", &ip);
+    Ok(json_ok(StatusCode::OK, json!({"ok": true})))
+}
+
+pub(super) async fn remove_passkey(State(st): State<St>, Authed(p, ip): Authed, Path(id): Path<String>) -> ApiResult {
+    require_fresh(&p)?;
+    let session = browser(&p)?;
+    let (username, _) = admin(&st, &session.principal_id)?;
+    // Internet exposure does not start without a passkey, whatever other factor is set up.
+    let keep_last = st.cfg.exposure == crate::config::Exposure::Internet;
+    match st.db.passkey_remove(&session.principal_id, passkey_id(&id)?, keep_last)? {
+        crate::db_account::Removal::NotFound => return Err(err(StatusCode::NOT_FOUND, "not-found", "passkey not found")),
+        crate::db_account::Removal::Last => {
+            st.db.audit(&username, "passkey.removal.denied", "last passkey under Internet exposure", &ip);
+            return Err(err(
+                StatusCode::CONFLICT,
+                "last-sign-in-method",
+                "Internet exposure needs a passkey: register another one before removing this one",
+            ));
+        }
+        crate::db_account::Removal::Removed => {}
+    }
+    st.db.audit(&username, "passkey.removed", "", &ip);
+    security_notification(&st, &username, "passkey_removed");
+    Ok(json_ok(StatusCode::OK, json!({"ok": true})))
 }
 
 pub(super) async fn totp_enroll(State(st): State<St>, Authed(p, ip): Authed, body: Buffered) -> ApiResult {

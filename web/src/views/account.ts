@@ -1,7 +1,7 @@
 import * as api from "../api";
 import { absTime, button, copyButton, field, h, isoTime, relFromMs, hc } from "../dom";
 import { apiMsg, btn, facts } from "../kit-b";
-import { detectPasskeySupport, supportsPasskeysOnHost } from "../passkeys";
+import { creationOptions, detectPasskeySupport, serializeRegistration, supportsPasskeysOnHost } from "../passkeys";
 import { menu } from "../menu";
 import { passkeyProviderName } from "../passkey-provider";
 import { openPanel } from "../ui";
@@ -183,11 +183,35 @@ function passkeyReenrollment(): HTMLElement {
   return block("passkey-reenroll-title", h("h2", { id: "passkey-reenroll-title" }, "Change passkey address"), form);
 }
 
+/** Ask for a passkey's name, then run `save` with it. */
+function passkeyName(title: string, value: string, action: string, save: (name: string) => Promise<unknown>): void {
+  const name = field("passkey-name", "Passkey name", "text", { autocomplete: "off", maxlength: 64, required: true, value });
+  const failure = h("p", { class: "form-error box", role: "alert" });
+  const submit = h("button", { type: "submit", class: "btn primary" }, action);
+  const form = h("form", { novalidate: true }, hc("div", "dialog-body", name.wrap, failure), hc("div", "actions end", btn("Cancel", () => dlg.close()), submit));
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    failure.textContent = "";
+    if (!name.input.value.trim()) return name.setError("Enter a name for the passkey.");
+    submit.disabled = true;
+    try {
+      await save(name.input.value.trim());
+      dlg.close();
+    } catch (err) {
+      submit.disabled = false;
+      failure.textContent = apiMsg(err, "The passkey was not saved.");
+    }
+  });
+  const dlg = openPanel({ title, id: "passkey-name-dialog", body: form });
+  name.input.focus();
+}
+
 function passkeyList(): HTMLElement {
   const rows = h("ul", { class: "token-list", "aria-label": "Registered passkeys" });
   const status = h("p", { role: "status", "aria-live": "polite" }, "Loading passkeys…");
-  const section = block("passkey-list-title", h("h2", { id: "passkey-list-title" }, "Passkeys"), hc("p", "muted", "Registered sign-in devices. Provider names are best-effort AAGUID labels; some passkeys do not identify a provider. Synced means the passkey provider backs it up across devices."), status, rows);
-  void api.get<{ passkeys: Array<{ id: string; name: string; provider_aaguid: string | null; created_at: string; last_used: string | null; synced: boolean }> }>("/api/v1/auth/passkeys")
+  const add = button("Add passkey", () => passkeyName("Add a passkey", "", "Continue", register), {});
+  const section = block("passkey-list-title", hc("div", "block-head", h("h2", { id: "passkey-list-title" }, "Passkeys"), add), hc("p", "muted", "Registered sign-in devices. Provider names are best-effort AAGUID labels; some passkeys do not identify a provider. Synced means the passkey provider backs it up across devices."), status, rows);
+  const refresh = (): Promise<void> => api.get<{ passkeys: Array<{ id: string; name: string; provider_aaguid: string | null; created_at: string; last_used: string | null; synced: boolean }> }>("/api/v1/auth/passkeys")
     .then(({ passkeys }) => {
       status.textContent = "";
       if (!passkeys.length) {
@@ -202,9 +226,21 @@ function passkeyList(): HTMLElement {
           `Added ${when(passkey.created_at)}`,
           passkey.last_used ? `Last used ${when(passkey.last_used)}` : "Not used yet",
         ].map((text) => h("span", {}, text)),
+        menu({ label: `Actions for passkey ${passkey.name}`, kind: "ghost" }, [
+          { label: "Rename passkey", onSelect: () => passkeyName("Rename passkey", passkey.name, "Rename", (name) => api.patch(`/api/v1/auth/passkeys/${encodeURIComponent(passkey.id)}`, { name }).then(refresh)) },
+          { label: "Remove passkey", danger: true, onSelect: () => void api.del(`/api/v1/auth/passkeys/${encodeURIComponent(passkey.id)}`).then(refresh).catch((error) => { status.textContent = apiMsg(error, "Could not remove the passkey."); }) },
+        ]),
       )));
     })
     .catch((error) => { status.textContent = apiMsg(error, "Could not load passkeys."); });
+  const register = async (name: string): Promise<void> => {
+    const start = await api.post<api.PasskeyAssertionStart>("/api/v1/auth/passkeys/registration/start", { name });
+    const credential = await navigator.credentials.create({ publicKey: creationOptions(start.options) });
+    if (!credential) return;
+    await api.post("/api/v1/auth/passkeys/registration/finish", { challenge_id: start.challenge_id, credential: serializeRegistration(credential) });
+    await refresh();
+  };
+  void refresh();
   return section;
 }
 
@@ -244,7 +280,7 @@ export function account(root: HTMLElement, opts: AccountOpts): () => void {
   root.append(
     h("h1", {}, "Account"),
     answers.el,
-    hc("div", "account-col", session, form, tokenManagement(), ...(me?.passkey_canonical_origin ? [passkeyList(), passkeyReenrollment()] : []), passkeyGuidance, ...securityPanels(me, opts.signOut)),
+    hc("div", "account-col", session, form, tokenManagement(), ...(me?.passkey_canonical_origin || supportsPasskeysOnHost(window.location.hostname) ? [passkeyList()] : []), ...(me?.passkey_canonical_origin ? [passkeyReenrollment()] : []), passkeyGuidance, ...securityPanels(me, opts.signOut)),
   );
   return () => {};
 }

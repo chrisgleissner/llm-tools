@@ -176,7 +176,7 @@ fn response_schema(path: &str, method: &str) -> Value {
     if path.ends_with("/registration/start") && method == "POST" {
         return json!({"type":"object","required":["challenge_id","options"],"properties":{"challenge_id":{"type":"string","minLength":64,"maxLength":64},"options":{"type":"object"}},"additionalProperties":false});
     }
-    if path.ends_with("/assertion/start") && method == "POST" {
+    if (path.ends_with("/assertion/start") || path.ends_with("/step-up/start")) && method == "POST" {
         return json!({"type":"object","required":["challenge_id","options"],"properties":{"challenge_id":{"type":"string","minLength":64,"maxLength":64},"options":{"type":"object"}},"additionalProperties":false});
     }
     if path == "/api/v1/missions" && method == "GET" {
@@ -348,6 +348,12 @@ fn operation(path: &str, method: &str, access: Access, scope: &str) -> Value {
         )),
         ("/api/v1/auth/totp/enroll", "POST") => Some((json!(["current_password"]), json!({"current_password":{"type":"string","maxLength":256}}))),
         ("/api/v1/auth/totp/confirm", "POST") => Some((json!(["code"]), json!({"code":{"type":"string","maxLength":16}}))),
+        ("/api/v1/auth/passkeys/step-up/start", "POST") => Some((json!([]), json!({}))),
+        ("/api/v1/auth/passkeys/step-up/finish", "POST") => Some((
+            json!(["challenge_id", "credential"]),
+            json!({"challenge_id":{"type":"string","minLength":64,"maxLength":64},"credential":{"type":"object"}}),
+        )),
+        ("/api/v1/auth/passkeys/{id}", "PATCH") => Some((json!(["name"]), json!({"name":{"type":"string","minLength":1,"maxLength":64}}))),
         ("/api/v1/auth/totp/disable", "POST") => Some((
             json!(["current_password", "code"]),
             json!({"current_password":{"type":"string","maxLength":256},"code":{"type":"string","maxLength":16}}),

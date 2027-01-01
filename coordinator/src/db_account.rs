@@ -1,6 +1,14 @@
 //! Second factors, browser session management and the audit log reader.
 
 use crate::db::{session_policy, Db};
+
+/// What [`Db::passkey_remove`] did.
+pub enum Removal {
+    Removed,
+    NotFound,
+    /// It is the only passkey and the caller asked to keep one.
+    Last,
+}
 use rusqlite::{params, OptionalExtension, Result as R};
 use serde_json::{json, Value};
 
@@ -118,6 +126,40 @@ impl Db {
                 |r| r.get(0),
             )
             .optional()
+    }
+
+    pub fn passkey_rename(&self, principal: &str, credential_id: &str, name: &str) -> R<bool> {
+        Ok(self.c()?.execute(
+            "UPDATE passkeys SET user_name=?1 WHERE principal_id=?2 AND credential_id=?3",
+            params![name, principal, credential_id],
+        )? == 1)
+    }
+
+    pub fn passkey_remove(&self, principal: &str, credential_id: &str, keep_last: bool) -> R<Removal> {
+        let mut c = self.c()?;
+        let tx = c.transaction()?;
+        if tx.execute("DELETE FROM passkeys WHERE principal_id=?1 AND credential_id=?2", params![principal, credential_id])? == 0 {
+            return Ok(Removal::NotFound);
+        }
+        let left: i64 = tx.query_row("SELECT COUNT(*) FROM passkeys WHERE principal_id=?", [principal], |r| r.get(0))?;
+        if keep_last && left == 0 {
+            return Ok(Removal::Last); // dropping the transaction keeps the passkey
+        }
+        tx.commit()?;
+        Ok(Removal::Removed)
+    }
+
+    /// `admin reset-passkeys`: remove every passkey and its address binding, and sign out every browser.
+    pub fn admin_reset_passkeys(&self) -> R<usize> {
+        let mut c = self.c()?;
+        let tx = c.transaction()?;
+        let removed = tx.execute("DELETE FROM passkeys", [])?;
+        tx.execute("UPDATE auth_policy SET passkey_origin=NULL", [])?;
+        tx.execute("DELETE FROM webauthn_challenges", [])?;
+        tx.execute("DELETE FROM sessions", [])?;
+        Db::audit_insert(&tx, "cli", "passkeys.reset", &format!("{removed} passkey(s) removed; all sessions deleted"), "local")?;
+        tx.commit()?;
+        Ok(removed)
     }
 
     /// Entries older than id `before` (all when `None`), newest first.

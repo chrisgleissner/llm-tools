@@ -14,7 +14,7 @@ pub mod config;
 pub mod config_check;
 pub mod cursor;
 pub mod db;
-mod db_account;
+pub mod db_account;
 pub mod diagnostics;
 pub mod http;
 pub mod hub;

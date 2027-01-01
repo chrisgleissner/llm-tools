@@ -122,8 +122,8 @@ export const test = base.extend<{ coord: Coordinator }>({
 export { expect };
 
 /** Complete first-run setup through the UI (the page then signs in automatically). */
-export async function setupViaUi(page: Page, coord: Coordinator, username = "admin"): Promise<void> {
-  await page.goto("/");
+export async function setupViaUi(page: Page, coord: Coordinator, username = "admin", origin = ""): Promise<void> {
+  await page.goto(`${origin}/`);
   await expect(page.getByRole("heading", { name: "First-run setup" })).toBeVisible(FIRST_RENDER);
   await page.getByLabel("Setup token").fill(coord.setupToken());
   await page.getByLabel("Administrator username").fill(username);
@@ -156,6 +156,44 @@ export async function navTo(page: Page, name: "Overview" | "Inbox" | "Workers" |
   // The navigation is one element that the stylesheet lays out as rail, bottom bar or header links, so the link is always the same one;
   // click() waits until the shell has been built after the page's auth-state request returned.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: name === "Overview" ? "Inbox" : name, exact: true }).click();
+}
+
+/**
+ * Set up at the DNS name `localhost` (passkeys need one) and register a passkey with Chromium's virtual
+ * authenticator. Ends on the Account page; returns the origin to navigate on.
+ */
+export async function setupWithPasskey(page: Page, coord: Coordinator): Promise<string> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  // Conditional mediation is covered separately; a pending request would race the explicit passkey button.
+  await page.addInitScript(() => {
+    const pk = window.PublicKeyCredential as typeof PublicKeyCredential & {
+      isConditionalMediationAvailable?: () => Promise<boolean>;
+      getClientCapabilities?: () => Promise<{ conditionalGet?: boolean }>;
+    };
+    Object.defineProperty(pk, "isConditionalMediationAvailable", { configurable: true, value: async () => false });
+    Object.defineProperty(pk, "getClientCapabilities", { configurable: true, value: async () => ({ conditionalGet: false }) });
+  });
+  const origin = coord.url.replace("127.0.0.1", "localhost");
+  await setupViaUi(page, coord, "admin", origin);
+  await page.goto(`${origin}/account`);
+  await page.getByRole("button", { name: "Add passkey" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a passkey" });
+  await dialog.getByLabel("Passkey name").fill("Test passkey");
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await verifyIdentity(page);
+  await expect(page.getByRole("list", { name: "Registered passkeys" })).toContainText("Test passkey");
+  return origin;
+}
+
+/** Answer the dialog that creating a token opens: only a passkey will do. */
+export async function verifyWithPasskey(page: Page): Promise<void> {
+  const dialog = page.getByRole("dialog", { name: "Verify it is you" });
+  await dialog.getByRole("button", { name: "Use a passkey" }).click();
+  await expect(dialog).toHaveCount(0);
 }
 
 /** Answer the "Verify it is you" dialog that the first sensitive action after signing in opens. */

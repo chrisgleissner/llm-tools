@@ -171,6 +171,9 @@ worker protocol is `protocol.md`.
   until the staged token completes a worker hello with the enrolled worker ID;
   the staged token expires after 30 minutes. A wrong worker ID cannot promote
   it. Rotation keeps the worker ID, generation, opt-ins and mTLS certificate.
+- `bridge-coordinator admin reset-passkeys` (local shell only) removes every passkey and the
+  address they are bound to in the database, deletes all sessions and writes `passkeys.reset` to
+  the audit log. The password and the authenticator are unchanged.
 - `bridge-coordinator admin reset-password [--temporary] [--keep-api-tokens] [--username NAME]`
   (local shell only; over SSH use the wrapper `llm-bridge-coordinator reset-password`, which
   runs it through `docker compose exec` or `sudo`; `install.md`, Locked out or forgot the
@@ -224,7 +227,10 @@ Authenticated (session cookie, or `Authorization: Bearer <api token>`):
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/auth/logout` | Deletes the session. |
-| POST | `/auth/step-up` | Browser session; `{password, totp_code?, recovery_code?}`. Replaces the cookie, CSRF token and session id and marks the session as verified for 10 minutes; returns `{csrf_token, fresh_auth_until}`. Creating and revoking API tokens and workers, passkey registration and passkey re-enrolment answer `403 step-up-required` without it, and `403 session-required` to an API token. Refused (`step-up-unavailable`) under Internet exposure without an authenticator. |
+| POST | `/auth/step-up` | Browser session; `{password, totp_code?, recovery_code?}`. Replaces the cookie, CSRF token and session id and marks the session as verified for 10 minutes; returns `{csrf_token, fresh_auth_until}`. Creating and revoking API tokens and workers, passkey registration, renaming, removal and re-enrolment answer `403 step-up-required` without it, and `403 session-required` to an API token. Refused (`step-up-unavailable`) under Internet exposure without an authenticator. |
+| POST | `/auth/passkeys/step-up/start` | Browser session, exact HTTPS DNS Origin; `{}` returns assertion options bound to this session. |
+| POST | `/auth/passkeys/step-up/finish` | `{challenge_id, credential}`; like `/auth/step-up`, and the session counts as passkey-verified. `POST /tokens` requires that and answers `403 passkey-step-up-required` to a password-verified session: without a passkey, create tokens with `token create` on the host. |
+| PATCH, DELETE | `/auth/passkeys/{id}` | Rename (`{name}`) or remove a passkey, after a step-up. Under Internet exposure the last passkey is kept (`409 last-sign-in-method`). |
 | POST | `/auth/totp/enroll` | Browser session; `{current_password}`; returns `{secret, otpauth_uri}`. The authenticator is off until confirmed. RFC 6238, SHA-1, six digits, 30 seconds, one step of clock skew. |
 | POST | `/auth/totp/confirm` | Browser session; `{code}`; turns the authenticator on and returns ten one-time recovery codes once (stored as Argon2id hashes). The secret is stored in the database and in its backups as is. |
 | POST | `/auth/totp/disable` | Browser session; `{current_password, code}`. |
