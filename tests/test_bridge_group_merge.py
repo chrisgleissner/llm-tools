@@ -157,6 +157,12 @@ def test_t16_a_dirty_checkout_on_another_branch_is_not_changed(group) -> None:
     assert _checkout(group) == before
 
 
+def _merge_state(group) -> dict:
+    with BridgeStore(store_path(), readonly=True) as store:
+        row = store.db.execute("SELECT merge_json FROM mission_groups WHERE id=?", (group.id,)).fetchone()
+    return json.loads(row["merge_json"] or "{}")
+
+
 @pytest.mark.parametrize("sleeping", ["verifier", "setup"])
 def test_t15_sigkill_during_a_run_and_the_next_call_repeats_the_member(group, sleeping) -> None:
     extra = () if sleeping == "verifier" else ("--setup", f"sh -c 'test -e {group.tmp}/sleep && {{ rm {group.tmp}/sleep; echo $$ > {group.tmp}/pid; sleep 60; }}; true'")
@@ -167,6 +173,8 @@ def test_t15_sigkill_during_a_run_and_the_next_call_repeats_the_member(group, sl
     process = subprocess.Popen([sys.executable, str(ROOT / "llm-bridge"), "group", "merge", group.id], cwd=group.repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wait_for(lambda: (group.tmp / "pid").exists() and (group.tmp / "pid").read_text().strip(), scaled(60), 0.05, "the run")
     child = int((group.tmp / "pid").read_text())
+    # The command starts a few milliseconds before its PID is saved; only a saved run can be ended by the next call.
+    wait_for(lambda: "process" in _merge_state(group), scaled(60), 0.05, "the saved PID of the run")
     process.send_signal(signal.SIGKILL)
     process.wait()
     code, out, err = group.merge()
