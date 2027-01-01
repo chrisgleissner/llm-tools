@@ -173,14 +173,14 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
   const reveal = (): void => {
     if (!revealed) {
       revealed = true;
-      window.clearTimeout(revealTimer);
+      clearTimeout(revealTimer);
       wrap.style.removeProperty("visibility");
     }
     // Focus cannot move into a `visibility: hidden` page, so a pending focus request (`?focus=composer`) is applied once the page is shown and the pane is mounted, whichever comes last.
     if (session && focusWhenMounted) ((focusWhenMounted = false), session.focusComposer());
   };
   wrap.style.visibility = "hidden";
-  const revealTimer = window.setTimeout(reveal, 800);
+  const revealTimer = setTimeout(reveal, 800);
   root.append(wrap);
 
   /** One tab stop in the tablist: the selected tab, or, where the selected one is not shown (the Session tab beside the side column), the first tab that is. */
@@ -392,7 +392,7 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
     control.sync();
   }
   const offDetails = onDetails(renderInfo);
-  const infoClock = window.setInterval(() => {
+  const infoClock = setInterval(() => {
     if (document.visibilityState !== "visible" || disposed) return;
     const e = entry();
     if (e && status() === "RUNNING" && online()) void loadLines([e], () => disposed);
@@ -646,8 +646,8 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
     disposed = true;
     resizeObserver?.disconnect();
     offDetails();
-    window.clearInterval(infoClock);
-    window.clearTimeout(revealTimer);
+    clearInterval(infoClock);
+    clearTimeout(revealTimer);
     document.removeEventListener(SHORTCUT_EVENT, onShortcut);
     offStream();
     offStore();

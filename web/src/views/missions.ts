@@ -145,7 +145,7 @@ export function missions(root: HTMLElement, query: URLSearchParams): () => void 
   }
 
   function render(): void {
-    window.clearTimeout(renderTimer);
+    clearTimeout(renderTimer);
     if (disposed) return;
     controls.hidden = Boolean(error);
     if (error) {
@@ -168,8 +168,8 @@ export function missions(root: HTMLElement, query: URLSearchParams): () => void 
       const shownNow = items.filter(matches);
       if (Date.now() - heldSince < HOLD_MS && (streamConnecting() || attentionPending(reply.missions) || attentionPending(runningOf(shownNow)))) {
         fetchDetails(false, shownNow);
-        window.clearTimeout(renderTimer);
-        renderTimer = window.setTimeout(render, 100);
+        clearTimeout(renderTimer);
+        renderTimer = setTimeout(render, 100);
         return;
       }
       released = true;
@@ -271,15 +271,15 @@ export function missions(root: HTMLElement, query: URLSearchParams): () => void 
     if (k !== last) {
       last = k;
       reload();
-      window.clearTimeout(detailTimer);
-      detailTimer = window.setTimeout(() => reply && fetchDetails(true, reply.missions.map(itemOf).filter((i) => sectionOf(i.state) !== "finished")), 600);
+      clearTimeout(detailTimer);
+      detailTimer = setTimeout(() => reply && fetchDetails(true, reply.missions.map(itemOf).filter((i) => sectionOf(i.state) !== "finished")), 600);
     }
   });
   const unDetails = onDetails(() => {
-    window.clearTimeout(renderTimer);
-    renderTimer = window.setTimeout(render, 30);
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(render, 30);
   });
-  const clock = window.setInterval(() => {
+  const clock = setInterval(() => {
     if (document.visibilityState !== "visible") return;
     render();
     if (reply) fetchDetails(true, reply.missions.map(itemOf).filter((i) => sectionOf(i.state) !== "finished"), true);
@@ -288,9 +288,9 @@ export function missions(root: HTMLElement, query: URLSearchParams): () => void 
   void load();
   return () => {
     disposed = true;
-    window.clearTimeout(renderTimer);
-    window.clearTimeout(detailTimer);
-    window.clearInterval(clock);
+    clearTimeout(renderTimer);
+    clearTimeout(detailTimer);
+    clearInterval(clock);
     cancelSkeleton?.();
     win?.dispose();
     un();
