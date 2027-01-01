@@ -152,7 +152,7 @@ The controls have nine tabs on `F1` to `F9` (Overview, Tasks, Providers, Activit
 
 ## Distributed use (optional)
 
-Standalone Bridge needs none of this and opens no network connection. An optional coordinator lets you list and control missions on other machines from a browser or a terminal; the machines that run providers connect out to it. See [distributed use](./docs/distributed/overview.md).
+Standalone Bridge needs none of this and opens no network listener. An optional coordinator lets you list and control missions on other machines from a browser or a terminal; the machines that run providers connect out to it. See [distributed use](./docs/distributed/overview.md).
 
 ## llm-usage
 

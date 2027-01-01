@@ -8,7 +8,15 @@ Release notes for each tag are also published on the
 
 ## [Unreleased]
 
-Changes on `main` since 1.4.0.
+## [1.5.0] - 2027-01-01
+
+Groups of missions, GitHub issues up to a pull request, notifications, an MCP server and agent skill, and an optional server with a web console.
+
+```bash
+pipx install --force git+https://github.com/chrisgleissner/llm-tools.git@1.5.0
+```
+
+Stop running missions before upgrading (`llm-bridge stop --mission ID`), then start them again (`llm-bridge start --mission ID`).
 
 ### Upgrade notes
 

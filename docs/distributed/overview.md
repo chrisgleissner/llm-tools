@@ -2,7 +2,7 @@
 
 Back to the [README](../../README.md).
 
-Standalone Bridge needs none of this and opens no network connection. Distributed
+Standalone Bridge needs none of this and opens no network listener. Distributed
 use lets you list and control missions on other machines from a terminal or a
 browser. It has three roles:
 
