@@ -44,7 +44,8 @@ When the group is finished, `group status` names `llm-bridge group merge GROUP` 
 
 A group has 2 to 8 missions. `--at-once N` (1 to 8, default 3) is the number of provider runs at the same time. All other options are those of
 `mission create` and apply to every mission. Three are fixed: each mission has its own worktree, commits per task, and needs a verifier (`--verifier`
-or `--verifier-name`). A budget applies to each mission, so three missions may use three times the budget.
+or `--verifier-name`). A single `mission create` commits only with `--commit per-task`; a group always does, because `group merge` combines the branches, and
+`group create --commit none` is refused. A budget applies to each mission, so three missions may use three times the budget.
 
 If any step fails, `create` removes what it made. If the process is killed, `group status` shows for example `2 of 3 created`; `group start` refuses
 and `llm-bridge group delete GROUP` removes the rest. That includes the worktree and branch of a member whose creation was cut off, unless they

@@ -460,6 +460,7 @@ def format_created(value: dict[str, Any], config: dict[str, Any]) -> str:
         from .bridge_budget import summary
 
         lines.append(_wrap(f"Budgets apply to each mission ({summary(budget, None)}); the group may use {count} times that."))
+    lines.append(_wrap("Bridge commits each task on its mission's own branch after the verifier passes; group merge combines the branches."))
     lines.append(f"Next  llm-bridge group start {short}")
     return "\n".join(lines)
 

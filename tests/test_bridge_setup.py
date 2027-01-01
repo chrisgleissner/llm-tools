@@ -124,7 +124,7 @@ def test_f3_ignored_setup_files_do_not_keep_a_merged_worktree(world, capsys) -> 
     (world.repo / ".gitignore").write_text("node_modules/\nprepared\n", encoding="utf-8")
     _git(world.repo, "add", ".gitignore")
     _git(world.repo, "commit", "-q", "-m", "ignore")
-    mission_id = _create(world, capsys, "sh -c 'mkdir node_modules; touch node_modules/x prepared'")
+    mission_id = _create(world, capsys, "sh -c 'mkdir node_modules; touch node_modules/x prepared'", "--commit", "per-task")
     assert _run(capsys, "start", "--mission", mission_id)[0] == 0
     wait_for(lambda: _mission(mission_id)["status"] == "COMPLETED", timeout=60, message="the mission finishes")
     wait_for(lambda: _free(mission_id), timeout=60, message="the controller exits")
@@ -218,7 +218,7 @@ def _merged_mission(world, capsys, setup: str, ignore: str) -> tuple[str, Path]:
     (world.repo / ".gitignore").write_text(ignore, encoding="utf-8")
     _git(world.repo, "add", ".gitignore")
     _git(world.repo, "commit", "-q", "-m", "ignore")
-    mission_id = _create(world, capsys, setup)
+    mission_id = _create(world, capsys, setup, "--commit", "per-task")
     assert _run(capsys, "start", "--mission", mission_id)[0] == 0
     wait_for(lambda: _mission(mission_id)["status"] == "COMPLETED", timeout=60, message="the mission finishes")
     wait_for(lambda: _free(mission_id), timeout=60, message="the controller exits")

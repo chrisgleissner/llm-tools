@@ -386,7 +386,7 @@ def render_template(mission: dict[str, Any], tasks: list[dict[str, Any]]) -> str
     for key in ("trust_folder", "auto_continue"):
         if config.get(key):
             policy[key] = True
-    if config.get("commit") and not config.get("commit_by_default"):  # the default is chosen again at creation
+    if config.get("commit"):
         policy["commit"] = str(config["commit"])
         if config.get("push", "never") != "never":
             policy["push"] = str(config["push"])

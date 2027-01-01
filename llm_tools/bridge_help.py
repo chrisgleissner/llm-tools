@@ -787,7 +787,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "mission": ("Save and inspect durable missions", "mission list"),
     "mission create": ("Save an objective and its first task; no provider starts", "mission create --name demo --mode native --file prompt.md --cwd ."),
     "group": ("Run several isolated missions as one group with a limit on provider runs; see help groups", "group status"),
-    "group create": ("Save one isolated mission per issue or plan heading; starts nothing", "group create --issue 12,13,14 --verifier 'python -m pytest -q'"),
+    "group create": ("Save one isolated mission per issue or plan heading, each with a commit per verified task; starts nothing", "group create --issue 12,13,14 --verifier 'python -m pytest -q'"),
     "group start": ("Start every mission of the group that is not running or finished, without attaching", "group start 7c1e22ab"),
     "group status": ("One line per mission of a group, what needs you and the next command; no state changes", "group status"),
     "group merge": ("Combine the finished missions on one branch and verify after each merge; never touches your checkout", "group merge 7c1e22ab"),

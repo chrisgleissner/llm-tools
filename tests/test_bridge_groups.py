@@ -142,8 +142,16 @@ def test_issue_list_names_each_mission_after_its_issue(world, capsys, monkeypatc
     code, out, err = _run(capsys, "group", "create", "--issue", "12,13,14", "--verifier", "true")
     assert code == 0, err
     assert "3 missions · 3 at once" in out and "Next  llm-bridge group start " in out
+    assert "Bridge commits each task on its mission's own branch" in " ".join(out.split()) and max(map(len, out.splitlines())) <= 80
     code, out, _ = _run(capsys, "group", "status")
     assert "not started" in out and "Issue 12" in out and max(map(len, out.splitlines())) <= 80
+
+
+def test_group_create_help_says_that_it_commits(capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(["group", "create", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    assert "a group always commits per task" in text and "none (default)" not in text
 
 
 def _issue(ref, cwd, explicit_repo=None):
