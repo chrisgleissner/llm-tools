@@ -420,6 +420,8 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
             unsupported_options.append("-- COMMAND")
         if args.command_template:
             unsupported_options.append("--command-template")
+        if getattr(args, "setup", None) is not None or getattr(args, "setup_timeout", None) is not None:
+            unsupported_options.append("--setup")
         if args.verifier_argv:
             unsupported_options.append("--verifier-arg")
         if args.verifier_files:

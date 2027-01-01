@@ -1,0 +1,85 @@
+"""``--setup CMD``: one command that prepares a new worktree before the first provider run.
+
+A new worktree has no git-ignored files (``node_modules``, ``.venv``), so a verifier often needs
+this. The command is an argument list without a shell, set only by the local operator. It runs
+once: a success is recorded in the mission, a failure holds the mission and the next start runs it
+again.
+"""
+
+from __future__ import annotations
+
+import os
+import shlex
+from pathlib import Path
+from typing import Any
+
+DEFAULT_TIMEOUT_SECONDS = 600.0
+MAX_TIMEOUT_SECONDS = 3600.0
+HOLD_REASON = "setup-failed"
+
+
+def config_from(args: Any) -> dict[str, Any]:
+    """``{"setup": ...}`` from ``--setup`` and ``--setup-timeout``, or ``{}``; raises ``ValueError``."""
+    command, timeout = getattr(args, "setup", None), getattr(args, "setup_timeout", None)
+    if command is None:
+        if timeout is not None:
+            raise ValueError("--setup-timeout needs --setup COMMAND")
+        return {}
+    if getattr(args, "isolate", "none") != "worktree":
+        raise ValueError("--setup prepares a new worktree: add --isolate worktree")
+    try:
+        argv = shlex.split(command)
+    except ValueError as exc:
+        raise ValueError(f"--setup cannot be split into words: {exc}") from None
+    if not argv:
+        raise ValueError("--setup needs a command, for example --setup \"npm ci\"")
+    seconds = DEFAULT_TIMEOUT_SECONDS if timeout is None else float(timeout)
+    if not 0 < seconds <= MAX_TIMEOUT_SECONDS:
+        raise ValueError(f"--setup-timeout must be between 0 and {int(MAX_TIMEOUT_SECONDS)} seconds")
+    return {"setup": {"argv": argv, "timeout_seconds": seconds}}
+
+
+def ensure(store: Any, mission: dict[str, Any], task_id: int, *, runtime: Path, progress: Any = None) -> bool:
+    """Run the setup command if it has not succeeded yet. ``False``: do not launch a provider now."""
+    config = mission.get("config") or {}
+    setup = config.get("setup")
+    if not setup or config.get("setup_done"):
+        return True
+    from . import bridge_publish, bridge_runtime
+
+    mission_id = str(mission["id"])
+    argv = [str(item) for item in setup["argv"]]
+    log_path = runtime / "setup.log"
+    process_id = store.prepare_managed_process(mission_id, task_id, kind="setup")
+    finished: list[int] = []
+
+    def started(pid: int, token: str) -> None:
+        store.mark_managed_process_running(process_id, process_pid=pid, process_start=token)
+
+    def ended(code: int) -> None:
+        store.finish_managed_process(process_id, exit_code=code, status="EXITED")
+        finished.append(code)
+
+    try:
+        result = bridge_runtime._run_bounded_verifier(
+            argv, str(mission["cwd"]), float(setup["timeout_seconds"]), log_path, on_started=started, on_finished=ended,
+            should_stop=lambda: str(store.get_mission(mission_id)["status"]) in bridge_runtime.VERIFIER_STOP_STATUSES,
+            on_tick=progress.tick if progress is not None else None)
+    except OSError as exc:
+        log_path.write_text(f"could not start: {exc}\n", encoding="utf-8")
+        os.chmod(log_path, 0o600)
+        result, outcome = {"exit_code": None}, f"could not start ({exc.strerror or exc})"
+    else:
+        if result.get("interrupted"):
+            return False
+        outcome = f"timed out after {setup['timeout_seconds']:g} s" if result["timed_out"] else f"exit status {result['exit_code']}"
+    finally:
+        if not finished:
+            store.finish_managed_process(process_id, exit_code=None, status="FAILED")
+    if result["exit_code"] == 0 and not result.get("timed_out"):
+        store.set_mission_config_value(mission_id, "setup_done", True, event_kind="setup-finished")
+        return True
+    command = shlex.join(argv)
+    store.record_runtime_event(mission_id, "setup-failed", {"command": command[:500], "outcome": outcome, "log_path": str(log_path)})
+    bridge_publish.hold_mission(store, mission_id, HOLD_REASON, f"{command[:150]}: {outcome} · log: {log_path}")
+    return False

@@ -839,6 +839,16 @@ def _h_steering(ctx: _EventContext) -> str:
     return _kind_in_words(ctx.kind)
 
 
+@_humanizer(EventKind.SETUP_FINISHED)
+def _h_setup_finished(ctx: _EventContext) -> str:
+    return "Worktree setup finished"
+
+
+@_humanizer(EventKind.SETUP_FAILED)
+def _h_setup_failed(ctx: _EventContext) -> str:
+    return f"Worktree setup failed · {_text(ctx.data.get('outcome'), 100)}"
+
+
 def _humanize_event(event: dict[str, object], numbers: dict[str, str] | None = None) -> tuple[str, bool]:
     """(operator-facing phrase, is_plumbing) for one durable event.
 

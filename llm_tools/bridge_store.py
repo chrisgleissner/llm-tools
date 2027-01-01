@@ -17,9 +17,10 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Iterator
 
+from . import bridge_group_store
 from .bridge_states import (
     ACTIVE_OPERATION_STATUSES, ENDED_MISSION_STATUSES, FINISHED_MISSION_STATUSES, FINISHED_TASK_STATUSES,
     AUTONOMY_ABORT_EXIT_CODE, DELETABLE_MISSION_STATUSES, HALTED_MISSION_STATUSES, MISSION_STATES, MISSION_TRANSITIONS, OPERATOR_DECLINED_EXIT_CODE, REOPENED_MISSION_STATUS, TASK_STATES, TASK_TRANSITIONS,
@@ -811,6 +812,7 @@ class BridgeStore:
         initial_acceptance: list[str] | tuple[str, ...] = (),
         config: dict[str, Any] | None = None,
         isolation: dict[str, Any] | None = None,
+        group: tuple[str, int] | None = None,
     ) -> dict[str, Any]:
         """Create a mission; ``cwd`` is its effective working directory.
 
@@ -852,6 +854,8 @@ class BridgeStore:
                     )
                     task_id = int(cur.lastrowid)  # type: ignore[arg-type]  # lastrowid is set after INSERT
                     self._event(mid, "task-added", {"title": task_title, "priority": 0}, task_id=task_id)
+                if group is not None:
+                    bridge_group_store.add_member(self, group[0], mid, group[1])
         except sqlite3.IntegrityError as exc:
             if "one_active_mission_per_worktree" in str(exc) or "missions.cwd" in str(exc):
                 raise TransitionError(f"an active mission already owns worktree: {canonical_cwd}") from exc
@@ -1306,7 +1310,7 @@ class BridgeStore:
                 self._apply_pending_amendment(task, pending, {"revision": task["revision"]})
             return self.get_task(task_id)
 
-    def begin_operation(self, task_id: int, *, iteration: int, station: str) -> str:
+    def begin_operation(self, task_id: int, *, iteration: int, station: str, gone: Collection[str] = (), absent: Collection[str] = ()) -> str:
         if iteration < 1 or not station:
             raise ValueError("iteration must be positive and station must be non-empty")
         with self._transaction():
@@ -1323,19 +1327,21 @@ class BridgeStore:
                 raise TransitionError(f"task already has unresolved operation {existing_op[0]}")
             if not self._dependencies_complete(task_id):
                 raise TransitionError("task dependency is incomplete")
-            pending = json.loads(task["pending_json"])
-            if pending:
-                self._apply_pending_amendment(task, pending, {"revision": task["revision"]})
-                task = self._task_row(task_id)
-            op_id = uuid.uuid4().hex
-            now = utc_now()
-            self.db.execute("UPDATE tasks SET status='RUNNING',updated_at=? WHERE id=?", (now, task_id))
-            self.db.execute(
-                "INSERT INTO operations(id,mission_id,task_id,iteration,station,status,created_at,updated_at) VALUES(?,?,?,?,?,'PREPARED',?,?)",
-                (op_id, task["mission_id"], task_id, iteration, station, now, now),
-            )
-            self._event(task["mission_id"], "operation-prepared", {"iteration": iteration, "station": station}, task_id=task_id, operation_id=op_id)
-            return op_id
+            if bridge_group_store.take_place(self.db, str(task["mission_id"]), gone, absent):
+                pending = json.loads(task["pending_json"])
+                if pending:
+                    self._apply_pending_amendment(task, pending, {"revision": task["revision"]})
+                    task = self._task_row(task_id)
+                op_id = uuid.uuid4().hex
+                now = utc_now()
+                self.db.execute("UPDATE tasks SET status='RUNNING',updated_at=? WHERE id=?", (now, task_id))
+                self.db.execute(
+                    "INSERT INTO operations(id,mission_id,task_id,iteration,station,status,created_at,updated_at) VALUES(?,?,?,?,?,'PREPARED',?,?)",
+                    (op_id, task["mission_id"], task_id, iteration, station, now, now),
+                )
+                self._event(task["mission_id"], "operation-prepared", {"iteration": iteration, "station": station}, task_id=task_id, operation_id=op_id)
+                return op_id
+        raise bridge_group_store.GroupFull("every place of the mission group is taken")
 
     def mark_operation_running(self, operation_id: str, *, pane_id: str = "", process_pid: int | None = None, process_start: str = "", route_id: str = "", model: str = "") -> None:
         with self._transaction():
@@ -2299,6 +2305,7 @@ class BridgeStore:
             log_paths = [str(row[0]) for row in self.db.execute(
                 "SELECT logs_path FROM operations WHERE mission_id=? AND logs_path IS NOT NULL", (mission_id,))]
             self.db.execute(self._TOMBSTONE_TABLE)
+            bridge_group_store.forget(self.db, mission_id)
             self.db.execute("DELETE FROM missions WHERE id=?", (mission_id,))  # the foreign keys cascade to every dependent table
             self.db.execute("DELETE FROM mission_task_counts WHERE mission_id=?", (mission_id,))  # has no foreign key
             now = utc_now()
@@ -2615,7 +2622,9 @@ class BridgeStore:
         return [dict(row) for row in rows]
 
     def prepare_managed_process(self, mission_id: str, task_id: int, *, kind: str) -> str:
-        if kind != "verifier":
+        # The setup command of a new worktree runs before the task's first operation.
+        allowed = {"verifier": ("VERIFYING",), "setup": ("QUEUED", "READY", "RUNNING")}.get(kind)
+        if allowed is None:
             raise ValueError("unsupported managed process kind")
         process_id = uuid.uuid4().hex
         with self._transaction():
@@ -2623,8 +2632,8 @@ class BridgeStore:
             task = self._task_row(task_id)
             if task["mission_id"] != mission_id:
                 raise TransitionError("managed process task belongs to another mission")
-            if mission["status"] != "RUNNING" or task["status"] != "VERIFYING":
-                raise TransitionError("verifier process requires a running mission and verifying task")
+            if mission["status"] != "RUNNING" or task["status"] not in allowed:
+                raise TransitionError(f"{kind} process requires a running mission and a task in {' or '.join(allowed)}")
             now = utc_now()
             self.db.execute(
                 "INSERT INTO managed_processes(id,mission_id,task_id,kind,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",

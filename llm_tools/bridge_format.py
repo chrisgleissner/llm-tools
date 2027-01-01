@@ -291,7 +291,9 @@ def _hold_text(budget: dict[str, Any], mission_id: str) -> tuple[str, str]:
         command = f"llm-bridge mission set --mission {short_id(mission_id)} --budget-runs N"
         fix = f"raise a limit with: {command} (or --budget-minutes, --budget-provider-changes, --budget-spend)"
     else:
-        command = f"llm-bridge start --mission {short_id(mission_id)}"
+        # `start` leaves a live controller's hold in place; `resume` releases it and runs the setup again.
+        verb = "resume" if budget["hold_reason"] == "setup-failed" else "start"
+        command = f"llm-bridge {verb} --mission {short_id(mission_id)}"
         fix = f"fix the cause, then run: {command}"
     return f"{budget['hold_reason']}{detail} · {fix}", command
 

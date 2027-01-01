@@ -1616,6 +1616,9 @@ def _mission_creation_inputs(args: argparse.Namespace, *, auto_continue: bool) -
     if verifier:
         config["verifier"] = verifier
     config.update(_orchestration_config(args, config))
+    from . import bridge_setup
+
+    config.update(bridge_setup.config_from(args))
     from . import bridge_github
 
     # Read last: every other option is valid before GitHub is asked, and nothing has been saved yet.
@@ -1669,6 +1672,8 @@ def _create_mission_with_task(store: BridgeStore, args: argparse.Namespace, prom
     """Create the mission and its first task; returns ``{"mission": ..., "task": ...}``."""
     name = args.name or derive_mission_name(prompt, "LLM Bridge mission")
     def create(cwd: str, config: dict[str, Any], **extra: Any) -> dict[str, Any]:
+        if getattr(args, "group_member", None):
+            extra["group"] = args.group_member
         if getattr(args, "template_tasks", None):
             from .bridge_templates import create_template_mission
 
@@ -2214,7 +2219,7 @@ MANAGED_ALLOWED: frozenset[tuple[str, str]] = frozenset({
     ("status", ""), ("events", ""), ("agents", ""), ("help", ""),
     ("task", "list"), ("task", "show"),
     ("proposal", "create"), ("proposal", "list"),
-    ("mission", "list"), ("missions", ""),
+    ("mission", "list"), ("missions", ""), ("group", "status"),
 })
 
 
@@ -2238,7 +2243,7 @@ def _managed_allows(args: argparse.Namespace) -> bool:
     by habit; it is not a security boundary.
     """
     command = str(args.command)
-    action_attribute = {"task": "task_action", "proposal": "proposal_action", "mission": "mission_action"}.get(command)
+    action_attribute = {"task": "task_action", "proposal": "proposal_action", "mission": "mission_action", "group": "group_action"}.get(command)
     action = str(getattr(args, action_attribute, "") or "") if action_attribute else ""
     if command == "missions" and getattr(args, "pick", False):
         return False
@@ -2713,12 +2718,20 @@ def _main(argv: list[str] | None = None) -> int:
             human = fmt.format_mission_created if args.mission_action == "create" else (lambda value: fmt.format_mission_list(value["missions"]))
             if not args.include_config:
                 result = strip_frozen_config(result)
+            if args.mission_action == "list":
+                from .bridge_groups import with_group
+
+                result = with_group(result)
             _print_result(result, bool(getattr(args, "json", False)), human)
             return 0
         if args.command == "status":
             result = commands.dispatch(commands.CommandRequest("mission.status", {"full": True}, mission_id=args.mission))
             _print_result(result, args.json, fmt.format_status)
             return 0
+        if args.command == "group":
+            from .bridge_groups import run_group
+
+            return run_group(args)
         if args.command == "wait":
             from .bridge_wait import run_wait
 

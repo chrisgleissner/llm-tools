@@ -249,6 +249,9 @@ class BridgeMissionHooks:
         return (str(config.get("providers", "")), str(config.get("routes", "")), ready)
 
     def on_wait(self, selection: dict[str, Any], target_epoch: int | None) -> None:
+        from . import bridge_group_store
+
+        bridge_group_store.give_up_turn(self.store, self.mission_id)  # waiting for capacity is not waiting for a place
         self._wait_baseline = self._wait_signature()
         projection = self._selection_projection(selection)
         data = {
@@ -637,6 +640,17 @@ class BridgeMissionHooks:
         finally:
             self._wait_baseline = None  # the wait is over; the scheduler's waits must not compare against it
 
+    def _await_group_place(self, task_id: int) -> None:
+        """Wait, with the task READY and no operation open, until the mission's group has a place."""
+        from . import bridge_group_store
+
+        while not self._should_interrupt_wait(task_id):
+            self.progress.tick()
+            if bridge_group_store.place_free(self.store.db, self.mission_id, *bridge_group_store.stale(self.store, self.mission_id)):
+                return
+            time.sleep(1.0)
+        bridge_group_store.give_up_turn(self.store, self.mission_id)
+
     def before_launch(self, context: dict[str, Any], selection: dict[str, Any], scheduler_config: Any, iteration: int) -> bool:
         mission = self.store.get_mission(self.mission_id)
         if mission["status"] != "RUNNING":
@@ -652,12 +666,21 @@ class BridgeMissionHooks:
 
         if bridge_budget.hold_if_reached(self.store, mission) is not None:
             return False  # every launch is checked, so a retry of a failed run counts against the limit too
+        from . import bridge_group_store, bridge_setup
+
+        task_id = int(context["task_id"])
+        if not bridge_setup.ensure(self.store, mission, task_id, runtime=self.controller_logs.parent, progress=self.progress):
+            return False
         if "runs" in bridge_budget.budget_of(mission.get("config")):
             # A scheduler-internal retry would start a provider process without passing here. With a run limit, each
             # launch is a new, counted operation instead; Ralph's own loop retries it.
             scheduler_config.retry_delays = ""
+        gone, absent = bridge_group_store.stale(self.store, self.mission_id)
         try:
-            operation_id = self.store.begin_operation(int(context["task_id"]), iteration=iteration, station=route_id or provider)
+            operation_id = self.store.begin_operation(task_id, iteration=iteration, station=route_id or provider, gone=gone, absent=absent)
+        except bridge_group_store.GroupFull:
+            self._await_group_place(task_id)
+            return False  # select again: capacity may have changed during the wait
         except TransitionError:
             # Mission pause/stop and operation intent serialize in SQLite. If
             # the command won that race, simply reject this launch boundary.
@@ -2708,6 +2731,7 @@ def launch_controller(
     providers: str | None = None,
     routes: str | None = None,
     native_tui: bool | None = None,
+    attach: bool = True,
 ) -> int:
     """Start a detached mission owner, then attach the terminal if interactive.
 
@@ -2724,7 +2748,7 @@ def launch_controller(
         raise RuntimeError(f"another start of mission {short} is still in progress; wait for it, then check: llm-bridge status --mission {short}") from None
     try:
         return _launch_controller_locked(
-            mission_id, start_lock, headless=headless, providers=providers, routes=routes, native_tui=native_tui,
+            mission_id, start_lock, headless=headless, providers=providers, routes=routes, native_tui=native_tui, attach=attach,
         )
     finally:
         start_lock.release()
@@ -2738,6 +2762,7 @@ def _launch_controller_locked(
     providers: str | None,
     routes: str | None,
     native_tui: bool | None,
+    attach: bool = True,
 ) -> int:
     if native_tui is True and headless is True:
         raise ValueError("--headless and --native cannot be combined")
@@ -2770,7 +2795,7 @@ def _launch_controller_locked(
             label = ", ".join(str(ordinal) for ordinal in released)
             print(f"mission {mission_id[:8]} · released task {label} · the provider starts again", file=sys.stderr)
             return 0
-        if not headless and sys.stdin.isatty() and sys.stdout.isatty():
+        if attach and not headless and sys.stdin.isatty() and sys.stdout.isatty():
             runtime = _runtime_directory(mission_id)
             backend = TmuxTerminalBackend()
             handle = _open_existing(backend, runtime, mission_id)
@@ -2848,7 +2873,7 @@ def _launch_controller_locked(
         raise RuntimeError(f"mission {short} is {ready_status.lower()}, so no provider was started · details: llm-bridge status --mission {short}")
     start_lock.release()  # the controller is up; attaching a terminal can block for long
 
-    if headless or not (sys.stdin.isatty() and sys.stdout.isatty()):
+    if headless or not attach or not (sys.stdin.isatty() and sys.stdout.isatty()):
         if headless:
             print(f"mission {mission_id[:8]} running without a terminal station · inspect with: llm-bridge status --mission {mission_id[:8]} · controller log: {log_path}")
         else:

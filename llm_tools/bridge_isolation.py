@@ -51,14 +51,8 @@ def worktrees_root(state_dir: Path) -> Path:
     return state_dir / "worktrees"
 
 
-def prepare(origin_cwd: str | Path, *, mission_id: str, name: str, state_dir: Path) -> dict[str, Any]:
-    """Create the worktree and branch for a new mission and return its facts.
-
-    Refuses a folder that is not in a git repository, a repository without a commit, and a working
-    tree with uncommitted or untracked changes (they would not be in the worktree). The returned
-    ``cwd`` is the folder the providers work in: the worktree root, or the same sub-folder of it when
-    ``origin_cwd`` is below the repository root.
-    """
+def source_facts(origin_cwd: str | Path) -> tuple[Path, Path, str]:
+    """``(folder, repository root, HEAD commit)``; raises ``IsolationError`` when a worktree could not be made from it."""
     origin = Path(origin_cwd).expanduser().resolve(strict=True)
     top = _git(origin, "rev-parse", "--show-toplevel")
     if top.returncode != 0:
@@ -72,7 +66,18 @@ def prepare(origin_cwd: str | Path, *, mission_id: str, name: str, state_dir: Pa
         raise IsolationError(f"cannot read the git status of {root}: {dirty.stderr.strip()}")
     if dirty.stdout.strip():
         raise IsolationError(f"cannot isolate {root}: the working tree has uncommitted changes, which the worktree would not contain; commit or stash them, or omit --isolate")
-    base = head.stdout.strip()
+    return origin, root, head.stdout.strip()
+
+
+def prepare(origin_cwd: str | Path, *, mission_id: str, name: str, state_dir: Path) -> dict[str, Any]:
+    """Create the worktree and branch for a new mission and return its facts.
+
+    Refuses a folder that is not in a git repository, a repository without a commit, and a working
+    tree with uncommitted or untracked changes (they would not be in the worktree). The returned
+    ``cwd`` is the folder the providers work in: the worktree root, or the same sub-folder of it when
+    ``origin_cwd`` is below the repository root.
+    """
+    origin, root, base = source_facts(origin_cwd)
     current = _git(root, "symbolic-ref", "--short", "-q", "HEAD")
     origin_branch = current.stdout.strip() if current.returncode == 0 else ""
     branch = branch_name(name, mission_id)
