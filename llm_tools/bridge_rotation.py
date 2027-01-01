@@ -223,3 +223,14 @@ def usable_entries(enabled: EnabledProviders, conf: dict[str, Any], providers: A
         keep = [name for name, cli in entries(conf, providers, routes) if cli in enabled.names]
         return str(providers or ""), ",".join(keep)
     return ",".join(name for name in _split(providers) if name in enabled.names), ""
+
+
+def unblock(config: dict[str, Any], name: str) -> bool:
+    """End the block of one rotation entry; False when it had none. Every mission that uses the entry is affected."""
+    from . import routes
+
+    names = _split(config.get("routes")) or _split(config.get("providers"))
+    if name not in names:
+        raise ValueError(f"{name!r} is not in this mission's rotation ({', '.join(names) or 'none saved'})")
+    blocked = routes.is_locally_blocked(name)
+    return routes.clear_local_block(name) and blocked

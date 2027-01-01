@@ -21,6 +21,7 @@ from collections.abc import Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Iterator
 
 from . import bridge_group_store
+from . import bridge_verifier_result
 from .bridge_states import (
     ACTIVE_OPERATION_STATUSES, ENDED_MISSION_STATUSES, FINISHED_MISSION_STATUSES, FINISHED_TASK_STATUSES,
     AUTONOMY_ABORT_EXIT_CODE, DELETABLE_MISSION_STATUSES, HALTED_MISSION_STATUSES, MISSION_STATES, MISSION_TRANSITIONS, OPERATOR_DECLINED_EXIT_CODE, REOPENED_MISSION_STATUS, TASK_STATES, TASK_TRANSITIONS,
@@ -99,6 +100,8 @@ def mission_transition_message(mission_id: str, old: str, new: str, *, verb: str
 def mission_delete_refusal(mission_id: str, status: str) -> str:
     """The message for `mission delete` on a mission that is running, paused or stopping."""
     short = str(mission_id)[:8]
+    if status == "STOPPING":
+        return f"mission {short} is still stopping, so it cannot be deleted yet; retry shortly, or wait for it with: llm-bridge wait {short} --for stopped"
     return (f"mission {short} is {status.lower()}, so it cannot be deleted; stop it with: llm-bridge stop --mission {short} "
             f"(or end it with: llm-bridge cancel --mission {short}), then delete it")
 
@@ -731,9 +734,13 @@ class BridgeStore:
             "SELECT id,name,status,updated_at FROM missions WHERE substr(id,1,?)=?", (len(prefix), prefix)
         ).fetchall()
 
+    def missions_named(self, name: str) -> list[sqlite3.Row]:
+        """Missions (id, name, status, updated_at) with exactly this name."""
+        return self.db.execute("SELECT id,name,status,updated_at FROM missions WHERE name=?", (name,)).fetchall()
+
     def missions_newest_first(self) -> list[sqlite3.Row]:
-        """Every mission (id, name, status, cwd, updated_at), most recently updated first."""
-        return self.db.execute("SELECT id,name,status,cwd,updated_at FROM missions ORDER BY updated_at DESC,id").fetchall()
+        """Every mission (id, name, status, cwd, origin_cwd, updated_at), most recently updated first."""
+        return self.db.execute("SELECT id,name,status,cwd,origin_cwd,updated_at FROM missions ORDER BY updated_at DESC,id").fetchall()
 
     def _mission_row(self, mission_id: str) -> sqlite3.Row:
         row = self.db.execute("SELECT * FROM missions WHERE id=?", (mission_id,)).fetchone()
@@ -781,6 +788,7 @@ class BridgeStore:
             found = dependencies[int(task["id"])]
             task["depends_on"] = [dep for dep, _ in found]
             task["depends_on_ordinals"] = sorted(ordinal for _, ordinal in found)
+        bridge_verifier_result.attach(self.db, tasks)
         return tasks
 
     def _next_ordinal(self, mission_id: str) -> int:
@@ -1470,7 +1478,8 @@ class BridgeStore:
             raise KeyError(f"unknown operation: {operation_id}")
         return dict(row)
 
-    def finish_operation(self, operation_id: str, *, exit_code: int, logs_path: str | None = None) -> dict[str, Any]:
+    def finish_operation(self, operation_id: str, *, exit_code: int, logs_path: str | None = None, cause: str = "") -> dict[str, Any]:
+        """Record how a provider run ended. ``cause`` (``usage-limit``) says why when the exit status alone does not."""
         with self._transaction():
             op = self.db.execute("SELECT * FROM operations WHERE id=?", (operation_id,)).fetchone()
             if op is None:
@@ -1507,7 +1516,7 @@ class BridgeStore:
             now = utc_now()
             self.db.execute("UPDATE operations SET status='EXITED',exit_code=?,logs_path=?,updated_at=? WHERE id=?", (int(exit_code), logs_path, now, operation_id))
             self.db.execute("UPDATE tasks SET status=?,updated_at=? WHERE id=?", (status, now, task["id"]))
-            self._event(op["mission_id"], "operation-exited", {"exit_code": int(exit_code), "task_status": status, "logs_path": logs_path, "provider_started": exit_code not in (143, 78)}, task_id=task["id"], operation_id=operation_id)
+            self._event(op["mission_id"], "operation-exited", {"exit_code": int(exit_code), "task_status": status, "logs_path": logs_path, "provider_started": exit_code not in (143, 78), **({"cause": cause} if cause else {})}, task_id=task["id"], operation_id=operation_id)
         return self.get_task(int(op["task_id"]))
 
     def reconcile_interrupted_operations(self, mission_id: str, *, cause: str = "") -> int:
@@ -1615,7 +1624,7 @@ class BridgeStore:
             return None
         return dict(data)
 
-    def continue_task_after_provider_failure(self, operation_id: str, *, max_failures: int, max_autonomy_aborts: int = 0) -> dict[str, Any] | None:
+    def continue_task_after_provider_failure(self, operation_id: str, *, max_failures: int, max_autonomy_aborts: int = 0, cause: str = "") -> dict[str, Any] | None:
         """Requeue known provider failures at a safe boundary, within a budget.
 
         ``max_autonomy_aborts`` is how many runs per task that the scheduler's
@@ -1630,6 +1639,11 @@ class BridgeStore:
         """
         if max_failures < 1:
             raise ValueError("max_failures must be positive")
+        # A run that ended at a confirmed usage limit is no failure of the provider; after any limit notice it is no stop by the watchdog.
+        def without(field: str, value: str) -> str:
+            return ("NOT EXISTS (SELECT 1 FROM events e WHERE e.mission_id=o.mission_id AND e.kind='provider-result-diagnosed' "
+                    f"AND json_extract(e.data_json,'$.operation_id')=o.id AND json_extract(e.data_json,'$.failure.{field}')='{value}')")
+
         with self._transaction():
             op = self.db.execute("SELECT * FROM operations WHERE id=?", (operation_id,)).fetchone()
             if op is None:
@@ -1645,7 +1659,8 @@ class BridgeStore:
                 return None
             if op["exit_code"] == AUTONOMY_ABORT_EXIT_CODE:
                 aborts = int(self.db.execute(
-                    "SELECT COUNT(*) FROM operations WHERE task_id=? AND status='EXITED' AND exit_code=?",
+                    "SELECT COUNT(*) FROM operations o WHERE o.task_id=? AND o.status='EXITED' AND o.exit_code=? "
+                    f"AND {without('cause', 'provider-quota')}",
                     (task["id"], AUTONOMY_ABORT_EXIT_CODE),
                 ).fetchone()[0])
                 if aborts > max_autonomy_aborts:
@@ -1665,8 +1680,7 @@ class BridgeStore:
             # eventually leave the task BLOCKED with nothing for the loop to run.
             failures = int(self.db.execute(
                 "SELECT COUNT(*) FROM operations o WHERE o.task_id=? AND o.status='EXITED' AND o.exit_code<>0 AND o.exit_code<>? "
-                "AND NOT EXISTS (SELECT 1 FROM events e WHERE e.mission_id=o.mission_id AND e.kind='provider-result-diagnosed' "
-                "AND json_extract(e.data_json,'$.operation_id')=o.id AND json_extract(e.data_json,'$.failure.class')='capacity')",
+                f"AND {without('class', 'capacity')}",
                 (task["id"], OPERATOR_DECLINED_EXIT_CODE),
             ).fetchone()[0])
             if failures > max_failures:
@@ -1686,6 +1700,7 @@ class BridgeStore:
                 "max_failures": max_failures,
                 "from": old,
                 "to": "READY",
+                **({"cause": cause} if cause else {}),
             }, task_id=task["id"], operation_id=operation_id)
         return self.get_task(int(op["task_id"]))
 

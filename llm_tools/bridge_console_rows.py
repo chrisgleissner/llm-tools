@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import textwrap
-from . import bridge_format
+from . import bridge_format, bridge_verifier_result
 from .bridge_format import plain_reason
 from .bridge_glyphs import localize_cells
 from .bridge_wording import NEXT_NOTHING, finished_next
@@ -192,6 +192,7 @@ class _ViewRows:
                 f"proposed by {_text(task['proposed_by_operation'], 32)}" if _known(task.get("proposed_by_operation")) else "",
             ) if part),
             *([line] if (line := _last_run_line(self.snapshot, task)) else []),
+            *([failed[0].upper() + failed[1:]] if (failed := bridge_verifier_result.sentence(task, console=True)) else []),
             "Dependencies: " + (", ".join(_text(item, 32) for item in dependencies) if isinstance(dependencies, list) and dependencies else "none"),
             "Acceptance criteria:",
             *([f"  {index + 1}. {_cut_text(item, 240)}" for index, item in enumerate(acceptance[:_MAX_DETAIL_ITEMS])] if isinstance(acceptance, list) and acceptance else ["  none recorded"]),

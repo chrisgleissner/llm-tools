@@ -104,8 +104,8 @@ pause or stop says the mission is already paused or stopped.
 
 More help topics: @@TOPIC_LIST@@ (llm-bridge help lists them with descriptions).
 Every public command also has --help. ID and task numbers are placeholders.
---mission accepts a unique ID prefix (3+ characters) and may be omitted when you
-run the command inside the mission's folder.""",
+--mission accepts a unique ID prefix (3+ characters) or a unique name, and may be
+omitted when you run the command inside the mission's folder.""",
     "terms": """Words Bridge uses
 
 Mission      One piece of work in one folder: your objective plus an ordered list of
@@ -356,7 +356,7 @@ and status shows the current state.""",
 A provider that exits without an error has not necessarily done the work. Inspect task source, evidence and
 acceptance conditions; use the actual mission and task IDs:
   llm-bridge task show --mission ID --task 1 --json
-  llm-bridge task output --mission ID --task 1        the provider's output of the last run
+  llm-bridge task output --mission ID --task 1        the provider's output of the last run (--verifier: the verifier's)
   llm-bridge task diff --mission ID --task 1          the files that run changed in the working tree
   llm-bridge task verify --mission ID --task 1 --evidence 'pytest: 12 passed'
   llm-bridge task approve --mission ID --task 1 --evidence 'reviewed'

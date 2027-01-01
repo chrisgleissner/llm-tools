@@ -809,6 +809,12 @@ def stale_usage_provider(provider: str, source: str, source_mtime: int | None, e
     }
 
 
+def sample_is_too_old(mtime: int | None, env: dict[str, str] | None = None) -> bool:
+    """Whether a stored sample is from before ``LLM_USAGE_SAMPLES_SINCE``, which a reader sets that needs usage from after an event."""
+    since = num((env or os.environ).get("LLM_USAGE_SAMPLES_SINCE"))
+    return since is not None and (mtime is None or mtime < since)
+
+
 def stale_if_local_snapshot(
     provider: str,
     obj: dict[str, Any] | None,
@@ -818,7 +824,7 @@ def stale_if_local_snapshot(
 ) -> dict[str, Any] | None:
     if obj is None:
         return None
-    if local_snapshot_is_stale(source_mtime, env) and provider_snapshot_requires_fresh_source(obj, env):
+    if sample_is_too_old(source_mtime, env) or (local_snapshot_is_stale(source_mtime, env) and provider_snapshot_requires_fresh_source(obj, env)):
         return stale_usage_provider(provider, source, source_mtime, env)
     return obj
 
@@ -842,6 +848,8 @@ def _read_claude_usage_cache(
         if not cache.is_file() or cache.stat().st_size <= 0:
             return None
         mtime = int(cache.stat().st_mtime)
+        if sample_is_too_old(mtime, env):
+            return None
         norm = normalize_claude_obj(json.loads(cache.read_text(encoding="utf-8")), str(cache))
     except (OSError, json.JSONDecodeError):
         return None

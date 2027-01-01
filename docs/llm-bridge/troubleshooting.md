@@ -61,7 +61,10 @@ What to do:
 1. Look at the numbers: `llm-bridge usage`, or `llm-usage --watch 60`.
 2. To work sooner, add a provider that has capacity:
    `llm-bridge rotation --set claude,codex`.
-3. To stop waiting, `llm-bridge pause` holds the mission and `llm-bridge resume`
+3. `status` shows a `Blocked` row when Bridge holds a provider back after a usage
+   limit or a failure. End the block with the command in that row:
+   `llm-bridge rotation --unblock claude`.
+4. To stop waiting, `llm-bridge pause` holds the mission and `llm-bridge resume`
    continues it later.
 
 ### Task blocked on a question
@@ -89,15 +92,21 @@ exit`) also holds the task BLOCKED. Run `llm-bridge start` again and choose
 What you see: the provider's own terminal in the station shows its usage limit
 notice (`Claude usage limit reached`, `You've hit your usage limit`), and the
 Activity view shows `usage limit reached, resets in ...` or `reset time
-unknown`.
+unknown`. Or `Needs you` says `claude shows a limit notice ("..."), but 80% is
+left; check the session`.
 
 Why: in native mode the provider talks to you directly. Bridge reads the
-station screen, recognises the notice, records when the provider is usable
-again and moves to the next provider in the rotation at a safe point. A notice
-without a reset time is retried after a short backoff.
+station screen and compares the notice with the provider's usage. When the
+usage confirms the limit or cannot be read, Bridge ends the waiting session and
+moves to the next provider in the rotation. When usage shows capacity left, the
+notice may be something the agent printed, so Bridge leaves the session alone.
 
-What to do: nothing, unless every provider is limited (see [Waiting for
-capacity](#waiting-for-capacity)). To switch at once, run
+What to do: for the `Needs you` line, run `llm-bridge attach` and look at the
+session; type a prompt to continue it, or `llm-bridge finish` to end it.
+Otherwise nothing, unless every provider is limited (see [Waiting for
+capacity](#waiting-for-capacity)). A mission that is held with `usage-limit`
+made no progress for 24 hours while usage could not be read: check the sign-in
+with `llm-bridge doctor`, then run `llm-bridge start`. To switch at once, run
 `llm-bridge steer --kind handoff --to codex`. `llm-bridge usage` shows the
 capacity Bridge currently believes each provider has.
 
@@ -187,7 +196,7 @@ option.
 
 ### mission-not-found
 
-Exit 3. No mission matches the ID prefix you gave, or there is no mission for
+Exit 3. No mission matches the ID prefix or name you gave, or there is no mission for
 the current folder.
 
 List missions with `llm-bridge mission list` and pass `--mission ID` (three or
@@ -214,7 +223,8 @@ first: see `llm-bridge task list`.
 
 ### mission-ambiguous
 
-Exit 3. The ID prefix matches more than one mission.
+Exit 3. The ID prefix, name or folder matches more than one mission; the message
+lists them.
 
 Use more characters of the ID, copied from `llm-bridge mission list`.
 

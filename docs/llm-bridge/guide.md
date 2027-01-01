@@ -81,8 +81,15 @@ Three facts explain most of Bridge's behaviour:
    several missions can work on one repository at the same time. Bridge
    creates the worktree under its state directory on a new branch
    `bridge/<name>-<id>` from the current commit. The folder must be in a git
-   repository with a clean working tree. `llm-bridge status` shows the branch;
-   bring the work back from the repository with `git merge bridge/<name>-<id>`.
+   repository with a clean working tree. `llm-bridge status` shows the branch and
+   the command that brings the work back. With a verifier, Bridge commits each
+   task after the verifier passes (`--commit none` turns that off), so the command
+   is a `git merge`. This default needs a git `user.name` and `user.email`;
+   without them nothing is committed and `mission create` says so. When such a
+   commit fails, for example in a hook, the mission goes on and `status` says what
+   is not committed and why. With an explicit `--commit per-task` a failed commit
+   holds the mission. For work that is still uncommitted the printed command
+   commits first.
    `llm-bridge mission delete` removes the worktree and branch when the worktree
    has no uncommitted changes and no git-ignored files (such as `.env` or a local
    database; dependency and cache folders such as `node_modules` and `__pycache__`

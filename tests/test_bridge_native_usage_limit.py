@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import threading
 import time
+import zlib
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,12 +17,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from llm_tools import common, ralph_robin, routes
+from llm_tools import bridge_limit_watch, common, ralph_robin, routes, scheduler
 from llm_tools.bridge import main, status_snapshot
+from llm_tools.bridge_event_text import _humanize_event
 from llm_tools.bridge_runtime import BridgeMissionHooks, _process_start_token
 from llm_tools.bridge_store import BridgeStore
 from llm_tools.terminal import TerminalHandle, TmuxTerminalBackend
 from tests import process_hygiene
+from tests.conftest import wait_for
 
 FIXTURES = Path(__file__).parent / "fixtures" / "usage_limit"
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -47,7 +52,8 @@ def native(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     shown = {"text": screen("claude_usage_limit_reached.txt")}
 
     def activity_screen(_self, _handle, *, pane: str = "provider", seen_epoch: int | None = None):
-        return 7, (None if seen_epoch == 7 else shown["text"])  # tmux skips the capture while the pane is unchanged
+        epoch = zlib.crc32(shown["text"].encode())
+        return epoch, (None if seen_epoch == epoch else shown["text"])  # tmux skips the capture while the pane is unchanged
 
     monkeypatch.setattr(TmuxTerminalBackend, "pane_activity_screen", activity_screen)
     store = BridgeStore(tmp_path / "state" / "bridge.sqlite3")
@@ -78,13 +84,17 @@ def _run_ralph(native, hooks: BridgeMissionHooks, providers: str, runner) -> int
     )
 
 
-def _watch_until_ended(scheduler_config) -> int:
-    """What the scheduler's tmux wait loop does: poll the observer until it ends the run."""
-    for _ in range(5):
-        ended = scheduler_config.process_observer()
-        if ended:
-            return int(ended)
-    raise AssertionError("the observer never ended the run although the pane shows a usage-limit notice")
+def _watch_until_ended(scheduler_config, usage: dict[str, Any] | None = None) -> int:
+    """What the scheduler's tmux wait loop does: poll the observer until it ends the run.
+
+    ``usage`` is what the provider's usage reads as once it printed its notice; by default its limit, until RESET.
+    """
+    full = {"available": True, "five_hour": {"remaining": 0, "resets_at": RESET}, "week": {"remaining": 60}}
+    usages = json.loads(os.environ["LLM_SCHEDULER_USAGE_JSON"])
+    os.environ["LLM_SCHEDULER_USAGE_JSON"] = json.dumps({**usages, scheduler_config.provider: usage or full})  # the fixture restores it
+    ended: list[int] = []
+    wait_for(lambda: ended.append(scheduler_config.process_observer() or 0) or ended[-1], timeout=10, interval=0.01, message="the observer never ended the run although the pane shows a usage-limit notice")
+    return ended[-1]
 
 
 def _kinds(store: BridgeStore, mission_id: str) -> list[str]:
@@ -144,13 +154,15 @@ def test_without_another_ready_provider_the_mission_waits_visibly_with_the_reset
 
 def test_a_notice_with_an_unknown_reset_blocks_for_the_default_backoff(native) -> None:
     native.patch.setenv("LLM_TOOLS_LOCAL_BLOCK_BACKOFF", "600")
+    native.patch.setattr(bridge_limit_watch, "QUIET_SECONDS", 0.0)
     native.pane["text"] = screen("claude_limit_without_reset.txt")
     mission_id, hooks = native.mission("claude,codex")
     launched: list[str] = []
 
     def run_provider(scheduler_config) -> int:
         launched.append(scheduler_config.provider)
-        return _watch_until_ended(scheduler_config) if scheduler_config.provider == "claude" else 0
+        unreadable = {"available": False, "reason": "network-error"}
+        return _watch_until_ended(scheduler_config, unreadable) if scheduler_config.provider == "claude" else 0
 
     assert _run_ralph(native, hooks, "claude,codex", run_provider) == 0
     assert launched == ["claude", "codex"]
@@ -172,7 +184,99 @@ def test_codex_notice_is_recognized_for_a_codex_run(native) -> None:
     assert _run_ralph(native, hooks, "codex,claude", run_provider) == 0
     assert launched == ["codex", "claude"]
     block = routes.read_local_block("codex")
-    assert block is not None and block["blocked_until"] == NOW + 2 * 3600 + 13 * 60
+    assert block is not None and block["blocked_until"] == RESET
+    limit = next(event for event in native.store.events(mission_id) if event["kind"] == "provider-usage-limit")["data"]
+    assert limit["reset_text"] and limit["reset_epoch"] == RESET  # the usage data wins over the text
+
+
+def test_usage_with_capacity_left_keeps_the_session_and_asks_the_operator_to_look(native, capsys) -> None:
+    from llm_tools.bridge_console_snapshot import _bounded_snapshot
+    from llm_tools.bridge_console_text import _needs_you_rows
+
+    mission_id, hooks = native.mission("claude,codex")
+    launched: list[str] = []
+
+    def limits() -> list[dict[str, Any]]:
+        return [event["data"] for event in native.store.events(mission_id) if event["kind"] == "provider-usage-limit"]
+
+    def run_provider(scheduler_config) -> int:
+        launched.append(scheduler_config.provider)
+        observed: list[Any] = []
+        wait_for(lambda: observed.append(scheduler_config.process_observer()) or limits(), timeout=10, interval=0.01)
+        native.patch.setattr(bridge_limit_watch, "QUIET_SECONDS", 0.0)
+        observed.extend(scheduler_config.process_observer() for _ in range(5))
+        assert observed == [None] * len(observed) and [limit["usage"] for limit in limits()] == ["contradicted"]
+        needed = status_snapshot(mission_id)["needs_you"]
+        assert needed["kind"] == "provider" and needed["command"] == f"llm-bridge attach --mission {mission_id[:8]}"
+        assert needed["message"].startswith('claude shows a limit notice ("Usage limit reached · limit resets 11:40pm"), but 80% is left; check the session')
+        assert _needs_you_rows(_bounded_snapshot(status_snapshot(mission_id)))[0].startswith('claude shows a limit notice ("Usage limit')
+        native.pane["text"] = "● Next step.\n\n❯ \n"
+        assert scheduler_config.process_observer() is None
+        assert [limit["usage"] for limit in limits()] == ["contradicted", "gone"] and status_snapshot(mission_id)["needs_you"] is None
+        return 0
+
+    assert _run_ralph(native, hooks, "claude,codex", run_provider) == 0
+    assert launched == ["claude"] and routes.read_local_block("claude") is None
+
+
+WORKING = screen("claude_usage_limit_reached.txt").split("╭")[0] + "✻ Cooking… (42s · esc to interrupt)\n\n❯ \n"
+CONTINUED = screen("claude_usage_limit_reached.txt").split("╭")[0] + "● That line is from the fixture; the tests pass.\n\n❯ \n"
+MENU = screen("claude_usage_limit_reached.txt").split("╭")[0] + "What do you want to do?\n\n❯ 1. Stop and wait for limit to reset\n  2. Upgrade your plan\n"
+
+
+@pytest.mark.parametrize(("usage", "text", "quiet", "expected"), [
+    ("confirmed", None, 0, "end"),
+    ("confirmed", MENU, 0, "end"),
+    ("confirmed", WORKING, 90, None),
+    ("confirmed", CONTINUED, 90, None),
+    ("unknown", None, 59, None),
+    ("unknown", None, 60, "end"),
+    ("unknown", WORKING, 90, None),
+    ("unknown", CONTINUED, 90, None),
+    ("contradicted", None, 300, "report"),
+    ("contradicted", WORKING, 300, None),
+])
+def test_a_notice_ends_a_session_only_when_the_provider_waits_at_it(usage: str, text: str | None, quiet: float, expected: str | None) -> None:
+    checked: list[str] = []
+
+    def judge(notice: Any) -> Any:
+        checked.append(notice.notice)
+        return scheduler.ReachedLimit(notice, usage, 0)
+
+    watch = bridge_limit_watch.LimitWatch("claude", judge)
+    shown = text or screen("claude_usage_limit_reached.txt")
+    assert watch.look(shown, 1000.0) is None and watch.look(None, 1000.0) is None
+    if expected or usage == "unknown" and not text:
+        wait_for(lambda: bool(checked) and bool(watch._answer), timeout=5, interval=0.01)
+    found = watch.look(shown, 1000.0 + quiet)
+    assert (found[0] if found else None) == expected
+    if text in (WORKING, CONTINUED):
+        assert not checked  # the usage is not even read
+
+
+def test_the_usage_is_not_read_in_the_thread_that_watches_the_session() -> None:
+    answer = threading.Event()
+    watch = bridge_limit_watch.LimitWatch("claude", lambda notice: answer.wait(30) and scheduler.ReachedLimit(notice, "confirmed", 0))
+    try:
+        started = time.monotonic()
+        assert [watch.look(screen("claude_usage_limit_reached.txt"), float(moment)) for moment in range(0, 200, 2)] == [None] * 100
+        assert time.monotonic() - started < 10
+    finally:
+        answer.set()
+    wait_for(lambda: watch.look(None, 300.0), timeout=5, interval=0.01)
+
+
+def test_a_contradicted_notice_is_checked_again_because_usage_can_lag() -> None:
+    usages = ["contradicted", "contradicted", "confirmed"]
+    watch = bridge_limit_watch.LimitWatch("claude", lambda notice: scheduler.ReachedLimit(notice, usages.pop(0), 0))
+    found: list[str] = []
+    for step in range(4):
+        moment = step * bridge_limit_watch.RECHECK_SECONDS
+        for _ in range(3):
+            seen = watch.look(screen("claude_usage_limit_reached.txt"), moment)
+            found.extend([seen[0]] if seen else [])
+            wait_for(lambda: watch._answer is None or bool(watch._answer), timeout=5, interval=0.01)
+    assert found[:2] == ["report", "end"]
 
 
 def test_prose_that_mentions_a_usage_limit_does_not_end_the_run(native) -> None:
@@ -191,16 +295,12 @@ def test_prose_that_mentions_a_usage_limit_does_not_end_the_run(native) -> None:
 
 
 def test_a_notice_must_be_seen_on_two_reads_before_the_run_ends(native) -> None:
-    mission_id, hooks = native.mission("claude,codex")
-    results: list[Any] = []
-
-    def run_provider(scheduler_config) -> int:
-        results.append(scheduler_config.process_observer())  # first read: candidate only
-        results.append(scheduler_config.process_observer())  # unchanged pane, same verdict: confirmed
-        return 0
-
-    assert _run_ralph(native, hooks, "claude,codex", run_provider) == 0
-    assert results == [None, common.AUTONOMY_ABORT_STATUS]
+    checked: list[Any] = []
+    watch = bridge_limit_watch.LimitWatch("claude", checked.append)
+    watch.look(native.pane["text"], 1.0)
+    assert watch._answer is None  # first read: candidate only
+    watch.look(None, 3.0)
+    wait_for(lambda: checked, timeout=5, interval=0.01)
 
 
 def test_the_provider_process_tree_is_stopped_before_the_pane_is_reused(native) -> None:
@@ -222,3 +322,28 @@ def test_usage_limit_event_has_a_phrase_for_the_activity_view(native) -> None:
     from llm_tools.bridge_vocab import EventKind
 
     assert str(EventKind.PROVIDER_USAGE_LIMIT) in _HUMANIZERS
+
+
+def test_two_limits_in_one_task_do_not_count_as_two_watchdog_stops(native) -> None:
+    """Status 75 is also what an ended native run reports; a limit must not use up the one hand-over of a stalled run."""
+    mission_id, hooks = native.mission("claude,codex")
+    launched: list[str] = []
+
+    def run_provider(scheduler_config) -> int:
+        launched.append(scheduler_config.provider)
+        if len(launched) > 2:
+            return 0
+        native.pane["text"] = screen("claude_usage_limit_reached.txt" if scheduler_config.provider == "claude" else "codex_try_again_in.txt")
+        return _watch_until_ended(scheduler_config)
+
+    def both_limits_pass(*_args, **_kwargs) -> bool:
+        native.patch.setenv("LLM_USAGE_NOW_EPOCH", str(NOW + 86400))
+        return True
+
+    native.patch.setattr(ralph_robin, "suspend_until_available", both_limits_pass)
+    assert _run_ralph(native, hooks, "claude,codex", run_provider) == 0
+    assert launched[:2] == ["claude", "codex"] and len(launched) == 3
+    assert "provider-handoff-exhausted" not in _kinds(native.store, mission_id)
+    texts = [_humanize_event(event)[0] for event in native.store.events(mission_id)]
+    assert "Provider stopped at its usage limit on task 1" in texts
+    assert not any("no progress" in text for text in texts)

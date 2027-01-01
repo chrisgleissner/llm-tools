@@ -381,7 +381,7 @@ def _is_read_only(args: argparse.Namespace) -> bool:
     if command == "proposal":
         return getattr(args, "proposal_action", "") == "list"
     if command == "rotation":
-        return not any(getattr(args, key, None) is not None for key in ("set_list", "routes", "providers"))
+        return not any(getattr(args, key, None) is not None for key in ("set_list", "routes", "providers", "unblock"))
     return False
 
 
@@ -405,6 +405,10 @@ def _resolve_parsed_mission(args: argparse.Namespace, *, optional: bool = False,
                 prefer_station=getattr(args, "command", "") in {"attach", "detach"},
                 reopen_completed=getattr(args, "command", "") == "task" and getattr(args, "task_action", "") == "add",
                 station_command=getattr(args, "command", "") in {"attach", "detach", "finish", "station"},
+                deleting=getattr(args, "command", "") == "mission" and getattr(args, "mission_action", "") == "delete",
+                controlling=getattr(args, "command", "") in {"rotation", "stop", "cancel"},
+                starting=getattr(args, "command", "") == "start",
+                notify=lambda text: print(text, file=sys.stderr),
             )
             setattr(args, attribute, resolved)
     except MissionNotFound:
@@ -664,6 +668,8 @@ def _apply_operator_effect(store: BridgeStore, mission_id: str, payload: dict[st
                 raise TransitionError(f"task {verified.get('ordinal', task_id)} cannot be approved yet: the verifier is still running · wait for it with: llm-bridge wait {mission_id[:8]}")
             # Without --approve, evidence is recorded and the task keeps awaiting approval.
             result = store.verify_task(task_id, evidence=str(payload.get("evidence", "")), approved=approved, record_only=not approved)
+            if approved and verified.get("verifier_failure"):
+                result["verifier_failure"] = verified["verifier_failure"]  # the receipt says what the operator overrode
         elif action == "task.reject":
             task_id = int(payload["task_id"])
             _require_task(store, mission_id, task_id)
@@ -881,7 +887,7 @@ def _task_result(args: argparse.Namespace, *, preserve_receipt: bool = False) ->
             result = commands.dispatch(commands.CommandRequest("task.show", {"task_id": task_id}, mission_id=args.mission))
         elif args.task_action in {"output", "diff"}:
             task_id = int(_resolve_task(store, args.mission, args.task, args.task_by_id)["id"])
-            result = commands.dispatch(commands.CommandRequest(f"task.{args.task_action}", {"task_id": task_id}, mission_id=args.mission))
+            result = commands.dispatch(commands.CommandRequest(f"task.{args.task_action}", {"task_id": task_id, **({"verifier": True} if getattr(args, "verifier", False) else {})}, mission_id=args.mission))
         else:
             task = _resolve_task(store, args.mission, args.task, args.task_by_id)
             payload: dict[str, Any] = {"task_id": int(task["id"])}
@@ -1664,6 +1670,15 @@ def _orchestration_config(args: argparse.Namespace, config: dict[str, Any] | Non
     config = config or {}
     commit, push = getattr(args, "commit", None), getattr(args, "push", None)
     out: dict[str, Any] = {}
+    if commit is None and getattr(args, "isolate", "none") == "worktree" and (config.get("verifier") or {}).get("argv"):
+        # Otherwise the work stays uncommitted in the worktree and merging the branch brings nothing.
+        missing = bridge_publish.missing_identity(args.cwd) if push is None else ""
+        if missing:
+            out["uncommitted_reason"] = missing
+            print(f"note: Bridge will not commit the tasks of this mission: {missing}. Set them, then use: llm-bridge mission set --commit per-task", file=sys.stderr)
+        else:
+            commit = "per-task"
+            out["commit_by_default"] = push is None
     if commit is not None or push is not None:
         out["commit"], out["push"] = bridge_publish.validate_policy(commit, push)
     if getattr(args, "push_default_branch", False):
@@ -1997,7 +2012,7 @@ def validated_orchestration_patch(mission_id: str, params: dict[str, Any]) -> tu
         commit, push = bridge_publish.validate_policy(
             params["commit"] if params.get("commit") is not None else config.get("commit"),
             params["push"] if params.get("push") is not None else config.get("push"))
-        policy = {"commit": commit, "push": push}
+        policy = {"commit": commit, "push": push, "commit_by_default": False, "uncommitted_reason": None}
         if commit != "none" or push != "never":
             _publish_requirements(row.get("isolation") == "worktree", bool((config.get("verifier") or {}).get("argv")))
     budget: dict[str, Any] | None = None
@@ -2947,6 +2962,13 @@ def _main(argv: list[str] | None = None) -> int:
             if result.get("status") == "REJECTED":
                 return _fail_rejected(result, "station update rejected", args.json)
             _print_result(result, args.json, lambda value: fmt.format_command_receipt("station", value, args.mission))
+            return 0
+        if args.command == "rotation" and args.unblock is not None:
+            from . import bridge_rotation
+
+            with open_store(readonly=True) as store:
+                was_blocked = bridge_rotation.unblock(store.get_mission(args.mission)["config"], args.unblock)
+            _print_result({"schema_version": 1, "mission_id": args.mission, "unblocked": args.unblock, "was_blocked": was_blocked}, args.json, fmt.format_rotation)
             return 0
         if args.command == "rotation":
             params = {"set": args.set_list, "routes": args.routes, "providers": args.providers}

@@ -197,6 +197,9 @@ is refused (`--headless and --native cannot be combined`).
   providers you list are what runs.
 - `llm-bridge rotation --set LIST` is the one documented way to change a
   rotation of a saved mission. `--routes` and `--providers` still work.
+- `llm-bridge rotation --unblock NAME` ends the block that a usage limit or a
+  failure put on a provider or route. `status` shows each block in a `Blocked`
+  row with the reason, the provider's notice, the time of the next try and this command.
 
 `mission create` and `start --providers/--routes` check every rotation entry
 with the check `rotation --set` uses.
@@ -237,11 +240,19 @@ listed under [Local state and config](#local-state-and-config).
 
 ### Resolving `--mission`
 
-- `--mission` (short `-m`) accepts a full mission ID or a unique prefix of 3 or
-  more characters.
+- `--mission` (short `-m`) accepts a full mission ID, a unique prefix of 3 or
+  more characters, or the mission's exact name. When several missions have the name, it
+  means the one that is not completed or cancelled. `mission delete` refuses such
+  a name, and a name that reads like an ID prefix, and asks for the ID.
 - When it is omitted, Bridge uses the one unfinished mission whose folder is the
-  current folder or a parent of it. A live mission wins over stopped or failed
-  ones.
+  current folder or a parent of it. For a mission created with
+  `--isolate worktree`, the folder it was created from counts as well. A live
+  mission wins over stopped or failed ones.
+- Missions that were never started do not get in the way of the one that is
+  active. Commands that only read (`status`, `wait`, `task list`, `task show`,
+  `task output`, `task diff`) use the only running or paused mission; `rotation`,
+  `stop` and `cancel` use the only running one. One line on standard error names
+  the other missions. `start` uses the only mission that can be started.
 - With no match, or several, the error lists candidates.
 - CLI commands print human-readable text. Add `--json` (short `-j`) for the
   stable machine-readable form.
@@ -802,6 +813,7 @@ llm-bridge task add --mission MISSION_ID --file follow-up.md \
 llm-bridge task list --mission MISSION_ID        # first 200 tasks in run order; --all, or --limit N --offset N
 llm-bridge task show --mission MISSION_ID --task N
 llm-bridge task output --mission MISSION_ID --task N   # provider log of the last run; --follow while it runs
+llm-bridge task output --mission MISSION_ID --task N --verifier   # what the last verifier run printed
 llm-bridge task diff --mission MISSION_ID --task N     # working-tree change since that run started
 llm-bridge task priority --mission MISSION_ID --task N --value 10
 llm-bridge task reorder --mission MISSION_ID --task N --value 20
@@ -902,6 +914,10 @@ llm-bridge mission create --file objective.md --cwd "$PWD" \
   no more than 3600 seconds.
 - If no verifier is configured, the task remains in `REVIEW` for operator
   review. A failing verifier or timeout also leaves it uncompleted.
+- While such a task awaits review, `status`, `task show`, `task list`, the console
+  and the approval receipt say `verifier failed (exit 1)`. Read what it printed with
+  `llm-bridge task output --task N --verifier`. Approving stays possible; the
+  decision is the operator's.
 
 Placeholders:
 
@@ -1239,7 +1255,10 @@ failed or paused, or the mission has no tasks) records one
   all completed completes, and a mission whose tasks are all cancelled stops.
 
 While a provider's capacity cannot be determined (not signed in, no usage data),
-the task stays READY and no operation is open.
+the task stays READY and no operation is open. One case does not wait: when you start
+a mission, no provider is known to be usable, and the usage of an installed and
+signed-in one cannot be read, the first such provider in the rotation starts at once. The event `claude starts now, its usage is unknown` records
+that. Later launches of the same run wait as follows.
 
 - `status` shows `Waiting for capacity data · claude has no usage data, launches
   anyway in 14m (at 19:50)`.
@@ -1275,19 +1294,51 @@ and waits for input. Examples: `Usage limit reached · limit resets 11:40pm` or
 `You've hit your usage limit ... try again in 2 hours 13 minutes`.
 
 While a native provider runs, the controller reads its pane every couple of
-seconds. A line that begins with the provider's limit phrase on two consecutive
-reads triggers these steps. A sentence that only mentions a usage limit does not
-count.
+seconds. A notice matters only when the provider waits at its input prompt, shows
+no sign of work such as `esc to interrupt`, and printed nothing after the notice.
+Only a reset time or the provider's own advice may follow the limit phrase; table
+rows, quotes, list items and sentences that mention a limit do not count.
 
-1. Bridge records a `provider-usage-limit` event.
-2. It stops the provider.
-3. It marks that provider rate-limited until the reset time (local time, the next
-   day when the time has passed). With no reset time it uses the local-block
-   backoff, 300 seconds by default.
-4. It continues the task with the next ready provider in the rotation.
+The text alone is no proof, so Bridge then reads the provider's usage again. The
+read has 10 seconds. An answer that does not come in time, or a sample from before
+the notice, counts as unknown.
 
-With no other ready provider the mission waits, and `status` shows `Waiting for
-capacity` with the reset time.
+| Usage | Native session | Afterwards |
+| --- | --- | --- |
+| A window with 5% or less left: the limit is confirmed | Bridge ends it at once | The provider is blocked until that window resets. |
+| Unknown | Bridge ends it when the screen has not changed for 60 seconds | The provider is blocked for 5, 10, 20, 40 and then 60 minutes, or until the time the notice states if that is earlier. |
+| Capacity left: the notice is contradicted | Bridge never ends it. `Needs you` quotes the notice, for example `claude shows a limit notice ("..."), but 80% is left; check the session` | Bridge reads the usage again every 10 minutes while the notice stays, because usage can lag. |
+
+When Bridge ends a session it continues the task with the next ready provider in
+the rotation. With no other ready provider the mission waits. `status` shows the
+notice and the next try in its `Blocked` row.
+
+A confirmed or unknown limit does not count as a failure. When every launch ends at
+a limit with unknown usage for 24 hours, the mission is held with the reason
+`usage-limit`. Any launch that gets further starts the 24 hours again. Run
+`llm-bridge start` to continue a held mission.
+
+A provider that prints the notice and then exits with a failure (as a headless
+`claude --print` run does) is handled by the same table in every mode, without a
+retry first. The notice must be among the last six lines of the output. If usage
+contradicts it, the run counts as a failure without a block, and the final message
+quotes the notice.
+
+A Codex notice can be about one model (`You've hit your usage limit for
+GPT-5.3-Codex-Spark`). It blocks the provider only when the mission is pinned to
+that model. Otherwise the run ends as a failure, with the notice quoted, and the
+next provider runs first.
+
+A time of day in a notice that passed up to 10 minutes ago means now; an earlier
+one means the next day. `LLM_TOOLS_LOCAL_BLOCK_BACKOFF` changes the first wait (300
+seconds by default).
+
+### A provider that exits with a failure
+
+A provider that exits with a failure and no usage-limit notice is launched again
+after 60, 180 and 600 seconds (`[ralph] retry_delays`), then the next provider in
+the rotation takes over. Each wait is a `provider-retry-wait` event. `status` and
+the console show it: `claude exited with status 1 · next try in 52s`.
 
 ### Kilo and OpenCode: session capture, resume and finish
 
@@ -1688,7 +1739,7 @@ llm-bridge mission delete ID
 ```
 
 `llm-bridge mission delete ID` permanently removes a mission from this computer.
-`ID` is the mission ID or a unique prefix of three or more characters. The current
+`ID` is the mission ID, a unique prefix of three or more characters or a unique name. The current
 folder is never used, so the mission must be named (`llm-bridge mission delete
 --mission ID` is the same command).
 
@@ -2093,7 +2144,7 @@ Every error ends with a `see:` address that points at its entry in
 | `INTERRUPTED` on the home screen, picker or `missions` | The mission's controller stopped (crash, kill or reboot). | `llm-bridge events --limit 20`, then `llm-bridge start --mission ID` (uses paid capacity). |
 | `could not start: REASON` after `start` | The controller failed before it was ready. | Fix the reason, or change the rotation with `llm-bridge rotation --mission ID --set LIST`. |
 | `Waiting for capacity` | Every rotation entry is out of capacity. | Wait for the reset shown, change providers with `rotation --set`, or see [Suspend until credits recover](#suspend-until-credits-recover). |
-| `Waiting for capacity data` | A provider has no usage data (not signed in). | Sign in, or wait: Bridge launches anyway after the deadline (default 900 s). |
+| `Waiting for capacity data` | A provider is not signed in, or has no usage data at a later launch. | Sign in, or wait: Bridge launches anyway after the deadline (default 900 s). |
 | `waiting for you` / `Needs you` | A task awaits review, or every unfinished task is blocked, failed or paused. | Run the command `status` names (`task approve`, `task retry`, `task resume`). |
 | Task in `REVIEW` and nothing else starts (native mission) | The review hold. | Approve, reject or `/continue`; see [Native missions hold for review](#native-missions-hold-for-review). |
 | `copilot is disabled by [usage].providers` | The rotation names a provider not enabled in config. | Add it to `[usage].providers` or set `LLM_USAGE_PROVIDERS`. |

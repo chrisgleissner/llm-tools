@@ -358,8 +358,8 @@ class Occurrence:
     settled: bool = False  # true for a final mission state, which needs no second look
 
 
-def _last_event_id(store: BridgeStore, mission_id: str, kind: str) -> int:
-    row = store.db.execute("SELECT MAX(id) FROM events WHERE mission_id=? AND kind=?", (mission_id, kind)).fetchone()
+def _last_event_id(store: BridgeStore, mission_id: str, kind: str, condition: str = "") -> int:
+    row = store.db.execute(f"SELECT MAX(id) FROM events WHERE mission_id=? AND kind=? {condition}", (mission_id, kind)).fetchone()
     return int(row[0] or 0)
 
 
@@ -387,7 +387,7 @@ def occurrences(store: BridgeStore, mission_id: str, snapshot: dict[str, Any]) -
     if status == "CANCELLED" or status in HALTED_MISSION_STATUSES:  # the operator asked for this
         return []
     found: list[Occurrence] = []
-    limit = _last_event_id(store, mission_id, "provider-usage-limit")
+    limit = _last_event_id(store, mission_id, "provider-usage-limit", "AND COALESCE(json_extract(data_json,'$.usage'),'') NOT IN ('contradicted','gone') AND COALESCE(json_extract(data_json,'$.model'),'')=''")
     if limit:
         found.append(Occurrence("limit", f"usage-limit:{limit}", "capacity"))
     attention = snapshot.get("needs_you")

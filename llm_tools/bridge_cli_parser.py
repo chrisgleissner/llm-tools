@@ -158,7 +158,7 @@ def _console_parser_class() -> type[argparse.ArgumentParser]:
 
 
 def _add_mission_arg(parser: argparse.ArgumentParser, default_mission: str | None, *, required: bool = False, inferred: bool = True) -> None:
-    help_text = f"mission ID or a unique prefix of {MIN_MISSION_PREFIX}+ characters"
+    help_text = f"mission ID, unique prefix of {MIN_MISSION_PREFIX}+ characters or unique name"
     if inferred:
         help_text += "; omit it inside a mission's folder to use that mission"
     parser.add_argument("--mission", "-m", metavar="ID", required=required and default_mission is None, default=default_mission, help=help_text)
@@ -213,7 +213,7 @@ def _spend_value(text: str) -> float:
 
 def _add_orchestration_args(parser: argparse.ArgumentParser, *, create: bool) -> None:
     """Commit, push and budget options shared by ``mission create`` and ``mission set``."""
-    parser.add_argument("--commit", choices=("none", "per-task"), default=None, help="per-task: Bridge commits the working directory after the verifier passes for each task (the provider is told not to commit); none: Bridge never commits (default)")
+    parser.add_argument("--commit", choices=("none", "per-task"), default=None, help="per-task: Bridge commits the working directory after the verifier passes for each task (the provider is told not to commit); none: Bridge never commits. Default: per-task with --isolate worktree and a verifier, else none")
     parser.add_argument("--push", choices=("never", "per-task", "per-mission"), default=None, help="when Bridge pushes its commits to the branch's configured upstream or push remote: never (default), after each task, or after the last task. Needs --commit per-task. Bridge never force-pushes and refuses a branch with no configured remote")
     if create:
         parser.add_argument("--push-default-branch", action="store_true", help="allow Bridge to push to the repository's default branch (refused without this flag)")
@@ -252,7 +252,7 @@ def _add_mission_create_args(create: argparse.ArgumentParser, *, legacy: bool = 
     create.add_argument("--isolate", choices=("none", "worktree"), default="none", help=(
         "none (default): the providers work in --cwd itself. worktree: create a git worktree under the Bridge state directory on a new branch "
         "bridge/<name>-<id> from the current commit and run the mission there, so several missions can work on one repository at once; "
-        "needs a git repository with a clean working tree; merge the branch back with git merge bridge/<name>-<id>"))
+        "needs a git repository with a clean working tree; llm-bridge status prints the command that merges the work back"))
     _add_orchestration_args(create, create=True)
     create.add_argument("--setup", metavar="COMMAND", default=None, help=(
         "with --isolate worktree: a command that prepares the new worktree, for example 'npm ci', split into words like a shell would (not run "
@@ -371,7 +371,7 @@ def _build_parser(
         description="Delete a mission that never started or has ended or been stopped: its tasks, events, operations, logs and verifier files, "
                     "and (with a worker connected to a coordinator) the coordinator's copy. A running, paused or stopping mission is refused (exit status 4). "
                     "This cannot be undone. The mission must be named; the current folder is not used.")
-    mission_delete.add_argument("--mission", "-m", metavar="ID", default=None, help=f"mission ID or a unique prefix of {MIN_MISSION_PREFIX}+ characters (required; never inferred from the folder)")
+    mission_delete.add_argument("--mission", "-m", metavar="ID", default=None, help=f"mission ID, unique prefix of {MIN_MISSION_PREFIX}+ characters or unique name (required; never inferred from the folder)")
     mission_delete.add_argument("mission_ref", nargs="?", metavar="ID", action=_positional_into("mission"), help="the same as --mission ID")
     mission_delete.add_argument("--yes", action="store_true", help="delete without asking; required when there is no terminal to ask on (scripts). Deleting cannot be undone")
     mission_delete.add_argument("--force", action="store_true", help="delete a mission whose isolated worktree holds uncommitted or unmerged work; the mission is removed, the worktree and branch are kept")
@@ -435,7 +435,7 @@ def _build_parser(
         _add_json_arg(action_parser)
 
     wait = sub.add_parser("wait", help="block until missions need you or finish")
-    wait.add_argument("mission_refs", nargs="*", metavar="MISSION", help=f"mission IDs or unique prefixes of {MIN_MISSION_PREFIX}+ characters")
+    wait.add_argument("mission_refs", nargs="*", metavar="MISSION", help=f"mission IDs, unique prefixes of {MIN_MISSION_PREFIX}+ characters or unique names; omit them inside a mission's folder to use that mission")
     wait.add_argument("--group", metavar="GROUP", default=None, help="wait for every mission of this group instead of naming them")
     wait.add_argument("--for", dest="conditions", metavar="STATE[,STATE]", default=None, help="conditions to wait for: needs-you, finished or a mission status (default: needs-you,finished)")
     wait.add_argument("--any", action="store_true", help="return when one mission meets a condition instead of all of them")
@@ -488,6 +488,7 @@ def _build_parser(
     output = task_sub.add_parser("output", help="read the provider's output of a task's last run")
     _add_mission_arg(output, default_mission)
     _add_task_selector(output)
+    output.add_argument("--verifier", action="store_true", help="read the output of the task's last verifier run instead")
     output.add_argument("--follow", action="store_true", help="follow a log that is still growing; Up pauses, End resumes (needs a terminal)")
     _add_json_arg(output)
     diff = task_sub.add_parser("diff", help="show the files a task's last run changed in the working tree")
@@ -691,6 +692,7 @@ def _build_parser(
     _add_mission_arg(rotation, default_mission)
     rotation_change = rotation.add_mutually_exclusive_group()
     rotation_change.add_argument("--set", dest="set_list", metavar="LIST", help="comma-separated provider or route names, tried in this order, for example claude,codex; provider names replace the saved rotation, and a route name from the config saved with the mission switches the mission to routes")
+    rotation_change.add_argument("--unblock", metavar="NAME", help="end the block that a usage limit or a failure put on this provider or route; status shows blocks")
     rotation_change.add_argument("--routes", metavar="LIST", help=argparse.SUPPRESS)  # older form of --set with route names
     rotation_change.add_argument("--providers", metavar="LIST", help=argparse.SUPPRESS)  # older form of --set with provider names; clears saved routes
     _add_json_arg(rotation)

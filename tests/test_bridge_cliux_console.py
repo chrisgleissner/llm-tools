@@ -408,3 +408,40 @@ def test_home_list_footer_drops_low_priority_hints_and_keeps_help_and_quit() -> 
         assert cell_width(footer) <= width and footer.endswith("Q quit") and "? help" in footer, (width, footer)
     assert "Enter open" in bridge_launcher.list_footer(launcher) and "Enter controls" not in bridge_launcher.list_footer(launcher)
     assert "/ filter" in bridge_launcher.list_footer(launcher) and "/ filter" not in bridge_launcher.list_footer(launcher, 60)
+
+
+def test_a_mission_that_ended_in_the_controls_is_not_left_with_the_line_that_it_keeps_running(tmp_path, monkeypatch, capsys) -> None:
+    """The operator detaches from the running provider, the mission completes in the controls, and Ctrl-D leaves them."""
+    monkeypatch.setenv("LLM_BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.chdir(tmp_path)
+    mission_id = "f292f491" + "0" * 24
+    with BridgeStore(tmp_path / "state" / "bridge.sqlite3") as store:
+        store.create_mission("c64bridge", "objective", cwd=tmp_path, mission_id=mission_id, initial_prompt="task")
+        store.set_mission_status(mission_id, "RUNNING")
+    window = Window(["n", *"Objective", *(["\t"] * 5), "\n"])
+    monkeypatch.setattr(curses, "wrapper", lambda callback: callback(window))
+    monkeypatch.setattr(bridge_launcher, "_draw", lambda *_: None)
+
+    def dispatch(args: list[str]) -> int:
+        if args[0] == "mission":
+            print(json.dumps({"mission": {"id": mission_id}}))
+        if args[0] == "start":
+            print(terminal.detach_notice(f"mission-{mission_id}"))
+        if args[0] == "control":
+            with BridgeStore(tmp_path / "state" / "bridge.sqlite3") as store:
+                store.set_mission_status(mission_id, "CANCELLED")
+        return 0
+
+    assert bridge_launcher.run_launcher(dispatch) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert "it keeps running" in lines[-2] and lines[-1] == "Mission f292f491 cancelled · 0/1 tasks"
+
+
+@pytest.mark.parametrize("focus", range(6))
+@pytest.mark.parametrize("objective", ["", "Add a file that says hello"])
+def test_the_form_hint_is_shortened_by_whole_parts_at_80_columns(tmp_path, focus, objective) -> None:
+    state = bridge_launcher.Launcher(str(tmp_path), creating=True, installed=("claude",), providers="claude", objective=objective, focus=focus)
+    hint = bridge_launcher.field_hint(state, 80)
+    assert cell_width(hint) < 80 and not hint.rstrip().endswith("·")
+    if focus == 3:
+        assert all(word in hint for word in ("Native", "Background", "Headless"))

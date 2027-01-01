@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
@@ -22,6 +23,7 @@ from .bridge_missions import resolve_mission_ref
 from .bridge_redraw import StoreChangeProbe, probe_interval
 from .bridge_states import FINISHED_MISSION_STATUSES, MISSION_STATES
 from .bridge_store import store_path
+from .bridge_publish import uncommitted_text
 from .bridge_wording import controller_hint, finished_next
 
 NEEDS_YOU = "needs-you"
@@ -89,6 +91,9 @@ def observe(mission_id: str) -> Observation:
     else:
         short = bridge_format.short_id(mission_id)
         next_step = finished_next(status, "cli", short) or controller_hint(status, "cli", short)
+        uncommitted = uncommitted_text(mission.get("config"))
+        if uncommitted and status in FINISHED_MISSION_STATUSES:
+            next_step = f"{uncommitted} · {next_step}"
     dead = attention is not None and attention.get("kind") == "controller"
     return Observation(mission_id, str(mission.get("name") or ""), status, attention is not None, next_step, dead)
 
@@ -166,10 +171,12 @@ def wait_for_missions(
 
 
 def resolve_missions(refs: Sequence[str]) -> list[str]:
-    """Full IDs for IDs or unique prefixes, each once; never the current folder."""
+    """Full IDs for IDs, unique prefixes or unique names, each once; without any, the current folder's mission, as in ``status``."""
     from . import bridge
 
     with bridge.open_store(readonly=True) as store:
+        if not refs:
+            return [resolve_mission_ref(store, None, read_only=True, notify=lambda text: print(text, file=sys.stderr))]
         return list(dict.fromkeys(resolve_mission_ref(store, ref, read_only=True) for ref in refs))
 
 
@@ -188,7 +195,7 @@ def run_wait(args: argparse.Namespace) -> int:
     """The command: 0 when the condition is met, 124 on timeout."""
     conditions = parse_conditions(args.conditions)
     group = getattr(args, "group", None)
-    if bool(group) == bool(args.mission_refs):
+    if group and args.mission_refs:
         raise ValueError("name the missions to wait for, or a group with --group GROUP, not both")
     if group:
         from .bridge_groups import member_ids

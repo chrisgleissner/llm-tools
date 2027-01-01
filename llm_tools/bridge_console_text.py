@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from .bridge_input import cell_width, cell_slice
 from .bridge_documents import heading_label
 from .bridge_states import ACTIVE_OPERATION_STATUSES, ENDED_MISSION_STATUSES, STARTED_MISSION_STATUSES
-from . import bridge_events, bridge_redraw, bridge_theme
+from . import bridge_events, bridge_redraw, bridge_theme, bridge_verifier_result
 from .bridge_vocab import MISSION_NEEDS_YOU_LABEL, status_label
 from . import bridge_format
 from .bridge_glyphs import glyph, state_text
@@ -341,11 +341,12 @@ def _needs_you_rows(data: dict[str, object]) -> list[str]:
         rows.append(waiting_message(waiting, _clock_epoch(), console=True))
     for task in tasks:
         if bridge_format.awaits_review(task, data):
+            failed = f"{words}{_SEP}" if (words := bridge_verifier_result.words(task)) else ""
             number = _text(task_number(task) if task_number(task) is not None else "?", 12)
             if number == held:
-                rows.append(_review_hold_text(number))
+                rows.append(failed + _review_hold_text(number))
                 continue
-            rows.append(approval_row("console", [number]))
+            rows.append(failed + approval_row("console", [number]))
     budget = _dict(data.get("budget"))
     if budget.get("hold_reason"):
         from .bridge_budget import summary
@@ -374,8 +375,11 @@ def _needs_you_rows(data: dict[str, object]) -> list[str]:
         else:
             noun = "question" if question_count == 1 else "questions"
             rows.append(f"{provider} has {int(question_count)} queued {noun} — take control of the terminal and press Shift+Left to answer: {attach}")
-    from .bridge_format import declined_message, declined_provider
+    from .bridge_format import declined_message, declined_provider, limit_notice_text
 
+    limit_notice = limit_notice_text(data)
+    if limit_notice:
+        rows.append(f"{_text(limit_notice, 200)}{_SEP}check the session")
     stuck = []
     for task in tasks:
         if str(task.get("status", "")).upper() not in {"BLOCKED", "FAILED"}:
@@ -396,7 +400,13 @@ def _needs_you_rows(data: dict[str, object]) -> list[str]:
 
 
 def _idle_phrase(snapshot: dict[str, object]) -> str:
-    """Observation text such as `no output for 2m`, or empty when output is recent."""
+    """Observation text such as `no output for 2m`, or empty when output is recent.
+
+    While the scheduler waits before it launches a failed provider again, the text says that instead.
+    """
+    failed = _dict(snapshot.get("retry_wait"))
+    if failed and float(_int_or_none(failed.get("retry_epoch")) or 0) > _clock_epoch():
+        return bridge_format.retry_text(failed, _clock_epoch())
     idle = snapshot.get("output_idle_seconds")
     if not isinstance(idle, (int, float)) or isinstance(idle, bool) or idle < _OUTPUT_IDLE_THRESHOLD_SECONDS:
         return ""
@@ -413,6 +423,9 @@ def _station_idle_phrase(snapshot: dict[str, object]) -> str:
     station shows `no output for 30s`, then 40s and 50s, then whole minutes,
     instead of a new value each second.
     """
+    failed = _dict(snapshot.get("retry_wait"))
+    if failed and _idle_phrase(snapshot):
+        return f"exited with status {failed.get('exit_code')}, retrying"
     idle = snapshot.get("output_idle_seconds")
     if isinstance(idle, (int, float)) and not isinstance(idle, bool) and _OUTPUT_IDLE_THRESHOLD_SECONDS <= idle < 60:
         snapshot = {**snapshot, "output_idle_seconds": int(idle // 10) * 10}
@@ -610,6 +623,8 @@ def _waiting_parts(waiting: dict[str, object]) -> list[str]:
     """Strip parts for a mission waiting on providers: why, which quota, until when."""
     from . import common
 
+    if _dict(waiting.get("failed")):
+        return [bridge_format.retry_text(_dict(waiting.get("failed")), common.now_epoch())]
     subject = "capacity" if waiting.get("reason") == "capacity" else "a usable provider"
     blocked = []
     for entry in _items(waiting.get("entries"))[:2]:
@@ -671,6 +686,13 @@ def _status_strip(snapshot: dict[str, object], width: int = 0) -> tuple[str, str
         number = _text(task_number(waiting[0]) if task_number(waiting[0]) is not None else "?", 12)
         more = f" (+{len(waiting) - 1} more)" if len(waiting) > 1 else ""
         held = _review_hold_task(snapshot)
+        failed = next((words for task in waiting if str(task_number(task)) == (held or number) and (words := bridge_verifier_result.words(task))), "")
+        if failed:
+            return _fit_strip_variants([
+                [f"task {held or number}: {failed}{more}", f"/approve {held or number}", f"/reject {held or number} reason"],
+                [f"task {held or number}: {failed}", f"/approve {held or number}"],
+                [f"task {held or number}: {failed}"],
+            ], width), "warn"
         if held is not None:
             return _fit_strip_variants([
                 [f"task {held} awaits your review{more}", f"/approve {held}", f"/reject {held} reason", "/continue"],
@@ -1109,6 +1131,9 @@ def _order_preview_lines(task: dict[str, object], width: int, height: int) -> li
     rows: list[tuple[str, str, str]] = []
     if _known(task.get("revision")):
         rows.append(("Revision", _text(task["revision"], 16), "info"))
+    failed = bridge_verifier_result.words(task)
+    if failed:
+        rows.append(("Verifier", _clip(failed.removeprefix("verifier ") + f"{_SEP}{bridge_verifier_result.output_command(task, console=True)}".rstrip(f" {_SEP.strip()}"), room), "warn"))
     dependencies = task.get("depends_on")
     if isinstance(dependencies, list) and dependencies:
         rows.append(("Depends on", _clip(", ".join(_text(item, 12) for item in dependencies), room), "info"))

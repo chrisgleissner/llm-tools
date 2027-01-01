@@ -22,7 +22,7 @@ llm-bridge mission create --name demo --cwd . --file task.md --verifier 'python 
 llm-bridge start --mission MISSION --json
 ```
 
-`MISSION` is `mission.id` in the output of `mission create`, or a unique prefix of it. Add work with
+`MISSION` is `mission.id` in the output of `mission create`, a unique prefix of it, or the mission's unique name. Add work with
 `llm-bridge task add --mission MISSION --file next.md`.
 
 ## Wait

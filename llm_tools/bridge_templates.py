@@ -26,7 +26,7 @@ _TOP_KEYS = {"template", "name", "objective", "tasks", "verifier", "rotation", "
 _TASK_KEYS = {"id", "title", "body", "depends_on", "acceptance"}
 _VERIFIER_KEYS = {"command", "argv", "files", "timeout_seconds"}
 _ROTATION_KEYS = {"providers", "routes"}
-_POLICY_KEYS = {"teams", "token_spend", "mode", "isolate", "trust_folder", "auto_continue",
+_POLICY_KEYS = {"teams", "token_spend", "mode", "isolate", "trust_folder", "auto_continue", "commit", "push",
                 "log_max_bytes", "log_rotations", "log_retained_runs", "capacity_refresh_seconds"}
 _MODES = ("native", "background", "headless")
 _INT_POLICY = ("log_max_bytes", "log_rotations", "log_retained_runs", "capacity_refresh_seconds")
@@ -35,7 +35,7 @@ _INT_POLICY = ("log_max_bytes", "log_rotations", "log_retained_runs", "capacity_
 _OPTION_DEST = {
     "--name": "name", "--providers": "providers", "--routes": "routes", "--teams": "teams",
     "--token-spend": "token_spend", "--mode": "mode", "--isolate": "isolate", "--headless": "mode", "--native": "mode",
-    "--trust-folder": "trust_folder", "--auto-continue": "auto_continue",
+    "--commit": "commit", "--push": "push", "--trust-folder": "trust_folder", "--auto-continue": "auto_continue",
     "--log-max-bytes": "log_max_bytes", "--log-rotations": "log_rotations",
     "--log-retained-runs": "log_retained_runs", "--capacity-refresh-seconds": "capacity_refresh_seconds",
     "--verifier": "verifier_command", "--verifier-arg": "verifier_argv", "--verifier-file": "verifier_files",
@@ -249,6 +249,12 @@ def _normalise_policy(table: dict[str, Any]) -> dict[str, Any]:
         elif key == "isolate":
             if value not in ("none", "worktree"):
                 raise ValueError("policy.isolate must be \"none\" or \"worktree\"")
+        elif key in ("commit", "push"):
+            from .bridge_publish import COMMIT_MODES, PUSH_MODES
+
+            modes = COMMIT_MODES if key == "commit" else PUSH_MODES
+            if value not in modes:
+                raise ValueError(f"policy.{key} must be one of {', '.join(modes)}")
         elif key in ("trust_folder", "auto_continue"):
             if not isinstance(value, bool):
                 raise ValueError(f"policy.{key} must be true or false")
@@ -285,7 +291,7 @@ def apply_to_args(args: argparse.Namespace, template: dict[str, Any], explicit: 
         args.name = template["name"]
     args.template_tasks = template["tasks"]
     policy = template.get("policy", {})
-    for key in ("teams", "token_spend", "mode", "isolate", *_INT_POLICY):
+    for key in ("teams", "token_spend", "mode", "isolate", "commit", "push", *_INT_POLICY):
         if key in policy and key not in explicit:
             setattr(args, key, policy[key])
     if "mode" in policy and not ({"mode"} & explicit):
@@ -380,6 +386,10 @@ def render_template(mission: dict[str, Any], tasks: list[dict[str, Any]]) -> str
     for key in ("trust_folder", "auto_continue"):
         if config.get(key):
             policy[key] = True
+    if config.get("commit") and not config.get("commit_by_default"):  # the default is chosen again at creation
+        policy["commit"] = str(config["commit"])
+        if config.get("push", "never") != "never":
+            policy["push"] = str(config["push"])
     for key in _INT_POLICY:
         if isinstance(config.get(key), int) and not isinstance(config.get(key), bool):
             policy[key] = config[key]

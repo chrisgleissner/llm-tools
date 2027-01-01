@@ -18,6 +18,7 @@ from typing import Any
 from .bridge_states import FINISHED_MISSION_STATUSES, OPERATOR_DECLINED_EXIT_CODE, STARTED_MISSION_STATUSES
 from .bridge_vocab import mission_mode
 from .bridge_vocab import status_label
+from . import bridge_verifier_result
 from .bridge_wording import NEXT_NOTHING, approval_row, controller_hint, current_surface, finished_next, proposals_row
 
 # Internal rotation reasons (ralph_robin) and their plain-word display forms.
@@ -89,6 +90,14 @@ def exit_activity_text(code: Any) -> str | None:
     """Activity wording for a synthetic exit status (``Provider stopped by Bridge (...)``), or None."""
     known = _SYNTHETIC_EXITS.get(_exit_number(code) or -1)
     return known[2] if known else None
+
+
+def retry_text(failed: dict[str, Any], now: float) -> str:
+    """`claude exited with status 1 · next try in 52s` for a provider that Bridge launches again after a failure."""
+    name = _clip(failed.get("route") or failed.get("provider") or "the provider", 40)
+    known = _SYNTHETIC_EXITS.get(_exit_number(failed.get("exit_code")) or -1)
+    ended = f"was {known[0]}" if known else f"exited with status {failed.get('exit_code', '?')}"
+    return f"{name} {ended} · next try in {duration(float(failed.get('retry_epoch') or now) - now)}"
 
 
 NATIVE_STOP_HINT = "Stopping after the provider exits · if it stays open, run `llm-bridge stop --force --mission <id>`"
@@ -302,13 +311,14 @@ def _hold_text(budget: dict[str, Any], mission_id: str) -> tuple[str, str]:
 def budget_lines(snapshot: dict[str, Any], mission_id: str) -> list[str]:
     """Status lines for commit/push policy, budget usage and a Bridge hold; empty when none applies."""
     from .bridge_budget import summary
-    from .bridge_publish import policy_of
+    from .bridge_publish import policy_of, uncommitted_text
 
     mission = snapshot.get("mission") or {}
     policy = policy_of(mission.get("config"))
     lines: list[str] = []
-    if policy["commit"] != "none":
-        lines.append(f"Commit      {policy['commit']} · push {policy['push']}")
+    uncommitted = uncommitted_text(mission.get("config"))
+    if policy["commit"] != "none" or uncommitted:
+        lines.append(f"Commit      {policy['commit']} · push {policy['push']}" + (f" · {printable(uncommitted)}" if uncommitted else ""))
     budget = snapshot.get("budget")
     if isinstance(budget, dict):
         if budget.get("limits"):
@@ -359,7 +369,7 @@ def _format_task_rows(tasks: list[dict[str, Any]]) -> str:
             str(task_number(task)), status_label(task.get("status", "?")),
             str(task["run_position"]) if task.get("run_position") is not None else "",
             str(task.get("priority", 0)), str(task.get("ordering", "")),
-            ",".join(str(item) for item in task.get("depends_on_ordinals", task.get("depends_on")) or []), _clip(task.get("title", ""), _TITLE_LIMIT),
+            ",".join(str(item) for item in task.get("depends_on_ordinals", task.get("depends_on")) or []), _clip(task.get("title", ""), _TITLE_LIMIT) + (f" · {failed}" if (failed := bridge_verifier_result.words(task)) else ""),
         ]
         for task in tasks
     ]
@@ -388,6 +398,9 @@ def format_task_detail(task: dict[str, Any], now: float | None = None) -> str:
         f"priority {task.get('priority', 0)} (higher runs first) · order {task.get('ordering', 0)} (lower runs first) · revision {task.get('revision', 1)}"
         + (f" · depends on {', '.join(str(item) for item in after)}" if after else ""),
     ]
+    failed = bridge_verifier_result.sentence(task, str(task.get("mission_id") or ""))
+    if failed:
+        lines.append(failed)
     acceptance = task.get("acceptance") or []
     if acceptance:
         lines.append("acceptance:")
@@ -471,7 +484,8 @@ def format_task_result(action: str, result: dict[str, Any]) -> str:
         if inner.get("status") == "VERIFYING":
             number = task_number(inner)
             return f"Evidence recorded · task {number} still awaits your review · llm-bridge task approve{_mission_option(inner)} --task {number}"
-        return f"{'Approved' if action == 'approve' else 'Verified'} · {format_task_line(inner)}"
+        overridden = bridge_verifier_result.sentence(inner, str(inner.get("mission_id") or ""), past=True)
+        return f"{'Approved' if action == 'approve' else 'Verified'} · {format_task_line(inner)}" + (f"\n{overridden}" if overridden else "")
     if action == "reject":
         number = task_number(inner)
         option = _mission_option(inner)
@@ -509,6 +523,8 @@ def format_rotation_change(before: str, after: str) -> str:
 
 def format_rotation(result: dict[str, Any]) -> str:
     """Saved rotation table, or the receipt for a rotation change."""
+    if result.get("unblocked"):
+        return f"{result['unblocked']} " + ("is no longer blocked; Bridge can launch it again, in every mission that uses it" if result.get("was_blocked") else "was not blocked")
     mid = short_id(result.get("mission_id", ""))
     lines: list[str] = []
     if result.get("changed"):
@@ -701,6 +717,8 @@ def _capacity_lines(snapshot: dict[str, Any]) -> list[str]:
 def format_waiting(waiting: dict[str, Any], mission_short: str, now: float | None = None) -> str:
     """``for capacity · copilot resets in 2d 9h · change providers with: ...``"""
     moment = time.time() if now is None else now
+    if isinstance(waiting.get("failed"), dict):
+        return f"{retry_text(waiting['failed'], moment)} · change providers with: llm-bridge rotation --mission {mission_short} --set LIST"
     parts = []
     for entry in waiting.get("entries") or []:
         if entry.get("reset_epoch") is not None:
@@ -786,6 +804,18 @@ def awaits_review(task: dict[str, Any], snapshot: dict[str, Any]) -> bool:
     return str(task.get("status") or "").upper() == "VERIFYING" and task_number(task) not in (snapshot.get("verifying") or ())
 
 
+def limit_notice_text(snapshot: dict[str, Any]) -> str:
+    """What the operator reads about a usage-limit notice that does not explain itself (``limit_notice``), or an empty string."""
+    found = snapshot.get("limit_notice")
+    if not isinstance(found, dict):
+        return ""
+    shown = f"{found.get('provider')} {'shows' if found.get('running') else 'ended with'} a limit notice (\"{_clip(printable(found.get('notice') or ''), 100)}\")"
+    if found.get("model"):
+        return f"{shown} for {found['model']}"
+    left = found.get("left_percent")
+    return f"{shown}, but {f'{left:.0f}% is' if isinstance(left, (int, float)) else 'usage shows capacity'} left"
+
+
 def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     """What the operator has to do next, from a status snapshot, or ``None``.
 
@@ -801,24 +831,27 @@ def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     if awaiting:
         first = awaiting[0]
         command = f"llm-bridge task approve --mission {mid} --task {first}"
+        failures = [(task_number(task), text) for task in tasks if awaits_review(task, snapshot) and (text := bridge_verifier_result.words(task))]
+        failed = "".join(f"{text if len(awaiting) == 1 else f'task {number}: {text}'} · " for number, text in failures[:3])
         hold = snapshot.get("hold")
         if isinstance(hold, dict) and hold.get("reason") == "review":
             held = int(hold.get("task_ordinal") or first)
             return {
                 "kind": "approval", "tasks": awaiting, "command": command, "hold": True,
-                "message": f"task {held} awaits your review · /approve {held} or /reject {held} reason · /continue to start the next task now",
+                "message": f"{failed}task {held} awaits your review · /approve {held} or /reject {held} reason · /continue to start the next task now",
             }
-        return {"kind": "approval", "tasks": awaiting, "command": command, "message": approval_row(current_surface(), awaiting, mid)}
+        return {"kind": "approval", "tasks": awaiting, "command": command, "message": failed + approval_row(current_surface(), awaiting, mid)}
     if mission.get("status") == "FAILED":
         reason = (snapshot.get("lifecycle") or {}).get("failure_reason")
         command = f"llm-bridge events --mission {mid}"
-        return {"kind": "failed", "tasks": [], "command": command, "message": f"mission failed{' · ' + _clip(reason, 120) if reason else ''} · inspect with: {command}"}
+        return {"kind": "failed", "tasks": [], "command": command, "message": f"mission failed{' · ' + _clip(reason, 220) if reason else ''} · inspect with: {command}"}
     current = snapshot.get("current_task")
     if isinstance(current, dict) and current.get("status") in {"FAILED", "BLOCKED"}:
         number = task_number(current)
         if current["status"] == "FAILED":
             command = f"llm-bridge task retry --mission {mid} --task {number}"
-            message = f"task {number} failed · {command} (inspect first: llm-bridge events --mission {mid})"
+            limit_notice = limit_notice_text(snapshot)
+            message = f"task {number} failed{': ' + limit_notice if limit_notice else ''} · {command} (inspect first: llm-bridge events --mission {mid})"
             kind = "failed"
         else:
             command = f"llm-bridge task retry --mission {mid} --task {number}"
@@ -831,6 +864,8 @@ def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
             if declined:
                 command = f"llm-bridge start --mission {mid}"
                 message = declined_message(declined)
+            elif limit_notice := limit_notice_text(snapshot):
+                message = f"task {number} is blocked: {limit_notice} · {command} (inspect first: llm-bridge events --mission {mid})"
             elif isinstance(snapshot.get("awaiting_answer"), dict) and snapshot["awaiting_answer"].get("question"):
                 return question_attention(str(snapshot["awaiting_answer"]["question"]), mid, number)
         return {"kind": kind, "tasks": [int(number)] if isinstance(number, int) else [], "command": command, "message": message}
@@ -843,7 +878,10 @@ def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
         return stuck
     if isinstance(snapshot.get("waiting"), dict):
         command = f"llm-bridge rotation --mission {mid} --set LIST"
-        return {"kind": "capacity", "tasks": [], "command": command, "message": "waiting for provider capacity · " + format_waiting(snapshot["waiting"], mid)}
+        return {"kind": "capacity", "tasks": [], "command": command, "message": ("" if snapshot["waiting"].get("failed") else "waiting for provider capacity · ") + format_waiting(snapshot["waiting"], mid)}
+    if limit_notice := limit_notice_text(snapshot):
+        command = f"llm-bridge attach --mission {mid}"
+        return {"kind": "provider", "tasks": [], "command": command, "message": f"{limit_notice}; check the session: {command}"}
     provider_wait = snapshot.get("provider_wait")
     if isinstance(provider_wait, dict):
         provider = _clip(provider_wait.get("provider") or "Provider", 40)
@@ -927,7 +965,7 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
         controller_text = "finished"
     elif state == "FAILED":
         reason = lifecycle.get("failure_reason")
-        controller_text = f"failed — {_clip(reason, 160)}" if reason else f"failed — reason not recorded; inspect with: llm-bridge events --mission {mid}"
+        controller_text = f"failed — {_clip(reason, 220)}" if reason else f"failed — reason not recorded; inspect with: llm-bridge events --mission {mid}"
     elif no_controller({"status": mission.get("status"), "controller_running": lifecycle.get("controller_running")}):
         controller_text = f"not running (stopped unexpectedly) — run: llm-bridge start --mission {mid}"
     shown_state = f"{mission.get('status')} ({mode})"
@@ -939,7 +977,10 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
         f"Controller  {controller_text}",
     ]
     if mission.get("isolation") == "worktree":
-        lines.insert(2, f"Isolation   worktree on branch {mission.get('branch')} from {str(mission.get('base_commit') or '')[:10]} in {home_relative(mission.get('origin_cwd') or '')} · merge it back with: git merge {mission.get('branch')}")
+        from . import bridge_isolation
+
+        work = "merge it back" if state in FINISHED_MISSION_STATUSES else "when it is done, merge it back"
+        lines.insert(2, f"Isolation   worktree on branch {mission.get('branch')} from {str(mission.get('base_commit') or '')[:10]} in {home_relative(mission.get('origin_cwd') or '')} · {work} with: {bridge_isolation.merge_command(mission)}")
     pr = config.get("pr") if isinstance(config.get("pr"), dict) else None
     if pr:
         watch = config.get("pr_watch") or {}
@@ -947,6 +988,11 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     rotation = rotation_names(config)
     if rotation:
         lines.append(f"Rotation    {' → '.join(rotation)}")
+    for block in snapshot.get("provider_blocks") or []:
+        why = {"rate-limited": "usage limit"}.get(str(block.get("reason")), str(block.get("reason")))
+        left = duration(float(block.get("until_epoch") or 0) - (time.time() if now is None else now))
+        said = f": \"{_clip(printable(block['notice']), 100)}\"" if block.get("notice") else ""
+        lines.append(f"Blocked     {block.get('name')} · {why}{said} · next try in {left} · try now with: llm-bridge rotation --mission {mid} --unblock {block.get('name')}")
     policy = mission.get("execution_policy")
     if not isinstance(policy, dict):
         from .bridge_policy import effective_settings
@@ -968,6 +1014,8 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
         if not operation and current.get("status") == "READY" and isinstance(snapshot.get("waiting"), dict):
             operation = " · waiting to start, no provider is running"
         lines.append(f"Current     {format_task_line(current)}{operation}")
+        if isinstance(snapshot.get("retry_wait"), dict):
+            lines.append(f"Retrying    {retry_text(snapshot['retry_wait'], time.time() if now is None else now)}")
     else:
         lines.append("Current     none")
     upcoming = next((task for task in snapshot.get("tasks", []) if task.get("status") in {"READY", "QUEUED"} and (not current or task.get("id") != current.get("id")) and task.get("origin", "operator") == "operator"), None)
@@ -978,6 +1026,9 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     attention = operator_attention(snapshot)
     if attention and attention.get("kind") not in {"hold", "controller"}:  # the Held and Controller rows say these
         lines.append(f"Needs you   {attention['message']}")
+    unverified = [task for task in snapshot.get("tasks") or [] if awaits_review(task, snapshot) and task.get("verifier_failure")]
+    for task in unverified[:3]:
+        lines.append(f"Verifier    task {task_number(task)}: {bridge_verifier_result.sentence(task, mid, console=current_surface() == 'console')}")
     hold = snapshot.get("hold")
     if isinstance(hold, dict) and hold.get("reason") == "review":
         since = _parse_time(hold.get("since"))

@@ -469,6 +469,8 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
                   "suspend_when_rate_limited": None, "colour": str(args.value)}
         return make("mission.settings.patch", params), lambda value: fmt.format_mission_colour(value)
     if command == "rotation":
+        if args.unblock is not None:
+            raise ValueError("rotation --unblock works only on the machine that runs the mission")
         params = {"set": args.set_list, "routes": args.routes, "providers": args.providers}
         operation = "mission.rotation.put" if any(value is not None for value in params.values()) else "mission.rotation.get"
         return make(operation, params), lambda value: fmt.format_rotation(value)
@@ -553,7 +555,7 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
         if action in {"output", "diff"}:
             if getattr(args, "follow", False):
                 raise ValueError("task output --follow is not available remotely; the worker returns the end of the log")
-            return make(f"task.{action}", _task_selector(args)), _evidence_text
+            return make(f"task.{action}", {**_task_selector(args), **({"verifier": True} if getattr(args, "verifier", False) else {})}), _evidence_text
         if action == "add":
             try:
                 depends_on = [int(value.strip()) for value in args.depends_on.split(",") if value.strip()]

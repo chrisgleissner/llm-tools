@@ -5,12 +5,13 @@ Scripts and coding agents can use LLM Bridge without a terminal screen.
 ## Waiting
 
 ```bash
-llm-bridge wait MISSION [MISSION...] [--for STATE[,STATE]] [--any] [--timeout SECONDS] [--json]
+llm-bridge wait [MISSION...] [--for STATE[,STATE]] [--any] [--timeout SECONDS] [--json]
 ```
 
 `wait` blocks until every named mission meets one of the conditions, or with
-`--any` until one mission does. It takes mission IDs or unique prefixes and
-never infers a mission from the current folder. It only reads: it starts no
+`--any` until one mission does. It takes mission IDs, unique
+prefixes or unique names; without any it uses the current folder's mission, as
+`status` does. It only reads: it starts no
 provider and changes nothing. A condition that already holds returns at once.
 A mission that met a condition stays met while `wait` watches the others.
 

@@ -326,6 +326,27 @@ def _with_setup_files(mission: dict[str, Any]) -> str:
     return f", also removing the git-ignored {', '.join(names)}" if names else ""
 
 
+def merge_command(mission: dict[str, Any]) -> str:
+    """The shell line that brings an isolated mission's work into its source repository, run from any folder.
+
+    Work that is still uncommitted in the worktree is not on the branch, and merging the branch alone would
+    report "Already up to date", so the line commits it first. While the mission runs, the worktree belongs
+    to the provider and only the merge is named.
+    """
+    path, branch = str(mission.get("worktree_path") or ""), str(mission.get("branch") or "")
+    merge = f"git -C {shlex.quote(str(mission.get('origin_cwd') or '.'))} merge {shlex.quote(branch)}"
+    if str(mission.get("status")) in {"RUNNING", "STOPPING"} or not path or not Path(path).is_dir():
+        return merge
+    try:
+        state = _git(path, "status", "--porcelain")
+    except IsolationError:
+        return merge
+    if state.returncode != 0 or not state.stdout.strip():
+        return merge
+    worktree, title = shlex.quote(path), shlex.quote(" ".join(str(mission.get("name") or "Bridge mission").split()))
+    return f"git -C {worktree} add -A && git -C {worktree} commit -m {title} && {merge}"
+
+
 def release(mission: dict[str, Any]) -> dict[str, Any]:
     """Remove a deleted mission's worktree and branch when ``unmerged_reason`` finds nothing to lose; otherwise keep them.
 
@@ -336,6 +357,7 @@ def release(mission: dict[str, Any]) -> dict[str, Any]:
     origin = str(mission.get("origin_cwd") or "")
     result: dict[str, Any] = {"removed": False, "path": str(path), "branch": branch}
     reason = unmerged_reason(mission)
+    result["merge_command"] = merge_command(mission)
     if reason:
         result["reason"] = reason
         return result
@@ -350,4 +372,5 @@ def release(mission: dict[str, Any]) -> dict[str, Any]:
         result["reason"] = shown(str(exc))
         return result
     result["removed"] = True
+    del result["merge_command"]
     return result

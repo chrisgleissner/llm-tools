@@ -524,6 +524,10 @@ def _task_output(store: BridgeStore | None, request: CommandRequest, params: dic
     from . import bridge_review
 
     assert store is not None and request.mission_id is not None
+    if params["verifier"]:
+        from . import bridge_verifier_result
+
+        return bridge_verifier_result.output(store.db, _review_task(store, request, params))
     return bridge_review.task_output(store, request.mission_id, _review_task(store, request, params))
 
 
@@ -874,7 +878,7 @@ OPERATIONS: dict[str, OperationSpec] = {
             _task_list,
         ),
         OperationSpec("task.show", "Show one task", False, True, _TASK_SELECTOR, _task_show),
-        OperationSpec("task.output", "End of the retained provider log of a task's last run", False, True, _TASK_SELECTOR, _task_output),
+        OperationSpec("task.output", "End of the retained provider log of a task's last run, or with ``verifier`` of its last verifier run", False, True, {**_TASK_SELECTOR, "verifier": Param(bool, default=False)}, _task_output),
         OperationSpec("task.diff", "Workspace change since the start of a task's last run", False, True, _TASK_SELECTOR, _task_diff),
         OperationSpec(
             "task.add",

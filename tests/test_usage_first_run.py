@@ -45,6 +45,7 @@ def cfg(monkeypatch: pytest.MonkeyPatch) -> usage.Config:
     monkeypatch.setenv("TERM", "xterm")
     config = usage.Config()
     config.show_remaining_time = False
+    monkeypatch.setattr(usage.common, "have_cmd", lambda _name: True)  # do not depend on the CLIs of this host
     config.progress_enabled = False
     return config
 
@@ -357,3 +358,38 @@ def test_kilo_without_a_database_still_asks_the_cli(env: dict[str, str], fake_bi
 
     assert marker.exists()
     assert snap.source == "kilo stats"
+
+
+def _rendered(monkeypatch: pytest.MonkeyPatch, cfg: usage.Config, capsys: pytest.CaptureFixture[str], installed: set[str], *, tty: bool = True) -> str:
+    monkeypatch.setattr(usage, "_provider_readers", lambda: _readers({}))
+    monkeypatch.setattr(usage.common, "have_cmd", lambda name: name in installed)
+    monkeypatch.setenv("ZAI_API_KEY", "")
+    monkeypatch.setattr("llm_tools.providers.zai.zai_api_key", lambda env=None: None)
+    if tty:
+        monkeypatch.setattr(usage.sys, "stdout", _Tty(usage.sys.stdout))
+    usage.render_once(cfg)
+    return ANSI.sub("", capsys.readouterr().out)
+
+
+def test_a_terminal_names_providers_that_are_not_installed_in_one_line(monkeypatch, cfg, capsys) -> None:
+    out = _rendered(monkeypatch, cfg, capsys, {"claude", "mmx"})
+    table, _, note = out.partition("Not installed: ")
+    assert "Claude" in table and "MiniMax" in table and "Codex" not in table and "Kilo" not in table
+    assert note.strip() == "Codex, Copilot, Kilo, OpenCode, Z.ai (no API key) · after installing one, check it with: llm-bridge doctor"
+
+
+def test_a_terminal_without_any_provider_prints_the_next_step_instead_of_a_table(monkeypatch, cfg, capsys) -> None:
+    out = _rendered(monkeypatch, cfg, capsys, set())
+    assert "No provider is installed (" in out and "llm-bridge doctor" in out
+    assert "unavailable" not in out and "Remaining" not in out
+
+
+def test_piped_output_still_lists_every_provider(monkeypatch, cfg, capsys) -> None:
+    out = _rendered(monkeypatch, cfg, capsys, set(), tty=False)
+    assert "Not installed" not in out and "No provider" not in out
+    assert all(name in out for name in ("Claude", "Codex", "Copilot", "Kilo", "MiniMax", "OpenCode", "Z.ai"))
+
+
+def test_unavailable_copilot_shows_no_reset(cfg) -> None:
+    for data in (None, {"available": False}):
+        assert usage.copilot_rows(cfg, data)[0].reset is None
