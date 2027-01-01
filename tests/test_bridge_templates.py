@@ -159,6 +159,16 @@ def test_create_requires_a_prompt_without_a_template(env, capsys) -> None:
     assert "is required" in capsys.readouterr().err
 
 
+def test_the_missing_prompt_error_follows_the_json_option_of_this_command(env, capsys) -> None:
+    for argv, as_json in ((["--json"], True), ([], False), (["--json"], True)):
+        with pytest.raises(SystemExit) as raised:
+            main(["mission", "create", "--cwd", str(env), *argv])
+        assert raised.value.code == 2
+        out, err = capsys.readouterr()
+        assert ("is required" in err) is not as_json
+        assert as_json is (out != "" and json.loads(out)["error"]["code"] == "usage")
+
+
 def _verifier_template(repo: Path, tmp_path: Path) -> Path:
     (repo / "check.py").write_text("print('{\"passed\": true, \"summary\": \"ok\"}')\n", encoding="utf-8")
     path = tmp_path / "v.toml"
