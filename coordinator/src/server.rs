@@ -126,7 +126,7 @@ pub async fn start_with(data_dir: &Path, web_dir: Option<&Path>) -> Result<Runni
         }
     }
     validate_internet_runtime(&cfg, &db)?;
-    if let Some((principal, _)) = db.admin_get().map_err(|e| format!("cannot read coordinator administrator: {e}"))? {
+    if let Some(principal) = db.admin_principal_id().map_err(|e| format!("cannot read coordinator administrator: {e}"))? {
         let passkey_count = db.passkey_count(&principal).map_err(|e| format!("cannot count passkeys: {e}"))?;
         if let Some(configured_origin) = cfg.public_origin.as_deref() {
             let stored_origin = db
@@ -275,7 +275,10 @@ fn validate_internet_runtime(cfg: &Config, db: &Db) -> Result<(), String> {
     if cfg.exposure != crate::config::Exposure::Internet {
         return Ok(());
     }
-    let Some((principal, _)) = db.admin_get().map_err(|e| format!("cannot read administrator for Internet exposure: {e}"))? else {
+    let Some(principal) = db
+        .admin_principal_id()
+        .map_err(|e| format!("cannot read administrator for Internet exposure: {e}"))?
+    else {
         return Err("internet exposure refused: enroll a phishing-resistant passkey before enabling Internet exposure".into());
     };
     if db
@@ -315,7 +318,7 @@ mod internet_exposure_tests {
             ..Config::default()
         };
         let (dir, db) = temp_db();
-        db.admin_create("admin", "hash").unwrap();
+        db.admin_create("operator", "hash").unwrap();
         assert!(validate_internet_runtime(&cfg, &db).unwrap_err().contains("phishing-resistant passkey"));
 
         db.passkey_put_at_origin(

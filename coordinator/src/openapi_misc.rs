@@ -36,6 +36,48 @@ pub fn response(path: &str, method: &str) -> Option<Value> {
                 "ok":{"type":"boolean","const":true},"credential_id":{"type":"string"},"name":{"type":"string"}
             }
         }),
+        ("/api/v1/auth/step-up", "POST") => json!({
+            "type":"object","required":["csrf_token","fresh_auth_until"],"additionalProperties":false,
+            "properties":{"csrf_token":{"type":"string"},"fresh_auth_until":{"type":"integer"}}
+        }),
+        ("/api/v1/auth/totp/enroll", "POST") => json!({
+            "type":"object","required":["secret","otpauth_uri"],"additionalProperties":false,
+            "properties":{"secret":{"type":"string"},"otpauth_uri":{"type":"string"}}
+        }),
+        ("/api/v1/auth/totp/confirm", "POST") => json!({
+            "type":"object","required":["recovery_codes"],"additionalProperties":false,
+            "properties":{"recovery_codes":{"type":"array","items":{"type":"string"}}}
+        }),
+        ("/api/v1/auth/totp/disable", "POST") | ("/api/v1/auth/sessions/{id}", "DELETE") => json!({
+            "type":"object","required":["ok"],"additionalProperties":false,
+            "properties":{"ok":{"type":"boolean","const":true}}
+        }),
+        ("/api/v1/auth/sessions", "GET") => json!({
+            "type":"object","required":["sessions"],"additionalProperties":false,
+            "properties":{"sessions":{"type":"array","items":{
+                "type":"object","required":["id","created_at","last_seen","expires_at","remember","current"],"additionalProperties":false,
+                "properties":{
+                    "id":{"type":"string"},"created_at":{"type":"integer"},"last_seen":{"type":"integer"},
+                    "expires_at":{"type":"integer"},"remember":{"type":"boolean"},"current":{"type":"boolean"}
+                }
+            }}}
+        }),
+        ("/api/v1/audit", "GET") => json!({
+            "type":"object","required":["entries","chain_valid","next_cursor"],"additionalProperties":false,
+            "properties":{
+                "entries":{"type":"array","items":{
+                    "type":"object","additionalProperties":false,
+                    "required":["id","ts","actor","action","detail","remote","principal_id","prev_hash","entry_hash"],
+                    "properties":{
+                        "id":{"type":"integer"},"ts":{"type":"integer"},"actor":{"type":"string"},"action":{"type":"string"},
+                        "detail":{"type":"string"},"remote":{"type":"string"},"principal_id":{"type":"string"},
+                        "prev_hash":{"type":"string"},"entry_hash":{"type":"string"}
+                    }
+                }},
+                "chain_valid":{"type":"boolean"},
+                "next_cursor":{"type":["string","null"]}
+            }
+        }),
         ("/api/v1/diagnostics", "GET") => diagnostics(),
         ("/api/v1/events", "GET") => json!({
             "type":"object","required":["events"],"additionalProperties":false,
@@ -134,6 +176,13 @@ mod tests {
 
     const OWNED: &[(&str, &str)] = &[
         ("/api/v1/auth/login", "POST"),
+        ("/api/v1/auth/step-up", "POST"),
+        ("/api/v1/auth/totp/enroll", "POST"),
+        ("/api/v1/auth/totp/confirm", "POST"),
+        ("/api/v1/auth/totp/disable", "POST"),
+        ("/api/v1/auth/sessions", "GET"),
+        ("/api/v1/auth/sessions/{id}", "DELETE"),
+        ("/api/v1/audit", "GET"),
         ("/api/v1/auth/logout", "POST"),
         ("/api/v1/auth/setup", "POST"),
         ("/api/v1/auth/password", "POST"),

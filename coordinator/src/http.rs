@@ -310,6 +310,8 @@ fn no_extra(m: &Map<String, Value>, allowed: &[&str]) -> Result<(), ApiError> {
     }
 }
 
+mod account;
+
 // ---------------------------------------------------------------- authentication
 
 pub enum Principal {
@@ -320,6 +322,8 @@ pub enum Principal {
         remember: bool,
         expires_at: i64,
         idle_secs: i64,
+        fresh_auth_until: i64,
+        fresh_auth_method: String,
     },
     Token {
         name: String,
@@ -381,6 +385,8 @@ pub fn authenticate(st: &AppState, headers: &HeaderMap) -> Result<Principal, Api
             remember: s.remember,
             expires_at: s.expires_at,
             idle_secs: s.idle_secs,
+            fresh_auth_until: s.fresh_auth_until,
+            fresh_auth_method: s.fresh_auth_method,
         }),
         None => Err(unauthorized()),
     }
@@ -695,10 +701,11 @@ async fn healthz(State(st): State<St>) -> Response {
 
 async fn auth_state(State(st): State<St>, headers: HeaderMap, Remote(ip): Remote) -> ApiResult {
     let admin = st.db.admin_get()?;
+    let principal_id = st.db.admin_principal_id()?.filter(|_| admin.is_some());
     let setup_required = admin.is_none();
-    let configured_origin = match (st.cfg.public_origin.clone(), admin.as_ref()) {
+    let configured_origin = match (st.cfg.public_origin.clone(), principal_id.as_deref()) {
         (Some(origin), _) => Some(origin),
-        (None, Some((username, _))) => st.db.passkey_origin(username)?,
+        (None, Some(id)) => st.db.passkey_origin(id)?,
         (None, None) => None,
     };
     let request_origin = headers
@@ -707,11 +714,11 @@ async fn auth_state(State(st): State<St>, headers: HeaderMap, Remote(ip): Remote
         .map(str::to_owned)
         .or_else(|| headers.get(header::HOST).and_then(|v| v.to_str().ok()).map(|host| format!("https://{host}")))
         .and_then(|origin| crate::passkeys::canonical_origin(&origin).ok());
-    let passkey_sign_in_available = if let Some((username, _)) = &admin {
+    let passkey_sign_in_available = if let Some(id) = principal_id.as_deref() {
         configured_origin.is_some()
             && configured_origin == request_origin
             && crate::passkeys::verifier(request_origin.as_deref().unwrap_or_default()).is_ok()
-            && st.db.passkey_count(username)? > 0
+            && st.db.passkey_count(id)? > 0
     } else {
         false
     };
@@ -720,6 +727,7 @@ async fn auth_state(State(st): State<St>, headers: HeaderMap, Remote(ip): Remote
         "authenticated": false,
         "passkey_sign_in_available": passkey_sign_in_available,
         "passkey_canonical_origin": configured_origin,
+        "totp_enabled": principal_id.as_deref().map(|id| st.db.totp_enabled(id)).transpose()?.unwrap_or(false),
         "password_policy": {"min_length": auth::MIN_PASSWORD_LEN, "max_length": auth::MAX_PASSWORD_LEN},
         "session_policy": {
             "remembered": {"idle_secs": crate::db::session_policy(true).0, "absolute_secs": crate::db::session_policy(true).1},
@@ -874,16 +882,17 @@ async fn login(State(st): State<St>, Remote(ip): Remote, headers: HeaderMap, req
         }
     };
     let parsed = parse_body(&body.bytes).and_then(|m| {
-        no_extra(&m, &["username", "password", "remember"])?;
+        no_extra(&m, &["username", "password", "remember", "totp_code", "recovery_code"])?;
         let remember = match m.get("remember") {
             None | Some(Value::Null) => false,
             Some(Value::Bool(b)) => *b,
             _ => return Err(err(StatusCode::BAD_REQUEST, "invalid-request", "remember must be true or false")),
         };
-        Ok((str_field(&m, "username")?.to_string(), str_field(&m, "password")?.to_string(), remember))
+        let factor = account::Factor::parse(&m)?;
+        Ok((str_field(&m, "username")?.to_string(), str_field(&m, "password")?.to_string(), remember, factor))
     });
     drop(body);
-    let (username, password, remember) = match parsed {
+    let (username, password, remember, factor) = match parsed {
         Ok(c) => c,
         Err(e) => {
             attempt.release();
@@ -912,6 +921,21 @@ async fn login(State(st): State<St>, Remote(ip): Remote, headers: HeaderMap, req
         st.db.audit(&clean(&username), "login.failure", "invalid credentials", &ip);
         return Err(err(StatusCode::UNAUTHORIZED, "invalid-credentials", "invalid username or password"));
     }
+    // A refusal here answers exactly like a wrong password, so that it does not confirm one.
+    let principal = st.db.admin_principal_id()?.unwrap_or_else(|| "admin".into());
+    let refusal = if account::password_blocked(st.cfg.exposure, st.db.totp_enabled(&principal)?) {
+        Err("Internet exposure needs an authenticator app or a passkey")
+    } else {
+        account::check_factor(&st, &principal, factor).await?.ok_or("second factor verification failed")
+    };
+    let used_recovery = match refusal {
+        Ok(used) => used,
+        Err(why) => {
+            attempt.fail();
+            st.db.audit(&clean(&username), "login.failure", why, &ip);
+            return Err(err(StatusCode::UNAUTHORIZED, "invalid-credentials", "invalid username or password"));
+        }
+    };
     attempt.succeed();
     st.db.known_addr_remember(&addr)?;
     if !known_addr {
@@ -919,13 +943,11 @@ async fn login(State(st): State<St>, Remote(ip): Remote, headers: HeaderMap, req
     }
     remember_login_device(&st, &username, &headers)?;
     let (token, csrf) = (auth::random_token(), auth::random_token());
-    st.db.session_create_for(
-        &st.db.admin_principal_id()?.unwrap_or_else(|| "admin".into()),
-        &auth::sha256_hex(&token),
-        &csrf,
-        remember,
-    )?;
-    st.db.audit(&username, "login.success", "", &ip);
+    st.db.session_create_for(&principal, &auth::sha256_hex(&token), &csrf, remember)?;
+    st.db.audit(&username, "login.success", if used_recovery { "recovery code" } else { "" }, &ip);
+    if used_recovery {
+        security_notification(&st, &username, "recovery_code_used");
+    }
     let mut r = json_ok(StatusCode::OK, json!({"csrf_token": csrf}));
     r.headers_mut().insert(
         header::SET_COOKIE,
@@ -947,15 +969,15 @@ fn webauthn_origin(st: &AppState, headers: &HeaderMap) -> Result<String, ApiErro
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("");
     let canonical = crate::passkeys::canonical_origin(origin)
         .map_err(|_| err(StatusCode::NOT_IMPLEMENTED, "passkeys-unavailable", "passkeys require a trusted HTTPS DNS name"))?;
-    let principal = st.db.admin_get()?.map(|(username, _)| username);
+    let principal = st.db.admin_principal_id()?;
     let stored = match principal.as_deref() {
-        Some(username) => st.db.passkey_origin(username)?,
+        Some(id) => st.db.passkey_origin(id)?,
         None => None,
     };
     let expected = st.cfg.public_origin.as_deref().or(stored.as_deref());
     if expected.is_none() {
-        if let Some(username) = principal.as_deref() {
-            if st.db.passkey_count(username)? > 0 {
+        if let Some(id) = principal.as_deref() {
+            if st.db.passkey_count(id)? > 0 {
                 return Err(err(
                     StatusCode::CONFLICT,
                     "canonical-origin-required",
@@ -1024,6 +1046,7 @@ struct PasskeyReenrollBody {
 }
 
 async fn passkey_register_start(State(st): State<St>, Authed(p, ip): Authed, headers: HeaderMap, body: Buffered) -> ApiResult {
+    account::require_fresh(&p)?;
     let Principal::Session { token_hash, .. } = p else {
         return Err(err(
             StatusCode::FORBIDDEN,
@@ -1050,6 +1073,7 @@ async fn passkey_register_start(State(st): State<St>, Authed(p, ip): Authed, hea
     let Some((username, _)) = st.db.admin_get()? else {
         return Err(unauthorized());
     };
+    let principal_id = st.db.admin_principal_id()?.ok_or_else(unauthorized)?;
     let wa = crate::passkeys::verifier(&origin)
         .map_err(|_| err(StatusCode::NOT_IMPLEMENTED, "passkeys-unavailable", "passkeys require a trusted HTTPS DNS name"))?;
     let (options, state) = crate::passkeys::begin_registration(&wa, &username, &username, &body.name)
@@ -1062,7 +1086,7 @@ async fn passkey_register_start(State(st): State<St>, Authed(p, ip): Authed, hea
         state,
     };
     let row = crate::db::WebauthnChallengeRow {
-        principal_id: username.clone(),
+        principal_id: principal_id.clone(),
         binding: token_hash,
         kind: "registration".into(),
         state: serde_json::to_string(&stored).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "could not store ceremony"))?,
@@ -1075,6 +1099,7 @@ async fn passkey_register_start(State(st): State<St>, Authed(p, ip): Authed, hea
 }
 
 async fn passkey_register_finish(State(st): State<St>, Authed(p, ip): Authed, headers: HeaderMap, body: Buffered) -> ApiResult {
+    account::require_fresh(&p)?;
     let Principal::Session { token_hash, .. } = p else {
         return Err(err(
             StatusCode::FORBIDDEN,
@@ -1088,7 +1113,8 @@ async fn passkey_register_finish(State(st): State<St>, Authed(p, ip): Authed, he
     let Some((username, _)) = st.db.admin_get()? else {
         return Err(unauthorized());
     };
-    let Some(row) = st.db.webauthn_challenge_take(&body.challenge_id, &username, &token_hash, "registration")? else {
+    let principal_id = st.db.admin_principal_id()?.ok_or_else(unauthorized)?;
+    let Some(row) = st.db.webauthn_challenge_take(&body.challenge_id, &principal_id, &token_hash, "registration")? else {
         return Err(err(
             StatusCode::GONE,
             "challenge-expired",
@@ -1109,7 +1135,7 @@ async fn passkey_register_finish(State(st): State<St>, Authed(p, ip): Authed, he
     let passkey_json = serde_json::to_string(&credential).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "could not store passkey"))?;
     let row = crate::db::PasskeyCredentialRow {
         credential_id,
-        principal_id: username.clone(),
+        principal_id: principal_id.clone(),
         credential: passkey_json,
         user_name: stored.credential_name.unwrap_or_else(|| "Passkey".into()),
         created_at: crate::now(),
@@ -1150,6 +1176,7 @@ async fn passkey_register_finish(State(st): State<St>, Authed(p, ip): Authed, he
 }
 
 async fn passkey_reenroll(State(st): State<St>, Authed(p, ip): Authed, headers: HeaderMap, body: Buffered) -> ApiResult {
+    account::require_fresh(&p)?;
     let Principal::Session { .. } = p else {
         return Err(err(
             StatusCode::FORBIDDEN,
@@ -1191,11 +1218,12 @@ async fn passkey_reenroll(State(st): State<St>, Authed(p, ip): Authed, headers: 
     let Some((username, password_hash)) = st.db.admin_get()? else {
         return Err(unauthorized());
     };
+    let principal_id = st.db.admin_principal_id()?.ok_or_else(unauthorized)?;
     if !verify_blocking(&st, body.current_password, password_hash).await {
         st.db.audit(&username, "passkey.reenrol.failure", "current password did not verify", &ip);
         return Err(err(StatusCode::UNAUTHORIZED, "invalid-credentials", "current password is incorrect"));
     }
-    st.db.passkey_rebind_origin(&username, &origin)?;
+    st.db.passkey_rebind_origin(&principal_id, &origin)?;
     st.db.audit(&username, "passkey.origin.reenrolled", &clean(&origin), &ip);
     security_notification(&st, &username, "passkey_origin_reenrolled");
     Ok(json_ok(StatusCode::OK, json!({"ok":true,"origin":origin,"registration_required":true})))
@@ -1230,10 +1258,11 @@ async fn passkey_assert_start(State(st): State<St>, Remote(ip): Remote, headers:
     let origin = webauthn_origin(&st, &headers)?;
     let m = parse_body(&body.bytes)?;
     no_extra(&m, &[])?;
-    let Some((username, _)) = st.db.admin_get()? else {
+    let Some((_, _)) = st.db.admin_get()? else {
         return Err(unauthorized());
     };
-    let records = st.db.passkeys_for_principal(&username)?;
+    let principal_id = st.db.admin_principal_id()?.ok_or_else(unauthorized)?;
+    let records = st.db.passkeys_for_principal(&principal_id)?;
     let credentials = records
         .iter()
         .map(|row| serde_json::from_str(&row.credential).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "stored passkey is invalid")))
@@ -1254,7 +1283,7 @@ async fn passkey_assert_start(State(st): State<St>, Remote(ip): Remote, headers:
         state,
     };
     let row = crate::db::WebauthnChallengeRow {
-        principal_id: username.clone(),
+        principal_id: principal_id.clone(),
         binding: auth::sha256_hex(&ticket),
         kind: "authentication".into(),
         state: serde_json::to_string(&stored).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "could not store ceremony"))?,
@@ -1279,9 +1308,10 @@ async fn passkey_assert_finish(State(st): State<St>, Remote(ip): Remote, headers
     let Some((username, _)) = st.db.admin_get()? else {
         return Err(unauthorized());
     };
+    let principal_id = st.db.admin_principal_id()?.ok_or_else(unauthorized)?;
     let Some(row) = st
         .db
-        .webauthn_challenge_take(&body.challenge_id, &username, &auth::sha256_hex(&ticket), "authentication")?
+        .webauthn_challenge_take(&body.challenge_id, &principal_id, &auth::sha256_hex(&ticket), "authentication")?
     else {
         return Err(err(
             StatusCode::GONE,
@@ -1295,7 +1325,7 @@ async fn passkey_assert_finish(State(st): State<St>, Remote(ip): Remote, headers
         return Err(err(StatusCode::FORBIDDEN, "bad-origin", "ceremony origin changed"));
     }
     let wa = crate::passkeys::verifier(&stored.origin).map_err(|_| err(StatusCode::BAD_REQUEST, "webauthn-error", "invalid ceremony origin"))?;
-    let mut records = st.db.passkeys_for_principal(&username)?;
+    let mut records = st.db.passkeys_for_principal(&principal_id)?;
     let credentials = records
         .iter()
         .map(|row| serde_json::from_str(&row.credential).map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "stored passkey is invalid")))
@@ -1466,6 +1496,7 @@ async fn list_tokens(State(st): State<St>, _a: Authed) -> ApiResult {
 }
 
 async fn create_token(State(st): State<St>, Authed(p, ip): Authed, body: Buffered) -> ApiResult {
+    account::require_fresh(&p)?;
     let m = parse_body(&body.bytes)?;
     no_extra(&m, &["name", "scopes", "expires_days", "allowed_cidrs", "allowed_workers"])?;
     let name = str_field(&m, "name")?;
@@ -1676,6 +1707,7 @@ async fn dismiss_security_notification(State(st): State<St>, Authed(p, ip): Auth
 }
 
 async fn revoke_token(State(st): State<St>, Authed(p, ip): Authed, Path(name): Path<String>) -> ApiResult {
+    account::require_fresh(&p)?;
     if !st.db.token_revoke(&name)? {
         return Err(err(StatusCode::NOT_FOUND, "unknown-token", "no such token"));
     }
@@ -1733,6 +1765,7 @@ fn too_many_workers() -> ApiError {
 }
 
 async fn add_worker(State(st): State<St>, Authed(p, ip): Authed, body: Buffered) -> ApiResult {
+    account::require_fresh(&p)?;
     let m = parse_body(&body.bytes)?;
     no_extra(&m, &["name"])?;
     let name = str_field(&m, "name")?;
@@ -1785,6 +1818,7 @@ async fn add_worker(State(st): State<St>, Authed(p, ip): Authed, body: Buffered)
 }
 
 async fn revoke_worker(State(st): State<St>, Authed(p, ip): Authed, Path(name): Path<String>) -> ApiResult {
+    account::require_fresh(&p)?;
     if !st.db.worker_revoke(&name)? {
         return Err(err(StatusCode::NOT_FOUND, "unknown-target", "no such worker"));
     }
@@ -4175,6 +4209,12 @@ pub const ROUTES: &[(&str, &[&str], Access, &str)] = &[
     ("/api/v1/auth/state", &["GET"], Access::Public, ""),
     ("/api/v1/auth/setup", &["POST"], Access::Public, ""),
     ("/api/v1/auth/login", &["POST"], Access::Public, ""),
+    ("/api/v1/auth/step-up", &["POST"], Access::Session, ""),
+    ("/api/v1/auth/totp/enroll", &["POST"], Access::Session, ""),
+    ("/api/v1/auth/totp/confirm", &["POST"], Access::Session, ""),
+    ("/api/v1/auth/totp/disable", &["POST"], Access::Session, ""),
+    ("/api/v1/auth/sessions", &["GET"], Access::Session, ""),
+    ("/api/v1/auth/sessions/{id}", &["DELETE"], Access::Session, ""),
     ("/api/v1/auth/passkeys/registration/start", &["POST"], Access::Session, ""),
     ("/api/v1/auth/passkeys/registration/finish", &["POST"], Access::Session, ""),
     ("/api/v1/auth/passkeys", &["GET"], Access::Session, ""),
@@ -4193,6 +4233,7 @@ pub const ROUTES: &[(&str, &[&str], Access, &str)] = &[
     ("/api/v1/workers/{name}/usage", &["GET"], Access::Authed, "read"),
     ("/api/v1/workers/{name}/audit", &["GET"], Access::Authed, "admin"),
     ("/api/v1/workers/{name}/gc", &["POST"], Access::Authed, "operate"),
+    ("/api/v1/audit", &["GET"], Access::Authed, "admin"),
     ("/api/v1/tokens", &["GET", "POST"], Access::Authed, "admin"),
     ("/api/v1/tokens/{name}", &["DELETE"], Access::Authed, "admin"),
     ("/api/v1/security/notifications", &["GET"], Access::Authed, "admin"),
@@ -4421,6 +4462,22 @@ fn build_router(st: St, group: Option<crate::config::ListenerGroup>) -> Router {
         .route("/api/v1/auth/state", get(auth_state))
         .route("/api/v1/auth/setup", post(setup).layer(DefaultBodyLimit::max(AUTH_BODY_MAX)))
         .route("/api/v1/auth/login", post(login).layer(DefaultBodyLimit::max(AUTH_BODY_MAX)))
+        .route("/api/v1/auth/step-up", post(account::step_up).layer(DefaultBodyLimit::max(AUTH_BODY_MAX)))
+        .route(
+            "/api/v1/auth/totp/enroll",
+            post(account::totp_enroll).layer(DefaultBodyLimit::max(AUTH_BODY_MAX)),
+        )
+        .route(
+            "/api/v1/auth/totp/confirm",
+            post(account::totp_confirm).layer(DefaultBodyLimit::max(AUTH_BODY_MAX)),
+        )
+        .route(
+            "/api/v1/auth/totp/disable",
+            post(account::totp_disable).layer(DefaultBodyLimit::max(AUTH_BODY_MAX)),
+        )
+        .route("/api/v1/auth/sessions", get(account::list_sessions))
+        .route("/api/v1/auth/sessions/{id}", delete(account::revoke_session))
+        .route("/api/v1/audit", get(account::audit_log))
         .route("/api/v1/auth/passkeys", get(list_passkeys))
         .route(
             "/api/v1/auth/passkeys/registration/start",

@@ -1,0 +1,161 @@
+//! Second factors, browser session management and the audit log reader.
+
+use crate::db::{session_policy, Db};
+use rusqlite::{params, OptionalExtension, Result as R};
+use serde_json::{json, Value};
+
+impl Db {
+    crate::db::offload_impl! {
+    /// `(secret, enabled)` of the principal's authenticator, if one was started.
+    pub fn totp_get(&self, principal: &str) -> R<Option<(String, bool)>> {
+        self.r()?
+            .query_row("SELECT secret,enabled FROM totp_auth WHERE principal_id=?", [principal], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+    }
+
+    pub fn totp_enabled(&self, principal: &str) -> R<bool> {
+        Ok(self.totp_get(principal)?.is_some_and(|(_, enabled)| enabled))
+    }
+
+    /// Store a secret that is not active yet. An active one is not replaced.
+    pub fn totp_pending_set(&self, principal: &str, secret: &str) -> R<bool> {
+        Ok(self.c()?.execute(
+            "INSERT INTO totp_auth(principal_id,secret,enabled) VALUES(?1,?2,0) \
+             ON CONFLICT(principal_id) DO UPDATE SET secret=excluded.secret WHERE enabled=0",
+            params![principal, secret],
+        )? == 1)
+    }
+
+    /// Activate the pending secret and replace the recovery codes, if the pending secret is still `secret`.
+    pub fn totp_enable(&self, principal: &str, secret: &str, step: i64, hashes: &[String]) -> R<bool> {
+        let mut c = self.c()?;
+        let tx = c.transaction()?;
+        if tx.execute(
+            "UPDATE totp_auth SET enabled=1,last_step=?1 WHERE principal_id=?2 AND secret=?3 AND enabled=0",
+            params![step, principal, secret],
+        )? != 1
+        {
+            return Ok(false);
+        }
+        tx.execute("DELETE FROM recovery_codes WHERE principal_id=?", [principal])?;
+        for hash in hashes {
+            tx.execute("INSERT INTO recovery_codes(principal_id,code_hash) VALUES(?,?)", params![principal, hash])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Use a code's time step once: false when this or a later step was used before.
+    pub fn totp_step_consume(&self, principal: &str, step: i64) -> R<bool> {
+        Ok(self.c()?.execute(
+            "UPDATE totp_auth SET last_step=?1 WHERE principal_id=?2 AND enabled=1 AND last_step<?1",
+            params![step, principal],
+        )? == 1)
+    }
+
+    pub fn totp_disable(&self, principal: &str) -> R<()> {
+        let mut c = self.c()?;
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM totp_auth WHERE principal_id=?", [principal])?;
+        tx.execute("DELETE FROM recovery_codes WHERE principal_id=?", [principal])?;
+        tx.commit()
+    }
+
+    pub fn recovery_code_hashes(&self, principal: &str) -> R<Vec<String>> {
+        let c = self.r()?;
+        let mut stmt = c.prepare("SELECT code_hash FROM recovery_codes WHERE principal_id=?")?;
+        let rows = stmt.query_map([principal], |r| r.get(0))?.collect();
+        rows
+    }
+
+    pub fn recovery_code_consume(&self, principal: &str, hash: &str) -> R<bool> {
+        Ok(self.c()?.execute("DELETE FROM recovery_codes WHERE principal_id=? AND code_hash=?", params![principal, hash])? == 1)
+    }
+
+    /// Give the session new credentials and mark it freshly verified until `fresh_until`. The old
+    /// cookie, CSRF token and public id stop working in the same statement.
+    pub fn session_step_up_rotate(&self, principal: &str, old_hash: &str, new_hash: &str, csrf: &str, fresh_until: i64, method: &str) -> R<bool> {
+        Ok(self.c()?.execute(
+            "UPDATE sessions SET token_hash=?1,csrf=?2,session_id=?3,fresh_auth_until=?4,fresh_auth_method=?5 \
+             WHERE principal_id=?6 AND token_hash=?7 AND expires_at>?8",
+            params![new_hash, csrf, crate::totp::new_public_id(), fresh_until, method, principal, old_hash, crate::now()],
+        )? == 1)
+    }
+
+    /// The principal's live sessions, most recently used first. No cookie or CSRF material.
+    pub fn session_list(&self, principal: &str, current_hash: &str) -> R<Vec<Value>> {
+        let now = crate::now();
+        let c = self.r()?;
+        let mut stmt = c.prepare(
+            "SELECT session_id,created_at,last_seen,expires_at,remember,token_hash=?2 FROM sessions \
+             WHERE principal_id=?1 AND expires_at>?3 AND last_seen > CASE remember WHEN 1 THEN ?4 ELSE ?5 END \
+             ORDER BY last_seen DESC,session_id LIMIT 100",
+        )?;
+        let rows = stmt
+            .query_map(
+                params![principal, current_hash, now, now - session_policy(true).0, now - session_policy(false).0],
+                |r| {
+                    Ok(json!({
+                        "id": r.get::<_, String>(0)?,
+                        "created_at": r.get::<_, i64>(1)?,
+                        "last_seen": r.get::<_, i64>(2)?,
+                        "expires_at": r.get::<_, i64>(3)?,
+                        "remember": r.get::<_, bool>(4)?,
+                        "current": r.get::<_, bool>(5)?,
+                    }))
+                },
+            )?
+            .collect();
+        rows
+    }
+
+    /// Delete one of the principal's sessions; returns its token hash.
+    pub fn session_revoke(&self, principal: &str, session_id: &str) -> R<Option<String>> {
+        self.c()?
+            .query_row(
+                "DELETE FROM sessions WHERE principal_id=?1 AND session_id=?2 RETURNING token_hash",
+                params![principal, session_id],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    /// Entries older than id `before` (all when `None`), newest first.
+    pub fn audit_page(&self, before: Option<i64>, limit: i64) -> R<Vec<Value>> {
+        let c = self.r()?;
+        let mut stmt = c.prepare(
+            "SELECT id,ts,actor,action,detail,remote,principal_id,prev_hash,entry_hash FROM audit \
+             WHERE id<?1 ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![before.unwrap_or(i64::MAX), limit], |r| {
+                Ok(json!({
+                    "id": r.get::<_, i64>(0)?, "ts": r.get::<_, i64>(1)?, "actor": r.get::<_, String>(2)?,
+                    "action": r.get::<_, String>(3)?, "detail": r.get::<_, String>(4)?, "remote": r.get::<_, String>(5)?,
+                    "principal_id": r.get::<_, String>(6)?, "prev_hash": r.get::<_, String>(7)?, "entry_hash": r.get::<_, String>(8)?,
+                }))
+            })?
+            .collect();
+        rows
+    }
+
+    /// Every retained entry hashes to its stored value and names its predecessor's. Retention removes
+    /// the oldest entries, so the first retained one is trusted for its predecessor.
+    pub fn audit_chain_valid(&self) -> R<bool> {
+        let c = self.r()?;
+        let mut stmt = c.prepare("SELECT ts,actor,action,detail,remote,principal_id,prev_hash,entry_hash FROM audit ORDER BY id")?;
+        let mut rows = stmt.query([])?;
+        let mut previous: Option<String> = None;
+        while let Some(r) = rows.next()? {
+            let text = |i| r.get::<_, String>(i);
+            let (prev, stored) = (text(6)?, text(7)?);
+            let actual = crate::db::audit_entry_hash(&prev, r.get(0)?, &text(1)?, &text(2)?, &text(3)?, &text(4)?, &text(5)?);
+            if actual != stored || previous.is_some_and(|p| p != prev) {
+                return Ok(false);
+            }
+            previous = Some(stored);
+        }
+        Ok(true)
+    }
+    }
+}

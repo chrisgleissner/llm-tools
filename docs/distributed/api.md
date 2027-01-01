@@ -207,22 +207,21 @@ curl --cacert ca.pem -H "Authorization: Bearer $OPERATE_TOKEN" \
   "$COORDINATOR/api/v1/commands"
 ```
 
-Manage API tokens with an administrator session (the browser adds CSRF and Origin
-checks) or a token that has `admin`. The create response includes the secret
-once; the list response contains metadata only:
+Creating and revoking API tokens and workers takes a browser session that was
+verified within the last ten minutes (`POST /api/v1/auth/step-up`); an API token,
+whatever its scopes, is answered with `403 session-required`. Scripts on the
+coordinator host use `bridge-coordinator token create`, `token revoke`, `worker
+add` and `worker revoke`. Listing tokens also works with a token that has `admin`,
+and returns metadata only:
 
 ```sh
 curl --cacert ca.pem -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"automation","scopes":["read","operate"],"expires_days":90,"allowed_cidrs":["192.0.2.0/24"],"allowed_workers":["build-1"]}' \
   "$COORDINATOR/api/v1/tokens"
-
-curl --cacert ca.pem -H "Authorization: Bearer $ADMIN_TOKEN" \
-  "$COORDINATOR/api/v1/tokens"
-
-curl --cacert ca.pem -X DELETE -H "Authorization: Bearer $ADMIN_TOKEN" \
-  "$COORDINATOR/api/v1/tokens/automation"
 ```
+
+The create request body, sent by the Account page, is
+`{"name":"automation","scopes":["read","operate"],"expires_days":90,"allowed_cidrs":["192.0.2.0/24"],"allowed_workers":["build-1"]}`.
+The create response includes the secret once.
 
 Errors use `application/problem+json`. The stable `type` URI and `code` identify
 the existing coordinator error code; `status` is the HTTP status. List APIs use
@@ -342,7 +341,7 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `gc` | Typed `worker.gc`; operate-scoped resource `POST /api/v1/workers/{name}/gc`. |
 | `backup` | **API-016 incomplete:** `backup --target` is explicitly rejected. The worker only has an outbound WebSocket carrying durable `command` and `command.result` messages; the coordinator journals both request and result JSON. There is no ephemeral worker rendezvous, binary frame, or download channel. Returning bounded chunks as command results would therefore persist prompt/evidence bytes in the coordinator journal. A safe implementation needs a protocol extension for authenticated, bounded, non-journaled streaming with cancellation and cleanup. Until then run backup locally on the worker and transfer it outside the coordinator. |
 | `restore` | Typed `worker.restore`; admin-scoped resource `POST /api/v1/workers/{name}/restore`; worker requires `--allow-restore` and an input file inside an enrolled `--allow-root`. Restore refuses while controllers run and keeps a pre-restore backup. |
-| `worker enroll` | Exclusion: writes local worker credentials; coordinator-side worker creation is `POST /api/v1/workers` by an admin. |
+| `worker enroll` | Exclusion: writes local worker credentials; coordinator-side worker creation is `POST /api/v1/workers` by a freshly verified browser session, or `worker add` on the host. |
 | `worker rotate-token` | Exclusion: installs a one-time staged secret in this host's private enrollment file; obtain it with the coordinator's local `worker rotate-token NAME` command and install it locally. The REST API never reads or writes worker credential files. |
 | `worker status` | Exclusion: reads this host enrolment; no remote equivalent; run locally. |
 | `worker run` | Exclusion: starts the outbound worker service; run locally on enrolled host. |
@@ -502,6 +501,13 @@ Coordinator router declarations (`http::ROUTES`), including supporting auth, wor
 | `POST /api/v1/auth/login` |
 | `POST /api/v1/auth/logout` |
 | `POST /api/v1/auth/password` |
+| `POST /api/v1/auth/step-up` |
+| `POST /api/v1/auth/totp/enroll` |
+| `POST /api/v1/auth/totp/confirm` |
+| `POST /api/v1/auth/totp/disable` |
+| `GET /api/v1/auth/sessions` |
+| `DELETE /api/v1/auth/sessions/{id}` |
+| `GET /api/v1/audit` |
 | `POST /api/v1/auth/passkeys/registration/start` |
 | `POST /api/v1/auth/passkeys/registration/finish` |
 | `GET /api/v1/auth/passkeys` |

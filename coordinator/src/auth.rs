@@ -10,8 +10,11 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const MIN_PASSWORD_LEN: usize = 12;
+pub const MIN_PASSWORD_LEN: usize = 15;
 pub const MAX_PASSWORD_LEN: usize = 256;
+/// Passwords refused whatever their length; matched without regard to ASCII case.
+const COMMON_PASSWORDS: &str = include_str!("../data/common-passwords.txt");
+const _: () = assert!(COMMON_PASSWORDS.len() <= 64 * 1024, "bundled password blocklist exceeds 64 KiB");
 /// Limiter key shared by every authenticated write.
 pub const GLOBAL_MUTATION_BUDGET_KEY: &str = "global:mutations";
 pub const DEFAULT_GLOBAL_MUTATION_LIMIT_PER_MINUTE: usize = 600;
@@ -66,6 +69,9 @@ pub fn valid_password(p: &str) -> Result<(), String> {
     }
     if p.len() > MAX_PASSWORD_LEN {
         return Err(format!("password must be at most {MAX_PASSWORD_LEN} bytes"));
+    }
+    if COMMON_PASSWORDS.lines().any(|blocked| p.eq_ignore_ascii_case(blocked)) {
+        return Err("password is on the list of common passwords".to_string());
     }
     Ok(())
 }
@@ -313,5 +319,20 @@ impl Drop for Attempt<'_> {
             let keys = std::mem::take(&mut self.keys);
             self.limiter.finish(&keys, true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_passwords_need_fifteen_characters_and_are_not_common_ones() {
+        assert!(valid_password(&"x".repeat(14)).is_err());
+        assert!(valid_password(&"x".repeat(15)).is_ok());
+        assert!(valid_password(&"correct horse battery staple".repeat(8)).is_ok());
+        assert!(valid_password(&"x".repeat(MAX_PASSWORD_LEN + 1)).is_err());
+        assert!(valid_password("correcthorsebatterystaple").is_err());
+        assert!(valid_password("CorrectHorseBatteryStaple").is_err());
     }
 }

@@ -107,7 +107,7 @@ export function onPasswordChangeRequired(fn: () => void): void {
   passwordChangeHandler = fn;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, quiet401 = false, extraHeaders: Record<string, string> = {}): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, quiet401 = false, extraHeaders: Record<string, string> = {}, verified = false): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json", ...extraHeaders };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET") headers["X-CSRF-Token"] = csrfToken;
@@ -129,6 +129,10 @@ async function request<T>(method: string, path: string, body?: unknown, quiet401
     const e = (json as { error?: { code?: string; message?: string } } | null)?.error;
     const ra = Number(res.headers.get("retry-after"));
     if (res.status === 403 && e?.code === "password-change-required") passwordChangeHandler();
+    // A sensitive action after more than ten minutes: verify again, then repeat the request once.
+    if (res.status === 403 && e?.code === "step-up-required" && !verified && (await (await import("./step-up")).stepUp())) {
+      return request<T>(method, path, body, quiet401, extraHeaders, true);
+    }
     throw new ApiError(res.status, e?.code ?? "http", e?.message ?? `Request failed (${res.status}).`, Number.isFinite(ra) && ra > 0 ? ra : null);
   }
   return json as T;
@@ -154,6 +158,7 @@ export interface AuthState {
   authenticated: boolean;
   passkey_sign_in_available?: boolean;
   passkey_canonical_origin?: string | null;
+  totp_enabled?: boolean;
   csrf_token?: string;
   password_policy?: PasswordPolicy;
   session_policy?: { remembered: { idle_secs: number; absolute_secs: number }; default: { idle_secs: number; absolute_secs: number } };
@@ -171,8 +176,20 @@ export async function authState(): Promise<AuthState> {
   return s;
 }
 
-export async function login(username: string, password: string, remember = false): Promise<void> {
-  const r = await request<{ csrf_token: string }>("POST", "/api/v1/auth/login", { username, password, remember }, true);
+/** Six digits are an authenticator code; anything else is a recovery code. */
+function factor(code: string): Record<string, string> {
+  const value = code.replace(/\s/g, "");
+  if (!value) return {};
+  return /^\d{6}$/.test(value) ? { totp_code: value } : { recovery_code: value };
+}
+
+export async function stepUpWith(password: string, code: string): Promise<void> {
+  const r = await request<{ csrf_token: string }>("POST", "/api/v1/auth/step-up", { password, ...factor(code) }, false, {}, true);
+  setCsrf(r.csrf_token);
+}
+
+export async function login(username: string, password: string, remember = false, code = ""): Promise<void> {
+  const r = await request<{ csrf_token: string }>("POST", "/api/v1/auth/login", { username, password, remember, ...factor(code) }, true);
   setCsrf(r.csrf_token);
   window.dispatchEvent(new Event("bridge-security-notification"));
 }

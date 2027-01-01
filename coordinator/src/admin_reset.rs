@@ -57,11 +57,11 @@ impl Report {
         };
         match &self.temporary_password {
             Some(p) => format!(
-                "password reset; all sessions deleted; {tokens}\n\
+                "password reset; all sessions, authenticator and recovery codes deleted; {tokens}\n\
                  temporary password (shown once): {p}\n\
                  It must be changed at the next sign-in; until then the web interface only accepts the password change.\n"
             ),
-            None => format!("password changed; all sessions deleted; {tokens}\n"),
+            None => format!("password changed; all sessions, authenticator and recovery codes deleted; {tokens}\n"),
         }
     }
 }
@@ -159,10 +159,10 @@ impl Db {
         } else {
             ""
         };
-        tx.execute(
-            "INSERT INTO audit(ts, actor, action, detail, remote) VALUES(?, 'cli', 'password.reset', ?, 'local')",
-            params![crate::now(), format!("all sessions deleted; {tokens}{change}")],
-        )?;
+        // A lost authenticator must not lock the administrator out: this command turns it off.
+        tx.execute("DELETE FROM totp_auth", [])?;
+        tx.execute("DELETE FROM recovery_codes", [])?;
+        Db::audit_insert(&tx, "cli", "password.reset", &format!("all sessions, authenticator and recovery codes deleted; {tokens}{change}"), "local")?;
         tx.commit()?;
         Ok(revoked)
     }

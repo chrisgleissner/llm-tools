@@ -397,7 +397,12 @@ async fn every_authenticated_route_enforces_its_declared_token_scope() {
                     request
                 };
                 let (status, body) = api.send(request).await;
-                if has_scope {
+                // Managing tokens and workers takes a freshly verified person, whatever the scopes.
+                let session_only =
+                    method != Method::GET && ["/api/v1/tokens", "/api/v1/tokens/{name}", "/api/v1/workers", "/api/v1/workers/{name}"].contains(path);
+                if session_only {
+                    assert_eq!(status, 403, "{method} {url} token {name}: {body}");
+                } else if has_scope {
                     assert_ne!(status, 401, "{method} {url} token {name}: {body}");
                     assert_ne!(status, 403, "{method} {url} token {name}: {body}");
                 } else {

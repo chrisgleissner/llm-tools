@@ -148,7 +148,7 @@ column holds the value as JSON text.
 | `db::SESSION_ABSOLUTE_SECS` | `604800` | Remembered device absolute lifetime, 7 days. |
 | `db::SESSION_IDLE_SECS_SHORT` | `7200` | Unremembered device idle lifetime, 2 h. |
 | `db::SESSION_ABSOLUTE_SECS_SHORT` | `43200` | Unremembered device absolute lifetime, 12 h. |
-| `auth::MIN_PASSWORD_LEN` | `12` | Minimum password length in characters. |
+| `auth::MIN_PASSWORD_LEN` | `15` | Minimum length of a new password; passwords set earlier stay valid. |
 | `http::MAX_BODY` | `1048576` | Maximum HTTP request body size in bytes, 1 MiB. |
 | `db::MAX_ENROLLED_WORKERS` | `256` | Maximum number of enrolled workers. |
 | `db::MAX_MISSIONS_PER_WORKER` | `10000` | Maximum number of missions stored per worker. |

@@ -58,7 +58,7 @@ fn migration_18_numbers_a_large_database_in_updated_at_order_per_worker() {
     drop(Db::open(&path).unwrap());
     let raw = rusqlite::Connection::open(&path).unwrap();
     let version: i64 = raw.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(version, 19);
+    assert_eq!(version, bridge_coordinator::db::SCHEMA_VERSION);
     for (worker, count) in [("a", 20_000i64), ("b", 10_000)] {
         let (min, max, distinct): (i64, i64, i64) = raw
             .query_row(

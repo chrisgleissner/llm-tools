@@ -8,6 +8,7 @@ import { openPanel } from "../ui";
 import { answerLine, onceDialog } from "./remote";
 import { installDocs, minutes } from "./login";
 import { passwordForm } from "./password-form";
+import { securityPanels } from "./account-security";
 
 export interface AccountOpts {
   me: api.AuthState | null;
@@ -243,7 +244,7 @@ export function account(root: HTMLElement, opts: AccountOpts): () => void {
   root.append(
     h("h1", {}, "Account"),
     answers.el,
-    hc("div", "account-col", session, form, tokenManagement(), ...(me?.passkey_canonical_origin ? [passkeyList(), passkeyReenrollment()] : []), passkeyGuidance),
+    hc("div", "account-col", session, form, ...securityPanels(me, opts.signOut), tokenManagement(), ...(me?.passkey_canonical_origin ? [passkeyList(), passkeyReenrollment()] : []), passkeyGuidance),
   );
   return () => {};
 }

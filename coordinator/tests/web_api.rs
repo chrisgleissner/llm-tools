@@ -673,15 +673,14 @@ async fn token_mutation_budget_keys_on_trusted_client_address() {
         let mut client = env.api();
         client.bearer = Some(token.to_string());
         let response = client
-            .rb(Method::POST, "/api/v1/tokens")
+            .rb(Method::DELETE, &format!("/api/v1/security/notifications/{name}"))
             .header("x-forwarded-for", address)
-            .json(&json!({"name":name,"scopes":["read"]}))
             .send()
             .await
             .unwrap();
         assert_eq!(
             response.status().as_u16(),
-            201,
+            404,
             "different trusted client address {address} has a separate budget"
         );
     }
