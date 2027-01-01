@@ -1,5 +1,6 @@
 // Bundles src/ into dist/ with esbuild: hashed app-HASH.js / app-HASH.css and an index.html that references them.
 import { build } from "esbuild";
+import { minify } from "terser";
 import { readFileSync, writeFileSync, rmSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { basename } from "node:path";
@@ -44,7 +45,12 @@ const routeCssFiles = Object.fromEntries(
   Object.entries(routeCss.metafile.outputs).map(([out, o]) => [Object.entries(routeCssEntries).find(([, src]) => src === o.entryPoint)?.[0] ?? "", `/${basename(out)}`]),
 );
 for (const name of Object.keys(routeCssEntries)) if (!routeCssFiles[name]) throw new Error(`esbuild produced no ${name} route css output`);
+// Terser makes a second pass over esbuild's output (D60). esbuild names each file after its own output, so the Terser version and settings go into a
+// banner: a change to either renames the files, which browsers cache by name. Terser drops the banner again.
+const terserOptions = { module: true, compress: { passes: 2 }, mangle: true, format: { comments: false, ascii_only: false } };
+const terserVersion = JSON.parse(readFileSync("node_modules/terser/package.json", "utf8")).version;
 const result = await build({
+  banner: { js: `/* terser ${terserVersion} ${JSON.stringify(terserOptions)} */` },
   define: { __XTERM_CSS__: JSON.stringify(`/${xtermFile}`), __ROUTE_CSS__: JSON.stringify(routeCssFiles) },
   entryPoints: { app: "src/main.ts" },
   bundle: true,
@@ -58,8 +64,14 @@ const result = await build({
   entryNames: "[name]-[hash]",
   metafile: true,
   legalComments: "none",
+  charset: "utf8",
   logLevel: "warning",
 });
+// xterm.js is published minified and is left as esbuild wrote it.
+for (const [path, output] of Object.entries(result.metafile.outputs)) {
+  if (!path.endsWith(".js") || Object.keys(output.inputs).some((input) => input.includes("@xterm/xterm/"))) continue;
+  writeFileSync(path, (await minify(readFileSync(path, "utf8"), terserOptions)).code);
+}
 const css = await build({
   entryPoints: { app: "src/app.css" },
   bundle: true,

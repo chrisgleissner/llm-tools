@@ -32,7 +32,7 @@ export function reportOutcome(r: { outcome: string; message: string }, did: stri
 }
 
 // One observer for the life of the document: observing the same element again replaces the options and adds nothing.
-const watcher = new MutationObserver(lift);
+let watcher: MutationObserver | undefined; // made on first use: specs import this module under Node
 
 export function mountFeedback(root: HTMLElement): void {
   // The same elements on every page, so a toast that stays until dismissed does so over a change of page.
@@ -40,7 +40,7 @@ export function mountFeedback(root: HTMLElement): void {
   toastBox ??= h("div", { id: "toasts", class: "toasts", role: "status", "aria-label": "Notifications", "aria-atomic": "false" });
   root.append(liveRegion, toastBox);
   // A toast that stayed over a change of page moves above the new page's bars once they are drawn.
-  watcher.observe(root, { childList: true, subtree: true });
+  (watcher ??= new MutationObserver(lift)).observe(root, { childList: true, subtree: true });
 }
 
 /** Speak a message to screen readers without showing anything (copy confirmations, routine changes). */
