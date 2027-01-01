@@ -132,6 +132,8 @@ def _measure_terminal_children(monkeypatch: pytest.MonkeyPatch) -> None:
     """Measure real PTY children that inherit os.environ rather than env()."""
     if _parent_under_coverage():
         monkeypatch.setenv("COVERAGE_PROCESS_START", str(ROOT / "pyproject.toml"))
+        if not os.environ.get("COVERAGE_FILE"):  # the default is the child's working folder, where it reads as uncommitted work
+            monkeypatch.setenv("COVERAGE_FILE", str(ROOT / ".coverage"))
         paths = [str(ROOT), COVERAGE_SITE, os.environ.get("PYTHONPATH", "")]
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join(path for path in paths if path))
 
@@ -691,6 +693,7 @@ def env(tmp_path: Path, _private_runtime_dir: Path) -> dict[str, str]:
     # coverage.
     if _parent_under_coverage():
         extras["COVERAGE_PROCESS_START"] = str(ROOT / "pyproject.toml")
+        extras["COVERAGE_FILE"] = os.environ.get("COVERAGE_FILE") or str(ROOT / ".coverage")
     out.update(extras)
     if COVERAGE_SITE and COVERAGE_SITE not in out.get("PYTHONPATH", ""):
         out["PYTHONPATH"] = os.pathsep.join(p for p in (str(ROOT), COVERAGE_SITE) if p)
