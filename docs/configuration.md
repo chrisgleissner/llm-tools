@@ -18,7 +18,7 @@ Config file, capacity scopes, routes, provider setup and appearance. Back to the
 
 You do not need every provider CLI installed.
 
-* `llm-usage` reports unavailable providers as `unavailable` and still shows the rest.
+* `llm-usage` reports unavailable providers as `unavailable` and still shows the rest. On a terminal it leaves out providers that are not installed and names them in one line.
 * `llm-scheduler` only needs the provider selected with `--provider`.
 * `ralph-robin` skips unavailable providers and rotates across the usable ones. Its default rotation is `claude,codex,opencode`; use `--providers` to change it.
 

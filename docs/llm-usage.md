@@ -65,6 +65,8 @@ Copilot reports two extras beyond the usual quota: a `monthly` row for your incl
 
 Empty cells are intentional: a cell is left blank when it has nothing to report (a non-resetting scope, a window with no runout forecast). Only a real read failure is called out, as `unavailable`.
 
+On a terminal, a provider whose command is not installed (for Z.ai: without an API key) has no row; one line below the table names the providers that were left out. Piped output and `--json` list every provider.
+
 Set an overall monthly spend budget in `[budget]` (or the `LLM_USAGE_MONTHLY_BUDGET` / `LLM_USAGE_BUDGET_CURRENCY` env overrides) to turn every `spend` figure into a coloured progress bar against that cap, plus the `Budget` total row.
 
 To work with only some providers, list them in `[usage]` (or the comma-separated `LLM_USAGE_PROVIDERS` env override, which wins over the file). The list applies to all tools:
