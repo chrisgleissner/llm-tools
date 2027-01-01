@@ -45,7 +45,7 @@ const routeCssFiles = Object.fromEntries(
   Object.entries(routeCss.metafile.outputs).map(([out, o]) => [Object.entries(routeCssEntries).find(([, src]) => src === o.entryPoint)?.[0] ?? "", `/${basename(out)}`]),
 );
 for (const name of Object.keys(routeCssEntries)) if (!routeCssFiles[name]) throw new Error(`esbuild produced no ${name} route css output`);
-// Terser makes a second pass over esbuild's output (D60). esbuild names each file after its own output, so the Terser version and settings go into a
+// Terser makes a second pass over esbuild's output (D58). esbuild names each file after its own output, so the Terser version and settings go into a
 // banner: a change to either renames the files, which browsers cache by name. Terser drops the banner again.
 const terserOptions = { module: true, compress: { passes: 2 }, mangle: true, format: { comments: false, ascii_only: false } };
 const terserVersion = JSON.parse(readFileSync("node_modules/terser/package.json", "utf8")).version;
