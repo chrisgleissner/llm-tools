@@ -44,6 +44,7 @@ _PLAIN_CAPACITY_REASONS = {
     "unavailable": "has no usage data",
     "inconclusive-usage": "has no usage data",
     "stale-usage": "has only old usage data",
+    "provider-busy": "is low and in use by another mission",
 }
 
 

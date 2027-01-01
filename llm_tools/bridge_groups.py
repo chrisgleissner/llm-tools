@@ -176,21 +176,25 @@ def _observe(mission_id: str, position: int, snapshot: dict[str, Any]) -> dict[s
         total = int(store.db.execute("SELECT COUNT(*) FROM tasks WHERE mission_id=?", (mission_id,)).fetchone()[0])
     active = operation is not None and operation["status"] in {"INTENT", "PREPARED", "RUNNING"}
     live = controller_running(mission_id)
-    waiting_for, until = None, None
+    waiting_for, until, reason = None, None, ""
     if status == "RUNNING" and live and not active and not attention:
         if snapshot.get("group_place"):
             waiting_for = "place"
         elif snapshot.get("waiting"):
-            waiting_for, until = "capacity", snapshot["waiting"].get("until_epoch")
+            waiting = snapshot["waiting"]
+            busy = [entry["name"] for entry in waiting.get("entries") or [] if entry.get("reason") == "provider-busy"]
+            waiting_for = "provider" if busy else "capacity"
+            until = None if busy else waiting.get("until_epoch")
+            reason = f"{busy[0]} is low and in use" if busy else "waiting for capacity" if waiting.get("reason") != "capacity" else ""
     config = saved.get("config") or {}
     return {
         "position": position, "mission": mission_id, "name": str(saved.get("name") or ""), "status": status,
         "provider": str(operation["station"]) if operation is not None else None,
-        "waiting_for": waiting_for, "needs_you": str(attention["message"]) if attention else None,
+        "waiting_for": waiting_for, "until_epoch": until, "needs_you": str(attention["message"]) if attention else None,
         "_head": _head(saved), "branch": saved.get("branch"), "merged": _merged(saved), "pull_request": (config.get("pr") or {}).get("url"),
         # for the text output only
         "_live": live, "_task": int(operation["ordinal"]) if operation is not None else None, "_tasks": total,
-        "_since": operation["created_at"] if active else None, "_until": until, "_setup": snapshot.get("setting_up_since"),
+        "_since": operation["created_at"] if active else None, "_reason": reason, "_setup": snapshot.get("setting_up_since"),
     }
 
 
@@ -237,9 +241,12 @@ def _detail(member: dict[str, Any], at_once: int) -> str:
         return "setting up" + (f" · {fmt.duration(time.time() - parsed)}" if parsed is not None else "")
     if member["waiting_for"] == "place":
         return f"waiting for a place ({at_once} at once)"
-    if member["waiting_for"] == "capacity":
-        until = member["_until"]
-        return "waiting for capacity" + (time.strftime(" · resumes %H:%M", time.localtime(until)) if until else "")
+    if member["waiting_for"]:
+        until = member["until_epoch"]
+        clock = time.strftime("%H:%M" if until - time.time() < 72000 else "%a %H:%M", time.localtime(until)) if until else ""
+        if member["_reason"]:
+            return member["_reason"] + (f" · {clock}" if clock else "")
+        return f"usage limit until {clock}" if clock else "usage limit"
     if member["status"] == "COMPLETED":
         return "merged" if member["merged"] else "done"
     if member["status"] == "CREATED":

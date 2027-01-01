@@ -506,7 +506,7 @@ def test_final_suspend_check_rechecks_owned_work_under_planner_lock(tmp_path, mo
     monkeypatch.setattr(bridge_power, "_refresh", lambda _mission: _blocked())
     checks = 0
 
-    def safety_check(_store, _env):
+    def safety_check(_store, _env, *, mission_id):
         nonlocal checks
         checks += 1
         return "typed operation started" if checks > 1 else ""

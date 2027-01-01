@@ -53,6 +53,8 @@ _NOT_NOTICE = re.compile(r"^\s*(?:[╭│╰─━┃]|llm-scheduler:)")  # the 
 _INPUT_PROMPT = re.compile(r"^[\s│┃|]*[›❯>▌](?:\s|$)")
 _WORKING = re.compile(r"\besc to interrupt\b|^\s*[•·] working\b", re.IGNORECASE)
 
+_BARE_429 = re.compile(r"\b(?:api error|http|status(?: code)?|error)\W{1,3}429\b|\b429 too many requests\b|\brate_limit_error\b", re.IGNORECASE)
+
 _UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
 _DURATION = re.compile(
     r"\b(?:try again|retry|resets?)\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)",
@@ -191,5 +193,14 @@ def detect_limit_at_exit(provider: str, output: str, *, now: float, tz: tzinfo |
     ``output`` is the cleaned log of the run. It also holds what the agent wrote about its work, so only the
     last few lines count, and the caller compares the notice with the provider's usage.
     """
-    lines = [line for line in output[-16384:].splitlines() if line.strip()][-EXIT_TAIL_LINES:]
-    return _detect(provider, [_ERROR_PREFIX.sub("", line) for line in lines], now, tz)
+    return _detect(provider, [_ERROR_PREFIX.sub("", line) for line in _last_lines(output)], now, tz)
+
+
+def _last_lines(output: str) -> list[str]:
+    return [line for line in output[-16384:].splitlines() if line.strip()][-EXIT_TAIL_LINES:]
+
+
+def bare_429_at_exit(provider: str, output: str, *, now: float) -> UsageLimitNotice | None:
+    """An HTTP 429 that a provider reported just before it exited with a failure, as a notice for the same comparison."""
+    line = next((line for line in reversed(_last_lines(output)) if _BARE_429.search(line)), None)
+    return UsageLimitNotice(provider, line.strip()[:NOTICE_CHARS], *parse_reset(line, now)) if line is not None else None

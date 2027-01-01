@@ -1318,7 +1318,7 @@ class BridgeStore:
                 self._apply_pending_amendment(task, pending, {"revision": task["revision"]})
             return self.get_task(task_id)
 
-    def begin_operation(self, task_id: int, *, iteration: int, station: str, gone: Collection[str] = (), absent: Collection[str] = ()) -> str:
+    def begin_operation(self, task_id: int, *, iteration: int, station: str, gone: Collection[str] = (), absent: Collection[str] = (), rivals: Collection[str] = ()) -> str:
         if iteration < 1 or not station:
             raise ValueError("iteration must be positive and station must be non-empty")
         with self._transaction():
@@ -1336,6 +1336,8 @@ class BridgeStore:
             if not self._dependencies_complete(task_id):
                 raise TransitionError("task dependency is incomplete")
             if bridge_group_store.take_place(self.db, str(task["mission_id"]), gone, absent):
+                if rivals and not bridge_group_store.used_stations(self.db, str(task["mission_id"]), gone).isdisjoint(rivals):
+                    raise bridge_group_store.ProviderBusy(f"{station} is low and another mission uses it")
                 pending = json.loads(task["pending_json"])
                 if pending:
                     self._apply_pending_amendment(task, pending, {"revision": task["revision"]})

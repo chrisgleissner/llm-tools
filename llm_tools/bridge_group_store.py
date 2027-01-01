@@ -27,6 +27,10 @@ class GroupFull(RuntimeError):
     """The member's group already runs as many providers as it may."""
 
 
+class ProviderBusy(RuntimeError):
+    """Another mission took the low provider that this one selected."""
+
+
 def exists(db: sqlite3.Connection) -> bool:
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mission_group_members'").fetchone() is not None
 
@@ -104,6 +108,16 @@ def _member(db: sqlite3.Connection, mission_id: str) -> sqlite3.Row | None:
                       (mission_id,)).fetchone()
 
 
+def is_member(db: sqlite3.Connection, mission_id: str) -> bool:
+    return _member(db, mission_id) is not None
+
+
+def used_stations(db: sqlite3.Connection, mission_id: str, gone: Collection[str]) -> set[str]:
+    """The providers and routes that the active operations of every other mission use."""
+    rows = db.execute(f"SELECT id,station FROM operations WHERE mission_id<>? AND status IN {_ACTIVE}", (mission_id,))
+    return {str(row["station"]) for row in rows if row["id"] not in gone}
+
+
 def _free(db: sqlite3.Connection, member: sqlite3.Row, gone: Collection[str], absent: Collection[str]) -> bool:
     """Whether a place is left for this member once holders and everyone who waited longer are counted."""
     active = db.execute(
@@ -146,7 +160,9 @@ def give_up_turn(store: Any, mission_id: str) -> None:
 
 
 def stale(store: Any, mission_id: str) -> tuple[frozenset[str], frozenset[str]]:
-    """``(operations that hold no place any more, waiting members without a controller)`` in this mission's group.
+    """``(operations that hold no place or provider any more, missions without a controller)``.
+
+    Looks at the members of this mission's group and at every other mission with an active operation.
 
     An operation holds no place when its controller is gone and its provider process is too. A
     ``RUNNING`` operation without a recorded process keeps its place, because nothing proves that no
@@ -160,13 +176,15 @@ def stale(store: Any, mission_id: str) -> tuple[frozenset[str], frozenset[str]]:
 
     gone: set[str] = set()
     absent: set[str] = set()
-    for other in members(store.db, member["group_id"]):
-        other_id = str(other["mission_id"])
+    waiting = {str(other["mission_id"]): other["waiting_since"] for other in members(store.db, member["group_id"])}
+    for row in store.db.execute(f"SELECT DISTINCT mission_id FROM operations WHERE status IN {_ACTIVE}"):
+        waiting.setdefault(str(row["mission_id"]), None)
+    for other_id, since in waiting.items():
         if other_id == mission_id:
             continue
         operations = store.db.execute(
             f"SELECT id,status,process_pid,process_start FROM operations WHERE mission_id=? AND status IN {_ACTIVE}", (other_id,)).fetchall()
-        if (not operations and other["waiting_since"] is None) or controller_running(other_id):
+        if (not operations and since is None) or controller_running(other_id):
             continue
         absent.add(other_id)
         for operation in operations:
