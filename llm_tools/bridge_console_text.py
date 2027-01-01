@@ -30,10 +30,12 @@ def _mission(snapshot: dict[str, object]) -> dict[str, object]:
 def _review_pending(snapshot: dict[str, object]) -> bool:
     """True when a task of this mission awaits the operator (stored status VERIFYING), whatever page of tasks is loaded."""
     counts = _dict(snapshot.get("task_counts"))
-    if any(str(name).upper() == "VERIFYING" and isinstance(count, int) and count > 0 for name, count in counts.items()):
+    checking = snapshot.get("verifying")
+    running = len(checking) if isinstance(checking, list) else 0
+    if any(str(name).upper() == "VERIFYING" and isinstance(count, int) and count > running for name, count in counts.items()):
         return True
     shown = [*_items(snapshot.get("tasks")), _dict(snapshot.get("current_task"))]
-    return any(str(task.get("status") or "").upper() == "VERIFYING" for task in shown)
+    return any(bridge_format.awaits_review(task, snapshot) for task in shown)
 
 
 def _mission_state_word(snapshot: dict[str, object], status: str) -> str:
@@ -338,7 +340,7 @@ def _needs_you_rows(data: dict[str, object]) -> list[str]:
 
         rows.append(waiting_message(waiting, _clock_epoch(), console=True))
     for task in tasks:
-        if str(task.get("status", "")).upper() == "VERIFYING":
+        if bridge_format.awaits_review(task, data):
             number = _text(task_number(task) if task_number(task) is not None else "?", 12)
             if number == held:
                 rows.append(_review_hold_text(number))
@@ -664,7 +666,7 @@ def _status_strip(snapshot: dict[str, object], width: int = 0) -> tuple[str, str
     blocked_on = _dict(snapshot.get("waiting"))
     if blocked_on and status == "RUNNING":
         return _fit_strip(_waiting_parts(blocked_on), width), "warn"
-    waiting = [task for task in _items(snapshot.get("tasks")) if str(task.get("status", "")).upper() == "VERIFYING"]
+    waiting = [task for task in _items(snapshot.get("tasks")) if bridge_format.awaits_review(task, snapshot)]
     if waiting and status != "CREATED":
         number = _text(task_number(waiting[0]) if task_number(waiting[0]) is not None else "?", 12)
         more = f" (+{len(waiting) - 1} more)" if len(waiting) > 1 else ""
@@ -1263,7 +1265,7 @@ def _finished_operation_text(data: dict[str, object]) -> str:
         return ""
     exit_code = last.get("exit_code")
     age = _relative_epoch(last.get("updated_at") or last.get("created_at"), _clock_epoch())
-    review = any(str(task.get("status") or "").upper() == "VERIFYING" for task in (*_items(data.get("tasks")), _dict(data.get("current_task"))))
+    review = any(bridge_format.awaits_review(task, data) for task in (*_items(data.get("tasks")), _dict(data.get("current_task"))))
     return _SEP.join(part for part in (
         f"last operation {status.lower()}" + ("" if exit_code is None else f" {_text(exit_code, 8)}"),
         age or "",

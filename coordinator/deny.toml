@@ -41,7 +41,7 @@ skip = [
     { name = "getrandom", version = "0.3.4" },
     { name = "getrandom", version = "0.4.3" },
     { name = "rand", version = "0.9.5" },
-    { name = "rand", version = "0.10.3" },
+    { name = "rand", version = "0.10.5" },
     { name = "rand_chacha", version = "0.9.0" },
     { name = "rand_chacha", version = "0.10.0" },
     { name = "rand_core", version = "0.9.5" },
@@ -53,6 +53,8 @@ skip = [
     { name = "thiserror", version = "1.0.69" },
     { name = "thiserror-impl", version = "1.0.69" },
     { name = "windows-sys", version = "0.61.2" },
+    # tokio 1.55 moved to the windows-bindgen generation of windows-link; mio and socket2 still use 0.2.
+    { name = "windows-link", version = "0.101.0" },
 ]
 wildcards = "deny"
 

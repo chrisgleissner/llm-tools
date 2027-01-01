@@ -138,6 +138,19 @@ async fn openapi_route_is_public_and_matches_the_runtime_generator() {
     assert_eq!(body["openapi"], "3.1.0");
     assert!(body["paths"]["/api/v1/openapi.json"]["get"].is_object());
     assert!(body["paths"]["/api/docs"]["get"].is_object());
+    for path in ["/api/v1/workers/{name}/sessions", "/api/v1/workers/{name}/usage"] {
+        assert_eq!(
+            body["paths"][path]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/CommandOutcome"
+        );
+    }
+    let session_parameters = body["paths"]["/api/v1/workers/{name}/sessions"]["get"]["parameters"].as_array().unwrap();
+    assert!(session_parameters
+        .iter()
+        .any(|parameter| parameter["name"] == "cursor" && parameter["in"] == "query"));
+    assert!(session_parameters
+        .iter()
+        .any(|parameter| parameter["name"] == "limit" && parameter["schema"]["maximum"] == 1000));
     let (status, html) = api.get("/api/docs").await;
     assert_eq!(status, 200);
     assert!(html.as_str().unwrap().contains("/api/v1/openapi.json"));
@@ -216,6 +229,55 @@ async fn fetch_metadata_blocks_cross_site_cookie_requests_except_console_navigat
         )
         .await;
     refused_with(websocket.expect_err("cross-site WebSocket request must be rejected"), 403);
+
+    // The handshake as Safari sends it (`Sec-Fetch-Dest: websocket`): same-origin with the coordinator's Origin only.
+    let session = format!("__Host-bridge_session={cookie}");
+    let origin = env.origin();
+    let safari = |site: &'static str, origin: Option<String>| {
+        let mut headers = vec![
+            ("cookie".to_string(), session.clone()),
+            ("sec-fetch-site".to_string(), site.to_string()),
+            ("sec-fetch-mode".to_string(), "websocket".to_string()),
+            ("sec-fetch-dest".to_string(), "websocket".to_string()),
+        ];
+        headers.extend(origin.map(|o| ("origin".to_string(), o)));
+        headers
+    };
+    let connect = |path: &'static str, headers: Vec<(String, String)>| {
+        let env = &env;
+        async move {
+            let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            env.ws(path, &headers).await
+        }
+    };
+    for path in ["/api/v1/stream", "/api/v1/terminal?worker=w1&mission=m1"] {
+        assert!(
+            connect(path, safari("same-origin", Some(origin.clone()))).await.is_ok(),
+            "same-origin Safari handshake: {path}"
+        );
+        for (site, origin) in [
+            ("cross-site", Some(origin.clone())),
+            ("same-site", Some(origin.clone())),
+            ("none", Some(origin.clone())),
+            ("same-origin", None),
+            ("same-origin", Some("null".into())),
+            ("same-origin", Some("https://evil.example".into())),
+        ] {
+            let what = format!("{path} {site} {origin:?}");
+            refused_with(connect(path, safari(site, origin)).await.expect_err(&what), 403);
+        }
+    }
+    let (status, problem) = admin
+        .send(
+            admin
+                .bare(Method::GET, "/api/v1/tokens")
+                .header("cookie", session.clone())
+                .header("sec-fetch-site", "same-origin")
+                .header("sec-fetch-mode", "websocket")
+                .header("sec-fetch-dest", "websocket"),
+        )
+        .await;
+    assert_eq!((status, problem["code"].as_str()), (403, Some("cross-site-request")), "a normal route");
 
     let (status, created) = admin
         .post(
@@ -317,7 +379,8 @@ async fn every_authenticated_route_enforces_its_declared_token_scope() {
                 } else {
                     declared_scope
                 };
-                let has_scope = bridge_coordinator::scopes::grants(granted, required);
+                // `a|b` accepts either scope.
+                let has_scope = required.split('|').any(|scope| bridge_coordinator::scopes::grants(granted, scope));
                 let mut url = concrete(path);
                 if *path == "/api/v1/terminal" {
                     url.push_str(if required == "terminal:write" {

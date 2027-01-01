@@ -121,6 +121,17 @@ export async function loadLines(entries: MissionEntry[], stop: () => boolean = (
   await Promise.all(Array.from({ length: LANES }, lane));
 }
 
+/** Failed rows ask once per mission and state, answered or not. The rows of one render are read as one batch and batches follow each other, so at most LANES reads are open. */
+const asked = new Set<string>();
+let batch: MissionEntry[] = [];
+let lineReads = Promise.resolve();
+function askLine(e: MissionEntry): void {
+  const key = `${keyOf(e)}|${stampOf(e)}`;
+  if (asked.has(key) || worker(e.worker)?.state !== "online" || store.conn !== "live") return;
+  asked.add(key);
+  if (batch.push(e) === 1) lineReads = lineReads.then(() => loadLines(batch.splice(0)));
+}
+
 export interface Item {
   entry: MissionEntry;
   key: string;
@@ -428,7 +439,7 @@ export function rowSig(item: Item, o: RowOptions): string {
 export function missionRow(item: Item, o: RowOptions): HTMLElement {
   const e = item.entry;
   // UXR-056: the digest of a finished mission has no provider. A failed row asks once for its activity line (which names the provider of its last run), so the cell is not blank. An answer, even without a provider, is kept and not asked for again.
-  if (o.layout === "cells" && item.state.id === "failed" && !providerLabel(e) && !hasLine(e)) void loadLines([e]);
+  if (o.layout === "cells" && item.state.id === "failed" && !providerLabel(e) && !hasLine(e)) askLine(e);
   const name = e.mission.name || "Untitled mission";
   const reasons = reasonLines(item);
   const updated = age(e.mission.updated_at);

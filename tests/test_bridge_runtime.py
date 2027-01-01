@@ -479,6 +479,8 @@ def test_owned_process_group_refuses_to_claim_success_after_bounded_kill_timeout
     monkeypatch.setattr(bridge_runtime, "_process_start_token", lambda process_pid: "owned-token")
     monkeypatch.setattr(bridge_runtime.os, "getpgid", lambda process_pid: pid)
     monkeypatch.setattr(bridge_runtime, "_owned_process_tree", lambda *_args: dict(record))
+    # The machine may really have a process 12345, so the polling variant must not read /proc either.
+    monkeypatch.setattr(bridge_runtime, "_current_owned_tree", lambda *_args: dict(record))
     monkeypatch.setattr(bridge_runtime, "_signal_owned_process_tree", lambda *_args: None)
     monkeypatch.setattr(bridge_runtime, "_live_process_group_members", lambda _pgid: [pid])
     monkeypatch.setattr(bridge_runtime, "_owned_process_records_alive", lambda _records: True)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+import sqlite3
 import dataclasses
 import json
 import stat
@@ -964,6 +966,37 @@ def test_every_mutating_operation_runs_once_per_request_id(state, tmp_path, monk
     for _ in range(2):  # re-sent frames queued behind the running copy are handled after it, one at a time
         assert _command(session, request)[1].payload == first.payload
     assert runs == [f"once-{operation}"]
+
+
+def test_a_changed_request_under_a_used_id_is_refused_not_replayed(state):
+    """The coordinator reuses a command id for the same idempotency key after it pruned its row."""
+    directory, mission_id = state
+    session, _ = _session(directory)
+    _welcome(session)
+
+    def add(prompt):
+        request = CommandRequest("task.add", mission_id=mission_id, params={"title": "t", "prompt": prompt}, request_id="cmd-same")
+        return _command(session, request)[1].payload
+
+    first = add("first prompt")
+    changed = add("changed prompt")
+    assert (changed["outcome"], changed["error"]["code"]) == ("rejected", "request-id-conflict")
+    assert add("first prompt") == first  # the refusal does not replace the stored result
+
+
+def test_a_ledger_row_without_a_digest_is_replayed(state):
+    directory, mission_id = state
+    session, _ = _session(directory)
+    _welcome(session)
+    ledger = session.outcomes
+    ledger.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with sqlite3.connect(ledger.path) as db:  # the ledger as an older worker left it
+        db.execute("CREATE TABLE outcomes(request_id TEXT PRIMARY KEY, recorded REAL NOT NULL, result TEXT NOT NULL)")
+        db.execute("INSERT INTO outcomes VALUES('cmd-old', ?, ?)", (time.time(), json.dumps({"request_id": "cmd-old", "outcome": "applied"})))
+    request = CommandRequest("task.add", mission_id=mission_id, params={"title": "t", "prompt": "p"}, request_id="cmd-old")
+    assert _command(session, request)[1].payload["outcome"] == "applied"
+    ledger.record("cmd-new", {"outcome": "applied"}, "abc")
+    assert ledger.get("cmd-new") == {"outcome": "applied"}
 
 
 def test_outcome_ledger_is_private_bounded_and_pruned(tmp_path, monkeypatch):

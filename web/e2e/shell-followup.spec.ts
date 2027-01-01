@@ -16,6 +16,9 @@ async function openPalette(page: Page): Promise<void> {
   await expect(page.getByRole("dialog", { name: "Command palette" }).getByRole("combobox")).toBeFocused();
 }
 
+// The alerts chunk is loaded after the first paint; it takes the workers that are offline at that moment as already known. It fills the offer panel when it is there.
+const alertsReady = (page: import("@playwright/test").Page) => expect(page.locator(".notify-offer")).toBeAttached();
+
 test.describe("palette page actions", () => {
   test("an action whose button was redrawn away does nothing and says so", async ({ page }) => {
     const app = await mockApp(page, IN);
@@ -75,6 +78,7 @@ test.describe("alert duplicates", () => {
     await page.goto("/");
     await expect(page.locator("#conn")).toContainText("Live");
     await page.clock.runFor(2000);
+    await alertsReady(page);
     app.setWorker("alpha", { state: "offline" });
     app.emitStream({ type: "worker", worker: "alpha", state: "offline" });
     await page.clock.runFor(6 * 60_000);
@@ -108,7 +112,9 @@ test.describe("alert duplicates", () => {
     await expect(page.locator("#conn")).toContainText("Live");
     await expect(second.locator("#conn")).toContainText("Live");
     await page.clock.runFor(2000);
+    await alertsReady(page);
     await second.clock.runFor(2000);
+    await alertsReady(second);
     for (const [p, m] of [[page, a], [second, b]] as const) {
       m.setWorker("alpha", { state: "offline" });
       m.emitStream({ type: "worker", worker: "alpha", state: "offline" });
@@ -125,6 +131,7 @@ test("a limit that lifts on another worker is not the lifting of the first worke
   await page.goto("/");
   await expect(page.locator("#conn")).toContainText("Live");
   await page.clock.runFor(2000);
+  await alertsReady(page);
   await expect(page.locator("#capacity")).toContainText("Claude");
   // Claude waits on alpha (the worker the chips read). When alpha goes away the chips read gamma, where Claude is ready: that is another worker, not a lifted limit.
   app.setProviderReady("claude", true, "gamma");

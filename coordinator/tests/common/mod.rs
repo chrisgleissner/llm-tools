@@ -42,7 +42,7 @@ pub fn client_tls(ca: &[u8]) -> Arc<rustls::ClientConfig> {
         roots.add(c.unwrap()).unwrap();
     }
     Arc::new(
-        rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        rustls::ClientConfig::builder_with_provider(Arc::new(bridge_coordinator::certs::ring_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(roots)
@@ -87,6 +87,12 @@ pub async fn boot() -> Env {
 }
 
 impl Env {
+    /// Rows in the command journal. Command ids are generated, so "nothing was stored" is a count.
+    pub fn command_rows(&self) -> i64 {
+        let db = rusqlite::Connection::open(bridge_coordinator::db_path(&self.dir)).unwrap();
+        db.query_row("SELECT COUNT(*) FROM commands", [], |r| r.get(0)).unwrap()
+    }
+
     pub fn base(&self) -> String {
         format!("https://127.0.0.1:{}", self.addr.port())
     }
@@ -206,10 +212,12 @@ pub fn caps() -> Value {
     json!([
         {"operation": "mission.list", "summary": "list", "mutating": false, "needs_mission": false, "params": {}},
         {"operation": "mission.status", "summary": "status", "mutating": false, "needs_mission": true, "params": {}},
+        {"operation": "mission.station", "summary": "station", "mutating": false, "needs_mission": true, "params": {}},
         {"operation": "task.show", "summary": "show", "mutating": false, "needs_mission": true, "params": {"task_number": {"type": "int", "required": false}}},
         {"operation": "task.list", "summary": "list tasks", "mutating": false, "needs_mission": true, "params": {"limit": {"type": "int"}, "offset": {"type": "int"}}},
         {"operation": "mission.events", "summary": "events", "mutating": false, "needs_mission": true, "params": {"after": {"type": "int"}, "limit": {"type": "int"}}},
         {"operation": "session.list", "summary": "operations", "mutating": false, "needs_mission": false, "params": {"mission": {"type": "str"}, "limit": {"type": "int"}, "offset": {"type": "int"}}},
+        {"operation": "usage.snapshot", "summary": "provider usage", "mutating": false, "needs_mission": false, "params": {}},
         {"operation": "task.amend", "summary": "amend", "mutating": true, "needs_mission": true, "params": {"task_number": {"type": "int", "required": false}, "prompt": {"type": "str", "required": true}}},
         {"operation": "task.add", "summary": "add", "mutating": true, "needs_mission": true, "params": {"title": {"type": "str", "required": true}}},
         {"operation": "mission.delete", "summary": "delete", "mutating": true, "needs_mission": true, "params": {"confirm": {"type": "bool", "required": false}}}

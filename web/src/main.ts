@@ -43,7 +43,7 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   go(a.pathname + a.search);
 });
-window.addEventListener("popstate", () => void route());
+addEventListener("popstate", () => void route());
 installShortcuts((p) => authed && go(p));
 
 function toLogin(n: { kind: NoticeKind; text: string } | null): void {
@@ -183,7 +183,7 @@ async function route(navigated = true): Promise<void> {
   // A route change moves focus to the page's main heading, so a screen reader announces the new page and the next Tab starts inside it.
   // A page whose heading is drawn later (the mission page) keeps the focus on the main region until then.
   // Only a real navigation does it (not the retry of a failed load), and never while a text field has the focus: a page may have put it there itself (`?focus=composer`).
-  const typing = document.activeElement?.matches("input, textarea, select, [contenteditable='true']") ?? false;
+  const typing = document.activeElement?.matches("input,textarea,select,[contenteditable=true]");
   if (navigated && !typing) {
     if (heading) heading.tabIndex = -1;
     (heading ?? main).focus({ preventScroll: true });
@@ -218,6 +218,6 @@ const lacking = (
   ] as const
 ).find(([, t]) => t === "undefined")?.[0];
 if (lacking) {
-  app.replaceChildren(h("main", { id: "main", class: "auth", "data-unsupported": "" }, h("h1", {}, "This browser is not supported"), h("p", {}, `LLM Bridge needs ${lacking}, which this browser does not have. Open the console in a current version of Chrome, Edge, Firefox or Safari (or Chrome on Android).`)));
-  document.title = "Browser not supported - LLM Bridge";
+  app.replaceChildren(h("main", { class: "auth", "data-unsupported": "" }, h("h1", {}, "This browser is not supported"), h("p", {}, `LLM Bridge needs ${lacking}. Use a current Chrome, Edge, Firefox or Safari.`)));
+  document.title = "This browser is not supported";
 } else void route();

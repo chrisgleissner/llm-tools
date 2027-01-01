@@ -46,7 +46,7 @@ export function mountFeedback(root: HTMLElement): void {
 export function say(message: string): void {
   if (!liveRegion) return;
   liveRegion.textContent = "";
-  window.setTimeout(() => liveRegion && (liveRegion.textContent = message), 30);
+  setTimeout(() => liveRegion && (liveRegion.textContent = message), 30);
 }
 
 // Copy confirmations are inline on the button; they never toast.
@@ -78,7 +78,7 @@ export interface ToastOptions {
 const queue: ToastSpec[] = [];
 const SUCCESS_MS = 4000;
 const UNDO_MS = 8000;
-const isPhone = () => window.matchMedia("(max-width: 47.99rem)").matches;
+const isPhone = () => matchMedia("(max-width: 47.99rem)").matches;
 const maxVisible = () => (isPhone() ? 1 : 2);
 const sticky = (spec: ToastSpec) => spec.kind === "error" || spec.kind === "failed" || spec.kind === "uncertain" || spec.kind === "rejected" || (spec.action !== undefined && spec.ms === undefined);
 
@@ -95,9 +95,9 @@ function showToast(spec: ToastSpec): void {
     h("div", { class: "toast-text" }, spec.message, spec.detail ? h("div", { class: "muted small" }, spec.detail) : null, actions),
     close,
   );
-  let timer = 0;
+  let timer: ReturnType<typeof setTimeout> | 0 = 0;
   const dismiss = () => {
-    window.clearTimeout(timer);
+    clearTimeout(timer);
     el.remove();
     pump();
   };
@@ -105,10 +105,10 @@ function showToast(spec: ToastSpec): void {
   if (!sticky(spec)) {
     // Success and information toasts last 4 s (an Undo toast 8 s) and wait while the pointer or keyboard focus is on them.
     const arm = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(dismiss, spec.ms ?? SUCCESS_MS);
+      clearTimeout(timer);
+      timer = setTimeout(dismiss, spec.ms ?? SUCCESS_MS);
     };
-    const hold = () => window.clearTimeout(timer);
+    const hold = () => clearTimeout(timer);
     el.addEventListener("mouseenter", hold);
     el.addEventListener("mouseleave", arm);
     el.addEventListener("focusin", hold);

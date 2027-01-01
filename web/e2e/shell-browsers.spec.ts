@@ -14,6 +14,9 @@ async function openPalette(page: import("@playwright/test").Page): Promise<impor
   return dialog;
 }
 
+// The alerts chunk is loaded after the first paint; it takes the workers that are offline at that moment as already known. It fills the offer panel when it is there.
+const alertsReady = (page: import("@playwright/test").Page) => expect(page.locator(".notify-offer")).toBeAttached();
+
 test.describe("command palette", () => {
   const PAGES: Array<[string, RegExp]> = [
     ["Go to Inbox", /\/$/],
@@ -102,6 +105,7 @@ test.describe("notifications for a worker that is offline and a rate limit that 
     await page.goto("/");
     await expect(page.locator("#conn")).toContainText("Live");
     await page.clock.runFor(2000);
+    await alertsReady(page);
     app.setWorker("alpha", { state: "offline" });
     app.emitStream({ type: "worker", worker: "alpha", state: "offline" });
     await page.clock.runFor(3 * 60_000);
@@ -126,6 +130,7 @@ test.describe("notifications for a worker that is offline and a rate limit that 
     await page.goto("/");
     await expect(page.locator("#conn")).toContainText("Live");
     await page.clock.runFor(2000);
+    await alertsReady(page);
     app.setWorker("alpha", { state: "offline" });
     app.emitStream({ type: "worker", worker: "alpha", state: "offline" });
     await page.clock.runFor(10 * 60_000);
@@ -144,6 +149,7 @@ test.describe("notifications for a worker that is offline and a rate limit that 
     await page.goto("/");
     await expect(page.locator("#conn")).toContainText("Live");
     await page.clock.runFor(2000);
+    await alertsReady(page);
     await expect(page.locator("#capacity")).toContainText("Claude");
     await expect(toasts(page), "a provider that waits from the start is not news").not.toContainText("capacity again");
     app.setProviderReady("claude", true);
@@ -171,6 +177,7 @@ test.describe("notifications for a worker that is offline and a rate limit that 
     await page.goto("/");
     await expect(page.locator("#conn")).toContainText("Live");
     await page.clock.runFor(2000);
+    await alertsReady(page);
     await expect(page.locator("#capacity")).toContainText("Claude"); // the first read must have seen the provider waiting
     app.setProviderReady("claude", true);
     await page.clock.runFor(61_000);

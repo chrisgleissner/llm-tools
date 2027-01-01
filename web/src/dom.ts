@@ -5,6 +5,9 @@ type Child = Node | string | number | null | undefined | false;
 type Attrs = Record<string, string | number | boolean | EventListener | null | undefined>;
 
 /** Small hyperscript helper: `h("button", {class: "x", onclick: fn}, "Label")`. */
+/** `h` for an element that only has a class: the lazy chunks call it often enough for the shorter form to count (bundle budget). */
+export const hc = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, ...kids: Child[]): HTMLElementTagNameMap[K] => h(tag, { class: cls }, ...kids);
+
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -160,11 +163,11 @@ export function timeEl(value: string | number | null | undefined, empty = "-"): 
   );
 }
 
-let clockTimer = 0;
+let clockTimer: ReturnType<typeof setTimeout> | 0 = 0;
 /** Keeps the relative half of every `<time class="ts">` current. */
 export function startClock(): void {
   if (clockTimer) return;
-  clockTimer = window.setInterval(() => {
+  clockTimer = setInterval(() => {
     for (const t of document.querySelectorAll<HTMLElement>("time.ts[data-ms]")) {
       const rel = t.querySelector(".rel");
       const text = relFromMs(Number(t.dataset["ms"]));
@@ -263,7 +266,7 @@ export function copyButton(text: string, what: string): HTMLButtonElement {
       if (ok) {
         b.replaceChildren(icon("check", 20));
         b.classList.add("check-flash");
-        window.setTimeout(() => {
+        setTimeout(() => {
           b.replaceChildren(icon("copy", 20));
           b.classList.remove("check-flash");
         }, 1500);
@@ -302,12 +305,12 @@ export function skeleton(rows = 3): HTMLElement {
  */
 export function deferSkeleton(target: Element, rows = 3, delayMs = 150): () => void {
   let node: HTMLElement | null = null;
-  const timer = window.setTimeout(() => {
+  const timer = setTimeout(() => {
     node = skeleton(rows);
     target.append(node);
   }, delayMs);
   return () => {
-    window.clearTimeout(timer);
+    clearTimeout(timer);
     node?.remove();
     node = null;
   };
@@ -383,10 +386,10 @@ export function field(id: string, label: string, type = "text", extra: Attrs = {
 
 /** Debounce helper for search boxes. */
 export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
-  let t = 0;
+  let t: ReturnType<typeof setTimeout> | 0 = 0;
   return (...a: A) => {
-    window.clearTimeout(t);
-    t = window.setTimeout(() => fn(...a), ms);
+    clearTimeout(t);
+    t = setTimeout(() => fn(...a), ms);
   };
 }
 

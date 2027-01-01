@@ -33,15 +33,15 @@ Project site: <https://chrisgleissner.github.io/llm-tools/>
 
 ## Install
 
-You need:
-
-- Python 3.11 or newer on Linux or macOS. Windows runs only the coordinator, web interface and remote client (see [Platforms](#distributed-use-optional)).
-- For the Bridge console and missions: Linux, `tmux`, and at least one provider CLI that is installed and signed in (Claude Code, Codex, Copilot, Kilo or OpenCode).
-
 ```bash
 pipx install git+https://github.com/chrisgleissner/llm-tools.git
 llm-bridge doctor
 ```
+
+You need:
+
+- Python 3.11 or newer on Linux or macOS, with `pipx` and `git`. Windows runs only the coordinator, web interface and remote client (see [Platforms](#distributed-use-optional)).
+- For the Bridge console and missions: Linux, `tmux`, and at least one provider CLI that is installed and signed in (Claude Code, Codex, Copilot, Kilo or OpenCode).
 
 The install takes about 15 seconds. `doctor` reads local files only and starts no provider:
 
@@ -166,9 +166,12 @@ navigation remain explicit. Monitoring starts no model calls. See the
 - **Sleep to a known credit reset.** Use `llm-bridge suspend-until-credits --mission ID` or **Suspend until credits recover** in Actions. With opt-in enabled and its controller running, Bridge also prearms a recovery wake for manual OS suspend while waiting for credits, including paused missions and detached UIs. See [power prerequisites and safety](./docs/llm-bridge/operations.md#suspend-until-credits-recover).
 - **Many missions, many repos.** `Ctrl-]` then `m` jumps between them; on the CLI, use an ID prefix or just `cd` into the folder.
 - **Reusable missions.** `llm-bridge mission create --template NAME|PATH` creates a mission from a TOML template (objective, tasks, dependencies, verifier, rotation, policy); `llm-bridge mission export ID --template PATH` writes one. A template verifier is hashed like any other. See [Mission templates](./docs/llm-bridge/templates.md).
+- **Scripts can wait.** `llm-bridge wait ID` blocks until a mission needs you or finishes (exit status 124 on `--timeout`). Agents can use `llm-bridge mcp` (an MCP server, read-only unless `--allow-control`) and `llm-bridge skill --install claude` or `codex`. See [Agent interface](./docs/llm-bridge/agent-api.md).
 - **Old missions can go.** `llm-bridge mission delete ID` removes a finished or never-started mission with its tasks, events and logs, and its copy on a coordinator. It asks first (`--yes` skips the question) and refuses a running one with exit status 4. See [Deleting a mission](./docs/llm-bridge/operations.md#deleting-a-mission).
 
 Day one is in [Your first Bridge mission](#your-first-bridge-mission).
+
+**GitHub loop.** `mission create --issue 12 --pr draft --pr-feedback checks,reviews` (with `--isolate worktree`, a verifier, `--commit` and `--push`) takes the objective from an issue, opens a pull request and turns failed checks and trusted review comments into tasks. It uses the `gh` CLI and never merges or comments. See [GitHub issues and pull requests](./docs/llm-bridge/github.md).
 
 In a station, `Ctrl-]` is the prefix:
 
@@ -196,6 +199,10 @@ mission; older missions without saved policy keep their original prompts until
 explicitly configured. The [Bridge operations guide](./docs/llm-bridge/operations.md#provider-native-teams-and-token-spend-preference)
 covers the three preferences, provider fallback, and repeated-invocation prompt overhead.
 
+Bridge can notify you when a mission needs you, is blocked, finishes or fails: desktop notification,
+a command, or a webhook (JSON, Slack or ntfy). All are off until `[bridge.notify]` is set; check it
+with `llm-bridge notify --test`. See [Notifications](./docs/llm-bridge/operations.md#notifications).
+
 [User guide →](./docs/llm-bridge/guide.md) · [Go deeper →](./docs/llm-bridge/operations.md)
 
 ### Distributed use (optional)
@@ -212,14 +219,37 @@ browser. It has three roles:
 - **Client**: the web interface, or `llm-bridge --target WORKER COMMAND` on any
   machine after `llm-bridge remote login`.
 
-Quick start (details in [install](./docs/distributed/install.md)):
+Quick start (details in [install](./docs/distributed/install.md)). The image is
+built from this repository, which needs Docker with buildx and Compose, Node.js,
+Rust through `rustup` with the targets `x86_64-unknown-linux-musl` and
+`aarch64-unknown-linux-musl`, `cargo-zigbuild` and Zig. Run this on the Linux
+machine that also runs the worker:
 
 ```bash
-docker compose -f container/compose.yaml run --rm coordinator init   # build or load the image first
-docker compose -f container/compose.yaml up -d                       # listens on 127.0.0.1:8443 only
+git clone https://github.com/chrisgleissner/llm-tools.git && cd llm-tools
+container/build.sh --load                                                        # builds llm-bridge-coordinator:latest
+docker compose -f container/compose.yaml run --rm coordinator init
+docker compose -f container/compose.yaml up -d                                   # listens on 127.0.0.1:8443 only
+docker compose -f container/compose.yaml cp coordinator:/data/ca.pem .           # certificate authority: import into the browser
+docker compose -f container/compose.yaml cp coordinator:/data/setup-token .
+```
+
+Open <https://localhost:8443>, [trust `ca.pem`](./docs/distributed/install.md#trusting-the-certificate)
+and create the administrator with the contents of `setup-token`. Then enrol a
+worker:
+
+```bash
 docker compose -f container/compose.yaml exec coordinator bridge-coordinator worker add build-1   # prints the worker token once; save it as token.txt
 llm-bridge worker enroll --name build-1 --coordinator wss://localhost:8443 --token-file token.txt --ca-file ca.pem
 llm-bridge worker install-service
+```
+
+In your project folder run `llm-bridge`, press `N`, type the task and choose
+Start. The mission appears on the web interface's Missions page.
+
+To control the worker from a terminal on another machine:
+
+```bash
 docker compose -f container/compose.yaml exec coordinator bridge-coordinator token create laptop --scope read --scope operate --scope terminal:view   # prints token once; save as api-token.txt
 llm-bridge remote login --coordinator https://localhost:8443 --token-file api-token.txt --ca-file ca.pem
 llm-bridge --target build-1 mission list
@@ -236,8 +266,7 @@ the mission terminal and take control to answer in the provider's own interface.
 A worker is read-only for remote clients by default. `--allow-terminal-view` at
 enrolment also shares mission terminals for viewing, and `--allow-control` allows
 changes and terminal input. `--target local` (the default) runs on this host; an
-unknown or offline target fails and never falls back to local execution. Copy
-`ca.pem` and `setup-token` out of the coordinator as described in the install guide.
+unknown or offline target fails and never falls back to local execution.
 The same command line is shown by `llm-bridge help distributed`.
 
 Forgot the web password? In an SSH session on the coordinator host run
@@ -345,6 +374,7 @@ No telemetry and no network listener. Quota reads use your existing provider cre
 
 ## More
 
+- [Comparison with herdr, Agent Orchestrator and OpenIDEA](./docs/comparison.md)
 - Docs: [Bridge user guide](./docs/llm-bridge/guide.md) · [Bridge troubleshooting](./docs/llm-bridge/troubleshooting.md) · [Bridge operations](./docs/llm-bridge/operations.md) · [llm-usage](./docs/llm-usage.md) · [llm-scheduler](./docs/llm-scheduler.md) · [ralph-robin](./docs/ralph-robin.md) · [Configuration](./docs/configuration.md) · [Reference](./docs/reference.md)
 - Needs Python 3.11+ and your provider CLIs; the Bridge console and missions need Linux and `tmux` (macOS runs the usage tools and the remote client; Windows runs the remote client). Suspend and wake (`ralph-robin`, `llm-sleep-soak`, Bridge sleep) are supported on Linux with systemd only. Changes are listed in the [changelog](./CHANGELOG.md), which follows semantic versioning; the version is in `pyproject.toml`.
 - Contributing: [small, focused PRs](./docs/reference.md#contributing).

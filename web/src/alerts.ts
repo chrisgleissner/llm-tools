@@ -4,6 +4,7 @@
 import * as api from "./api";
 import { store, subscribe } from "./store";
 import { announce, say } from "./ui";
+import { h, hc } from "./dom";
 
 export const OFFLINE_MINUTES_CHOICES = [1, 5, 15, 30, 60];
 const OFFLINE_KEY = "bridge-notify-offline-min";
@@ -79,22 +80,77 @@ export function claim(key: string, now = Date.now()): boolean {
   }
 }
 
+const notified = new Map<string, number>();
+
+/** A browser notification for `key` while the tab is hidden and permission is granted, at most one per key in 5 minutes. The shell's "needs you" uses it too. */
+function notify(key: string, text: string, path: string, go: (path: string) => void): void {
+  if (!("Notification" in window) || Notification.permission !== "granted" || !document.hidden || Date.now() - (notified.get(key) ?? 0) < NOTIFY_GAP_MS) return;
+  notified.set(key, Date.now());
+  try {
+    const note = new Notification(text, { tag: key });
+    note.onclick = () => (window.focus(), go(path), note.close());
+  } catch {
+    /* the browser refused: the toast, or the tab title and favicon, still show it */
+  }
+}
+
+// The opt-in panel under the header: a button the operator presses, never a prompt on load. It follows the first "needs you" entry that arrives while
+// the console is open; the user menu always has the same choice.
+const DISMISSED_KEY = "bridge-notify-dismissed";
+let offer: HTMLElement | undefined;
+
+const dismissed = (): boolean => {
+  try {
+    return localStorage.getItem(DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+export async function askNotify(): Promise<void> {
+  if (!("Notification" in window) || Notification.permission !== "default") return;
+  try {
+    await Notification.requestPermission();
+  } catch {
+    /* a browser without the promise form: nothing to do */
+  }
+  if (offer) offer.hidden = true; // answered or dismissed: the user menu still offers it again
+}
+
+export function fillOffer(panel: HTMLElement): void {
+  offer = panel;
+  const dismiss = (): void => {
+    try {
+      localStorage.setItem(DISMISSED_KEY, "1");
+    } catch {
+      /* the choice lasts until the next item */
+    }
+    panel.hidden = true;
+  };
+  panel.className = "panel notify-offer";
+  panel.setAttribute("aria-label", "Browser notifications");
+  panel.replaceChildren(
+    h("p", {}, "Get a browser notification when something needs you and this tab is in the background."),
+    hc("div", "actions", h("button", { type: "button", class: "btn primary small", onclick: () => void askNotify() }, "Turn on notifications"), h("button", { type: "button", class: "btn small", onclick: dismiss }, "Not now")),
+  );
+}
+
+/** The "needs you" entries (key, title, page): those that were not there before (`seen` is null on the first read) raise the offer and a notification. */
+export function attention(list: Array<[string, string, string]>, seen: Set<string> | null, go: (path: string) => void): void {
+  for (const [key, title, path] of list) {
+    if (!seen || seen.has(key)) continue;
+    if (offer && "Notification" in window && Notification.permission === "default" && !dismissed()) offer.hidden = false;
+    notify(key, title, path, go);
+  }
+}
+
 export function mountAlerts(go: (path: string) => void): () => void {
-  const notified = new Map<string, number>();
   const alerted = new Set<string>();
   let baselined = false;
   const notice = (key: string, text: string, label: string, path: string): void => {
     if (!claim(key)) return;
     announce(text, "info", "", { action: { label, run: () => go(path) } });
-    if ("Notification" in window && Notification.permission === "granted" && document.hidden && Date.now() - (notified.get(key) ?? 0) >= NOTIFY_GAP_MS) {
-      notified.set(key, Date.now());
-      try {
-        const note = new Notification(text, { tag: key });
-        note.onclick = () => (window.focus(), go(path), note.close());
-      } catch {
-        /* the browser refused: the toast still shows */
-      }
-    }
+    notify(key, text, path, go);
   };
   const check = (): void => {
     if (!store.loaded || store.conn !== "live") return;
@@ -118,11 +174,11 @@ export function mountAlerts(go: (path: string) => void): () => void {
     for (const p of liftedLimits(waiting, snapshot.providers ?? [], target)) notice(`limit/${p}`, `${p.charAt(0).toUpperCase()}${p.slice(1)} has capacity again. The rate limit has lifted.`, "Open usage", "/usage");
   });
   const unStore = subscribe(check);
-  const timer = window.setInterval(check, 30_000);
+  const timer = setInterval(check, 30_000);
   check();
   return () => {
     unUsage();
     unStore();
-    window.clearInterval(timer);
+    clearInterval(timer);
   };
 }

@@ -29,6 +29,7 @@ export function missionWindow({ list, specs, threshold, stopped, h, reconcile }:
   let flat: Flat<Item>[] = [];
   let painted = "";
   let frame = 0;
+  let drawn = 0;
   /** Measured height (gap included) of each row by its key; a row that was never drawn is estimated from the average of those that were. */
   const heights = new Map<string, number>();
   const keyOf = (e: Flat<Item>): string => (e.kind === "row" ? e.item.key : `~${e.group}`);
@@ -42,7 +43,7 @@ export function missionWindow({ list, specs, threshold, stopped, h, reconcile }:
     const focus = document.activeElement as HTMLElement | null;
     const focused = focus && list.contains(focus) ? focus.closest<HTMLElement>("[data-row-key]")?.dataset["rowKey"] : undefined;
     const pinned = focused ? flat.findIndex((e) => keyOf(e) === focused) : -1;
-    const slice = windowByHeights(all, -list.getBoundingClientRect().top, window.innerHeight, window.innerHeight / 2, threshold);
+    const slice = windowByHeights(all, -list.getBoundingClientRect().top, innerHeight, innerHeight / 2, threshold);
     const mark = `${slice.start}-${slice.end}-${pinned}-${flat.length}-${all.join(",")}`;
     if (!force && mark === painted) return;
     painted = mark;
@@ -84,11 +85,12 @@ export function missionWindow({ list, specs, threshold, stopped, h, reconcile }:
       run(slice.start, slice.end);
       if (slice.after) out.push(space("after", slice.after));
     }
-    const y = window.scrollY;
+    const y = scrollY;
     reconcile(list, out);
-    // WebKit's scroll anchoring follows rows that move while the window is rebuilt and can end far away (at the top of the page). The spacers keep
-    // the list's height, so a jump of more than a screen is never the operator's: go back.
-    if (Math.abs(window.scrollY - y) > window.innerHeight) window.scrollTo(window.scrollX, y);
+    // WebKit's scroll anchoring follows rows that move during the rebuild and can end at the top of the page. The spacers keep the list's height, so a jump of more than a screen up is not the operator's.
+    // A list that got shorter may move the page on purpose.
+    if (flat.length >= drawn && y - scrollY > innerHeight) scrollTo(0, y);
+    drawn = flat.length;
     // Each row is announced as one of the whole list although most are not in the DOM, and its height is kept by key.
     let changed = false;
     for (const li of list.querySelectorAll<HTMLElement>(".mrow[data-row-key]")) {
@@ -112,7 +114,7 @@ export function missionWindow({ list, specs, threshold, stopped, h, reconcile }:
     });
   };
   document.addEventListener("scroll", onScroll, { capture: true, passive: true });
-  window.addEventListener("resize", onScroll);
+  addEventListener("resize", onScroll);
 
   return {
     set(active, headings) {
@@ -122,7 +124,7 @@ export function missionWindow({ list, specs, threshold, stopped, h, reconcile }:
     dispose() {
       cancelAnimationFrame(frame);
       document.removeEventListener("scroll", onScroll, { capture: true });
-      window.removeEventListener("resize", onScroll);
+      removeEventListener("resize", onScroll);
     },
   };
 }

@@ -2,7 +2,7 @@
 // text, and the last output lines from `task.output`. Anything the worker cannot supply is stated, never left blank.
 // The mission page, the Inbox approval dialog and the Inbox approval rows all read it through this module, so they cannot disagree.
 import * as api from "../../api";
-import { disclosure, h } from "../../dom";
+import { disclosure, h, hc } from "../../dom";
 import type { Task } from "./types";
 
 export interface DiffFile {
@@ -99,20 +99,20 @@ export interface EvidenceView {
  * title comes first (a dialog that does not already name it).
  */
 export function evidenceBody(workerName: string, missionId: string, task: Pick<Task, "ordinal">, full = true, title = false): EvidenceView {
-  const el = h("div", { class: "evidence-body", "aria-busy": "true" }, h("p", { class: "muted" }, "Loading evidence..."));
+  const el = h("div", { class: "evidence-body", "aria-busy": "true" }, hc("p", "muted", "Loading evidence..."));
   const done = readEvidence(workerName, missionId, task.ordinal, full).then((e) => {
     const nodes: Array<Node | null> = [
       title ? h("p", {}, h("strong", {}, "Task: "), `${task.ordinal}${e.title ? ` - ${e.title}` : ""}`) : null,
-      e.verifier ? h("p", { class: "evidence-verifier" }, `Verifier: ${e.verifier}`) : h("p", { class: "evidence-verifier notice", role: "status" }, "No verifier result is recorded for this task. Check the work yourself before approving it."),
+      e.verifier ? hc("p", "evidence-verifier", `Verifier: ${e.verifier}`) : h("p", { class: "evidence-verifier notice", role: "status" }, "No verifier result is recorded for this task. Check the work yourself before approving it."),
       h("p", { class: e.diffOk ? "evidence-diff" : "evidence-diff muted" }, e.changes),
     ];
     if (full && e.files.length) {
-      nodes.push(h("ul", { class: "evidence-files" }, ...e.files.slice(0, 12).map((f) => h("li", {}, h("code", { class: "long-text" }, f.path), h("span", { class: "num muted" }, ` +${f.added} -${f.removed}`)))));
-      if (e.files.length > 12) nodes.push(h("p", { class: "muted small" }, `and ${e.files.length - 12} more`));
+      nodes.push(hc("ul", "evidence-files", ...e.files.slice(0, 12).map((f) => h("li", {}, hc("code", "long-text", f.path), hc("span", "num muted", ` +${f.added} -${f.removed}`)))));
+      if (e.files.length > 12) nodes.push(hc("p", "muted small", `and ${e.files.length - 12} more`));
       nodes.push(disclosure("Full diff", h("pre", { class: "diff", tabindex: "0", "data-scroll-x": true }, e.diff.slice(0, 20000))));
     }
     if (e.tail) nodes.push(h("pre", { class: "evidence-out", tabindex: "0", "data-scroll-x": true, "aria-label": "Last output lines" }, e.tail));
-    else if (e.outputNote) nodes.push(h("p", { class: "muted small" }, e.outputNote));
+    else if (e.outputNote) nodes.push(hc("p", "muted small", e.outputNote));
     el.removeAttribute("aria-busy");
     el.replaceChildren(...nodes.flatMap((n) => (n ? [n] : [])));
     return e;

@@ -1,6 +1,7 @@
 //! HTTP API under `/api/v1`, authentication extractor and WebSocket `/stream`.
 
 use crate::auth::{self, MutationLimiter, RateLimiter};
+use crate::command_view;
 use crate::config::Config;
 use crate::db::{CommandRow, Db, InsertOutcome};
 use crate::hub::{Hub, SendResult};
@@ -534,7 +535,8 @@ impl FromRequestParts<St> for Authed {
             } else {
                 *required
             };
-            if !scopes::grants(granted, required) {
+            // `a|b` accepts either scope; the handler checks the one the request needs.
+            if !required.split('|').any(|scope| scopes::grants(granted, scope)) {
                 let remote = resolved_client_address(parts, st);
                 let request_id = parts
                     .headers
@@ -1105,9 +1107,7 @@ async fn passkey_register_finish(State(st): State<St>, Authed(p, ip): Authed, he
                 "passkeys are bound to the first registered origin; remove all passkeys and explicitly re-enrol to change it",
             ));
         }
-        Err(rusqlite::Error::SqliteFailure(ref code, _))
-            if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY || code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
-        {
+        Err(e) if crate::db::is_duplicate_key(&e) => {
             return Err(err(StatusCode::CONFLICT, "credential-exists", "this passkey is already registered"));
         }
         Err(e) => return Err(e.into()),
@@ -1392,6 +1392,9 @@ async fn change_password(State(st): State<St>, Authed(p, ip): Authed, body: Buff
 
 fn timestamp(epoch: Option<i64>) -> Option<String> {
     let epoch = epoch?;
+    if !(0..=253_402_300_799).contains(&epoch) {
+        return None;
+    }
     let days = epoch.div_euclid(86_400);
     let seconds = epoch.rem_euclid(86_400);
     let (year, month, day) = crate::certs::civil_from_days(days);
@@ -1924,6 +1927,7 @@ async fn mission_read(st: St, principal: Principal, ip: String, request: Mission
     let worker = worker.ok_or_else(|| err(StatusCode::BAD_REQUEST, "invalid-request", "worker query parameter is required"))?;
     let (operation, allowed, position_key, default_limit): (&str, &[&str], Option<&str>, u64) = match resource {
         "mission" => ("mission.status", &["task_limit", "prompt_chars", "event_limit"], None, 0),
+        "station" => ("mission.station", &[], None, 0),
         "tasks" => ("task.list", &["limit", "cursor", "offset", "prompt_chars"], Some("offset"), 50),
         "events" => ("mission.events", &["limit", "cursor", "after"], Some("after"), 50),
         "operations" => ("session.list", &["limit", "cursor", "offset"], Some("offset"), 100),
@@ -2009,8 +2013,11 @@ async fn mission_read(st: St, principal: Principal, ip: String, request: Mission
             "request_id": format!("resource-{}", auth::random_token())
         }
     });
-    let bytes = Bytes::from(serde_json::to_vec(&command).expect("command JSON serializes"));
-    post_command(State(st), Authed(principal, ip), headers, Buffered { bytes, _permit: None }).await
+    let Value::Object(command) = command else {
+        unreachable!("the command envelope is an object")
+    };
+    // A mission read is a resource: it keeps the mission content that the generic command record removes.
+    submit_command(st, principal, ip, headers, command, None, false).await
 }
 
 async fn mission_tasks(
@@ -2071,6 +2078,28 @@ const REMOTE_CREATE_REFUSED: [&str; 8] = [
     "verifier_files",
 ];
 
+async fn mission_station_resource(
+    State(st): State<St>,
+    Authed(p, ip): Authed,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> ApiResult {
+    mission_read(
+        st,
+        p,
+        ip,
+        MissionReadRequest {
+            headers,
+            mission_id: id,
+            worker: q.get("worker").cloned(),
+            resource: "station",
+            query: q,
+        },
+    )
+    .await
+}
+
 async fn create_mission_resource(State(st): State<St>, Authed(p, ip): Authed, headers: HeaderMap, body: Buffered) -> ApiResult {
     let mut params = parse_body(&body.bytes)?;
     let refused: Vec<&str> = REMOTE_CREATE_REFUSED.iter().copied().filter(|name| params.contains_key(*name)).collect();
@@ -2114,7 +2143,7 @@ async fn create_mission_resource(State(st): State<St>, Authed(p, ip): Authed, he
             // usage snapshots say now.
             let key = headers.get("idempotency-key").and_then(|value| value.to_str().ok()).filter(|key| valid_id(key));
             let earlier = match key {
-                Some(key) => st.db.command_get(key)?.filter(|row| row.operation == "mission.create"),
+                Some(key) => st.db.command_get_by_key(&p.actor(), key)?.filter(|row| row.operation == "mission.create"),
                 None => None,
             };
             if let Some(row) = earlier {
@@ -2126,14 +2155,14 @@ async fn create_mission_resource(State(st): State<St>, Authed(p, ip): Authed, he
                     ));
                 }
                 let placement = key
-                    .and_then(|key| st.db.placement_get(key).transpose())
+                    .and_then(|key| st.db.placement_get(&placement_key(&p, key)).transpose())
                     .transpose()?
                     .unwrap_or_else(|| json!({"worker": row.worker, "reason": "placed by an earlier request with this key"}));
                 (row.worker, Some(("placement", placement)))
             } else {
                 let (name, placement) = place_worker(&st, &p, &params).await?;
                 if let Some(key) = key {
-                    st.db.placement_put(key, &placement)?;
+                    st.db.placement_put(&placement_key(&p, key), &placement)?;
                 }
                 (name, Some(("placement", placement)))
             }
@@ -2752,6 +2781,10 @@ async fn worker_resource(st: St, p: Principal, ip: String, request: WorkerResour
         headers,
         body,
     } = request;
+    // `mission` reaches the worker and, joined with `;`, the page cursor filters, so it must be an id.
+    if matches!(action.as_str(), "doctor" | "agents" | "sessions") && q.get("mission").is_some_and(|mission| !valid_id(mission)) {
+        return Err(err(StatusCode::BAD_REQUEST, "invalid-request", "mission must be a mission id"));
+    }
     let mut params = Map::new();
     let mut body_wait_ms = 0;
     let operation = match action.as_str() {
@@ -2773,6 +2806,47 @@ async fn worker_resource(st: St, p: Principal, ip: String, request: WorkerResour
             }
             "mission.agents"
         }
+        "missions" => {
+            let include_config = match q.get("include_config").map(String::as_str) {
+                None | Some("false") => false,
+                Some("true") => true,
+                _ => return Err(err(StatusCode::BAD_REQUEST, "invalid-request", "include_config must be true or false")),
+            };
+            params.insert("include_config".into(), json!(include_config));
+            "mission.list"
+        }
+        "sessions" => {
+            let limit = q.get("limit").map_or(Ok(100), |value| {
+                value
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| (1..=1000).contains(n))
+                    .ok_or_else(|| err(StatusCode::BAD_REQUEST, "invalid-request", "limit must be an integer from 1 to 1000"))
+            })?;
+            let mut offset = q.get("offset").map_or(Ok(0), |value| {
+                value
+                    .parse::<u64>()
+                    .ok()
+                    .ok_or_else(|| err(StatusCode::BAD_REQUEST, "invalid-request", "offset must be a non-negative integer"))
+            })?;
+            let mission = q.get("mission").map(String::as_str).unwrap_or("");
+            if let Some(cursor) = q.get("cursor") {
+                if q.contains_key("offset") {
+                    return Err(err(StatusCode::BAD_REQUEST, "invalid-cursor", "cursor cannot be combined with offset"));
+                }
+                let filters = format!("worker={worker};mission={mission};resource=operations;limit={limit}");
+                offset = u64::try_from(
+                    crate::cursor::read(&st.cursor_key, "missions/operations", &filters, cursor)
+                        .map_err(|_| err(StatusCode::BAD_REQUEST, "invalid-cursor", "invalid or mismatched page cursor"))?,
+                )
+                .map_err(|_| err(StatusCode::BAD_REQUEST, "invalid-cursor", "page cursor is out of range"))?;
+            }
+            params.insert("mission".into(), json!(mission));
+            params.insert("limit".into(), json!(limit));
+            params.insert("offset".into(), json!(offset));
+            "session.list"
+        }
+        "usage" => "usage.snapshot",
         "gc" => {
             params = parse_body(&body.bytes)?;
             no_extra(&params, &["wait_ms"])?;
@@ -2792,6 +2866,12 @@ async fn worker_resource(st: St, p: Principal, ip: String, request: WorkerResour
         &["limit", "wait_ms"][..]
     } else if matches!(action.as_str(), "doctor" | "agents") {
         &["mission", "wait_ms"][..]
+    } else if action == "missions" {
+        &["include_config", "wait_ms"][..]
+    } else if action == "sessions" {
+        &["mission", "limit", "offset", "cursor", "wait_ms"][..]
+    } else if action == "usage" {
+        &["wait_ms"][..]
     } else {
         &[][..]
     };
@@ -2853,6 +2933,78 @@ async fn worker_agents_resource(
         WorkerResourceRequest {
             worker,
             action: "agents".into(),
+            q,
+            headers,
+            body: Buffered {
+                bytes: Bytes::new(),
+                _permit: None,
+            },
+        },
+    )
+    .await
+}
+async fn worker_missions_resource(
+    State(st): State<St>,
+    Authed(p, ip): Authed,
+    Path(worker): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> ApiResult {
+    worker_resource(
+        st,
+        p,
+        ip,
+        WorkerResourceRequest {
+            worker,
+            action: "missions".into(),
+            q,
+            headers,
+            body: Buffered {
+                bytes: Bytes::new(),
+                _permit: None,
+            },
+        },
+    )
+    .await
+}
+async fn worker_sessions_resource(
+    State(st): State<St>,
+    Authed(p, ip): Authed,
+    Path(worker): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> ApiResult {
+    worker_resource(
+        st,
+        p,
+        ip,
+        WorkerResourceRequest {
+            worker,
+            action: "sessions".into(),
+            q,
+            headers,
+            body: Buffered {
+                bytes: Bytes::new(),
+                _permit: None,
+            },
+        },
+    )
+    .await
+}
+async fn worker_usage_resource(
+    State(st): State<St>,
+    Authed(p, ip): Authed,
+    Path(worker): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> ApiResult {
+    worker_resource(
+        st,
+        p,
+        ip,
+        WorkerResourceRequest {
+            worker,
+            action: "usage".into(),
             q,
             headers,
             body: Buffered {
@@ -3025,16 +3177,27 @@ async fn list_events(State(st): State<St>, _a: Authed, Query(q): Query<HashMap<S
 
 async fn post_command(State(st): State<St>, Authed(p, ip): Authed, headers: HeaderMap, body: Buffered) -> ApiResult {
     let m = parse_body(&body.bytes)?;
-    submit_command(st, p, ip, headers, m, None).await
+    submit_command(st, p, ip, headers, m, None, true).await
 }
 
-async fn submit_command(st: St, p: Principal, ip: String, headers: HeaderMap, m: Map<String, Value>, extra: Option<(&'static str, Value)>) -> ApiResult {
+async fn submit_command(
+    st: St,
+    p: Principal,
+    ip: String,
+    headers: HeaderMap,
+    m: Map<String, Value>,
+    extra: Option<(&'static str, Value)>,
+    record_view: bool,
+) -> ApiResult {
     no_extra(&m, &["target", "request", "wait_ms"])?;
     let target = str_field(&m, "target")?;
     let Some(Value::Object(request)) = m.get("request") else {
         return Err(err(StatusCode::BAD_REQUEST, "invalid-request", "request must be a JSON object"));
     };
     let mut request = request.clone();
+    // The client-supplied idempotency key: the `Idempotency-Key` header, else the body's `request_id`. Only a
+    // mutating command uses it (checked below); it is stored per creator and never becomes the command id.
+    let mut client_key: Option<String> = request.get("request_id").and_then(Value::as_str).map(str::to_string);
     if let Some(key) = headers.get("idempotency-key") {
         let key = key
             .to_str()
@@ -3046,7 +3209,7 @@ async fn submit_command(st: St, p: Principal, ip: String, headers: HeaderMap, m:
                 "Idempotency-Key must be 1-128 characters of letters, digits, '.', '_' or '-'",
             ));
         }
-        request.insert("request_id".into(), json!(key));
+        client_key = Some(key.to_string());
     }
     let wait_ms = match m.get("wait_ms") {
         None | Some(Value::Null) => 0,
@@ -3056,8 +3219,7 @@ async fn submit_command(st: St, p: Principal, ip: String, headers: HeaderMap, m:
             .ok_or_else(|| err(StatusCode::BAD_REQUEST, "invalid-request", "wait_ms must be an integer of at most 30000"))?,
     };
     protocol::check_command_request(&request).map_err(|e| err(StatusCode::BAD_REQUEST, e.code, e.message))?;
-    let request_id = request["request_id"].as_str().expect("checked");
-    if !valid_id(request_id) {
+    if !client_key.as_deref().is_some_and(valid_id) {
         return Err(err(
             StatusCode::BAD_REQUEST,
             "invalid-request",
@@ -3071,7 +3233,8 @@ async fn submit_command(st: St, p: Principal, ip: String, headers: HeaderMap, m:
         .db
         .worker_get(target)?
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "unknown-target", format!("no worker named {target:?}")))?;
-    let operation = request["operation"].as_str().expect("checked");
+    let operation_name = request["operation"].as_str().expect("checked").to_string();
+    let operation = operation_name.as_str();
     let mutating = worker.capability(operation).ok_or_else(|| {
         err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -3082,23 +3245,52 @@ async fn submit_command(st: St, p: Principal, ip: String, headers: HeaderMap, m:
     // A read is only useful while its client waits for the answer, so it is not queued for a worker
     // that is offline: it would be replayed, with its large result, long after nobody wants it
     // (DOG-021). Writes are queued as before. An already journaled read keeps its stored answer.
-    if !mutating && !st.hub.online(target) && st.db.command_get(request_id)?.is_none() {
+    // Every operation names the scope it needs (`command_scopes`); an operation the table does not know is refused,
+    // so a new operation cannot be reachable before it has been given a scope.
+    let required = crate::command_scopes::required_scope(operation).ok_or_else(|| {
+        err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported-operation",
+            format!("operation {operation:?} has no declared scope"),
+        )
+    })?;
+    if let Principal::Token { scopes: granted, .. } = &p {
+        if !scopes::grants(granted, required) {
+            return Err(err(
+                StatusCode::FORBIDDEN,
+                "insufficient-scope",
+                format!("operation {operation:?} needs the {required} scope"),
+            ));
+        }
+    }
+    let client_key = if mutating { client_key } else { None };
+    // The command id is generated. A keyed write derives it from the principal and the key, so a retry after the
+    // row was pruned reaches the worker's own journal under the same id and two principals' keys do not collide.
+    let new_request_id = match &client_key {
+        Some(key) => derived_command_id(&st.cursor_key, &p.actor(), key),
+        None => format!("cmd-{}", auth::random_token()),
+    };
+    if !mutating && !st.hub.online(target) {
         return Err(err(
             StatusCode::SERVICE_UNAVAILABLE,
             "worker-offline",
             format!("worker {target:?} is offline; read-only commands are not queued, so try again when it is back"),
         ));
     }
+    request.insert("request_id".into(), json!(new_request_id));
     let request_value = Value::Object(request.clone());
     // A new mutating command and its audit entry are stored in one transaction (FIND-004): a failed audit write
     // fails the submission with a 5xx and leaves no command behind.
     let detail = format!(
-        "worker={target} operation={operation} request_id={request_id} mission={}",
+        "worker={target} operation={operation} request_id={new_request_id} mission={}",
         clean(request.get("mission_id").and_then(Value::as_str).unwrap_or(""))
     );
     let actor = p.actor();
     let audit = mutating.then_some((actor.as_str(), "command.submit", detail.as_str(), ip.as_str()));
-    let row = match st.db.command_insert_audited(target, operation, mutating, &request_value, audit)? {
+    let row = match st
+        .db
+        .command_insert_for(target, operation, mutating, &request_value, audit, Some(actor.as_str()), client_key.as_deref())?
+    {
         InsertOutcome::Conflict => {
             return Err(err(
                 StatusCode::CONFLICT,
@@ -3122,10 +3314,13 @@ async fn submit_command(st: St, p: Principal, ip: String, headers: HeaderMap, m:
             payload.entry("params").or_insert_with(|| json!({}));
             payload.entry("mission_id").or_insert(Value::Null);
             // Offline or a full queue is fine: the journal entry is redelivered after the next welcome.
-            let _ = matches!(st.hub.send_command(target, Value::Object(payload), request_id), SendResult::Queued);
+            let _ = matches!(st.hub.send_command(target, Value::Object(payload), &new_request_id), SendResult::Queued);
             row
         }
     };
+    // A replay by the same creator returns the original command, whose id is not the one generated above.
+    let request_id = row.request_id.clone();
+    let request_id = request_id.as_str();
     let mut row = row;
     if wait_ms > 0 && row.state != "done" {
         let deadline = Instant::now() + Duration::from_millis(wait_ms);
@@ -3152,11 +3347,36 @@ async fn submit_command(st: St, p: Principal, ip: String, headers: HeaderMap, m:
             "the task changed since the supplied revision; fetch it again and retry",
         ));
     }
-    let status = if row.state == "done" { StatusCode::OK } else { StatusCode::ACCEPTED };
-    let mut value = row.to_json();
-    if status == StatusCode::OK {
-        add_next_page_cursor(&st, &row, &mut value);
+    // The worker remembers a request longer than the pruned row did: same refusal as the insert above.
+    if row.state == "done" && row.result.as_ref().and_then(|result| result.pointer("/error/code")).and_then(Value::as_str) == Some("request-id-conflict") {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "request-id-conflict",
+            "request_id exists with a different request or target",
+        ));
     }
+    if row.state == "done" && row.result.as_ref().and_then(|result| result.get("outcome")).and_then(Value::as_str) == Some("uncertain") {
+        let mut response = err(
+            StatusCode::CONFLICT,
+            "uncertain-outcome",
+            "the worker could not determine whether this operation completed; inspect the command before retrying",
+        )
+        .into_response();
+        response.headers_mut().insert(
+            header::LOCATION,
+            format!("/api/v1/commands/{request_id}").parse().expect("validated request id"),
+        );
+        return Ok(response);
+    }
+    let status = if row.state == "done" { StatusCode::OK } else { StatusCode::ACCEPTED };
+    // The submitter holds the scope the operation needs (checked above), so a record view gives them the full
+    // record; resources serve the mission content they exist to show.
+    let viewer = command_view::Viewer {
+        principal_id: &actor,
+        admin: false,
+        holds_operation_scope: true,
+    };
+    let mut value = command_response_json(&st, &row, if record_view { CommandView::Record(&viewer) } else { CommandView::Resource });
     if let Some((key, extra)) = extra {
         value[key] = extra;
     }
@@ -3213,15 +3433,116 @@ fn add_next_page_cursor(st: &St, row: &CommandRow, response: &mut Value) {
     result.insert("next_cursor".into(), json!(next_cursor));
 }
 
-async fn get_command(State(st): State<St>, _a: Authed, Path(id): Path<String>) -> ApiResult {
-    match st.db.command_get(&id)? {
-        Some(r) => {
-            let mut value = r.to_json();
-            add_next_page_cursor(&st, &r, &mut value);
-            Ok(json_ok(StatusCode::OK, value))
+/// How a stored command is serialised. Every path that returns a command (POST and GET `/commands`, the replay of
+/// an idempotent request, the mission and worker resources) goes through [`command_response_json`].
+enum CommandView<'a> {
+    /// A mission or worker resource: the caller created the command and asked for its content.
+    Resource,
+    /// The generic command record: the allow-listed projection, or the full redacted record for its creator.
+    Record(&'a command_view::Viewer<'a>),
+}
+
+fn command_response_json(st: &St, row: &CommandRow, view: CommandView) -> Value {
+    let mut value = match view {
+        CommandView::Resource => {
+            let mut value = row.to_json();
+            redact_private_api_fields(&mut value);
+            value
         }
-        None => Err(err(StatusCode::NOT_FOUND, "unknown-command", "no such request_id")),
+        CommandView::Record(viewer) => command_view::command_record(row, row.creator.as_deref(), viewer),
+    };
+    if value.get("result").is_some() {
+        add_next_page_cursor(st, row, &mut value);
     }
+    value
+}
+
+/// Worker results served by a resource are not public API schemas: remove fields that name secrets, credentials,
+/// environment variables or terminal content at any depth. The mission content a resource exists to show stays.
+fn redact_private_api_fields(value: &mut Value) {
+    const PRIVATE_FIELDS: &[&str] = &[
+        "environment",
+        "env",
+        "terminal",
+        "terminal_content",
+        "terminal_screen",
+        "terminal_output",
+        "screen",
+        "transcript",
+        "output",
+        "raw_output",
+        "stdout",
+        "stderr",
+        "secret",
+        "api_key",
+        "provider_api_key",
+        "provider_key",
+        "provider_credentials",
+        "token",
+        "access_token",
+        "refresh_token",
+        "token_hash",
+        "password",
+        "credential",
+        "credentials",
+        "authorization",
+        "cookie",
+    ];
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|key, _| !PRIVATE_FIELDS.iter().any(|private| key.eq_ignore_ascii_case(private)));
+            for child in fields.values_mut() {
+                redact_private_api_fields(child);
+            }
+        }
+        Value::Array(values) => {
+            for child in values {
+                redact_private_api_fields(child);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `cmd-` and an HMAC of the principal and its idempotency key under the database's stable key.
+fn derived_command_id(secret: &str, principal: &str, key: &str) -> String {
+    use base64::Engine as _;
+    let secret = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+    let tag = ring::hmac::sign(&secret, format!("command\0{principal}\0{key}").as_bytes());
+    format!("cmd-{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tag.as_ref()))
+}
+
+/// The meta key of a placement answer: per creator, so another principal's identical key cannot read it.
+fn placement_key(p: &Principal, key: &str) -> String {
+    format!("{}:{key}", p.actor())
+}
+
+/// Sessions and `admin` tokens see every command.
+fn is_admin(p: &Principal) -> bool {
+    match p {
+        Principal::Session { .. } => true,
+        Principal::Token { scopes: granted, .. } => scopes::grants(granted, scopes::ADMIN),
+    }
+}
+
+async fn get_command(State(st): State<St>, Authed(p, _): Authed, Path(id): Path<String>) -> ApiResult {
+    // An admin reads any command (as the projection); everyone else only the commands they created. Another
+    // principal's command does not exist as far as they can tell.
+    let admin = is_admin(&p);
+    let Some(row) = st.db.command_get_visible(&id, &p.actor(), admin)? else {
+        return Err(err(StatusCode::NOT_FOUND, "unknown-command", "no such request_id"));
+    };
+    let holds_operation_scope = match (&p, crate::command_scopes::required_scope(&row.operation)) {
+        (Principal::Session { .. }, Some(_)) => true,
+        (Principal::Token { scopes: granted, .. }, Some(required)) => scopes::grants(granted, required),
+        (_, None) => false,
+    };
+    let viewer = command_view::Viewer {
+        principal_id: &p.actor(),
+        admin,
+        holds_operation_scope,
+    };
+    Ok(json_ok(StatusCode::OK, command_response_json(&st, &row, CommandView::Record(&viewer))))
 }
 
 struct ResourceCommand {
@@ -3252,7 +3573,7 @@ async fn resource_command(st: St, principal: Principal, ip: String, command: Res
     let Value::Object(envelope) = envelope else {
         unreachable!("the envelope is an object")
     };
-    submit_command(st, principal, ip, headers, envelope, command.extra).await
+    submit_command(st, principal, ip, headers, envelope, command.extra, false).await
 }
 
 fn resource_wait_ms(m: &Map<String, Value>) -> Result<u64, ApiError> {
@@ -3681,6 +4002,7 @@ async fn stream(State(st): State<St>, Authed(p, _): Authed, headers: HeaderMap, 
     };
     let shutdown = st.shutdown.clone();
     let hub = st.hub.clone();
+    let viewer = (p.actor(), is_admin(&p));
     let keepalive = (
         Duration::from_secs(st.cfg.ws_ping_interval_secs),
         Duration::from_secs(st.cfg.ws_idle_timeout_secs),
@@ -3690,7 +4012,7 @@ async fn stream(State(st): State<St>, Authed(p, _): Authed, headers: HeaderMap, 
         .max_frame_size(64 * 1024)
         .on_upgrade(move |s| async move {
             let _open = open;
-            stream_session(s, rx, shutdown, keepalive, hub).await
+            stream_session(s, rx, shutdown, keepalive, hub, viewer).await
         })
         .into_response())
 }
@@ -3699,10 +4021,11 @@ async fn stream(State(st): State<St>, Authed(p, _): Authed, headers: HeaderMap, 
 /// (no pong, no message) was received for `idle` (NET-010).
 async fn stream_session(
     mut socket: WebSocket,
-    mut rx: broadcast::Receiver<Arc<str>>,
+    mut rx: broadcast::Receiver<(Option<Arc<str>>, Arc<str>)>,
     mut shutdown: watch::Receiver<bool>,
     (ping, idle): (Duration, Duration),
     hub: Arc<crate::hub::Hub>,
+    (actor, admin): (String, bool),
 ) {
     let mut tick = tokio::time::interval(ping);
     tick.tick().await;
@@ -3711,7 +4034,8 @@ async fn stream_session(
     loop {
         tokio::select! {
             m = rx.recv() => match m {
-                Ok(text) => {
+                Ok((audience, text)) => {
+                    if !admin && audience.is_some_and(|creator| *creator != *actor) { continue }
                     hub.count_message("browser_out", &text);
                     if socket.send(WsMessage::Text(text.to_string().into())).await.is_err() { return }
                 }
@@ -3824,6 +4148,9 @@ pub const ROUTES: &[(&str, &[&str], Access, &str)] = &[
     ("/api/v1/workers/{name}/restore", &["POST"], Access::Authed, "admin"),
     ("/api/v1/workers/{name}/doctor", &["GET"], Access::Authed, "read"),
     ("/api/v1/workers/{name}/agents", &["GET"], Access::Authed, "read"),
+    ("/api/v1/workers/{name}/missions", &["GET"], Access::Authed, "read"),
+    ("/api/v1/workers/{name}/sessions", &["GET"], Access::Authed, "read"),
+    ("/api/v1/workers/{name}/usage", &["GET"], Access::Authed, "read"),
     ("/api/v1/workers/{name}/audit", &["GET"], Access::Authed, "admin"),
     ("/api/v1/workers/{name}/gc", &["POST"], Access::Authed, "operate"),
     ("/api/v1/tokens", &["GET", "POST"], Access::Authed, "admin"),
@@ -3836,6 +4163,7 @@ pub const ROUTES: &[(&str, &[&str], Access, &str)] = &[
     ("/api/v1/missions/{id}", &["DELETE"], Access::Authed, "operate"),
     ("/api/v1/missions/{id}/events", &["GET"], Access::Authed, "read"),
     ("/api/v1/missions/{id}/operations", &["GET"], Access::Authed, "read"),
+    ("/api/v1/missions/{id}/station", &["GET"], Access::Authed, "read"),
     ("/api/v1/missions/{id}/agents", &["GET"], Access::Authed, "read"),
     ("/api/v1/missions/{id}/settings", &["GET"], Access::Authed, "read"),
     ("/api/v1/missions/{id}/settings", &["PATCH"], Access::Authed, "operate"),
@@ -3854,7 +4182,7 @@ pub const ROUTES: &[(&str, &[&str], Access, &str)] = &[
     ("/api/v1/missions/{id}/tasks/{n}", &["PATCH"], Access::Authed, "operate"),
     ("/api/v1/missions/{id}/tasks/{n}/verify", &["POST"], Access::Authed, "operate"),
     ("/api/v1/missions/{id}/tasks/{n}/{action}", &["POST"], Access::Authed, "operate"),
-    ("/api/v1/commands", &["POST"], Access::Authed, "operate"),
+    ("/api/v1/commands", &["POST"], Access::Authed, "read|operate"),
     ("/api/v1/commands/{id}", &["GET"], Access::Authed, "read"),
     ("/api/v1/events", &["GET"], Access::Authed, "read"),
     ("/api/v1/stream", &["GET"], Access::Authed, "read"),
@@ -3937,15 +4265,23 @@ mod problem_tests {
         ]);
         assert!(fetch_metadata_allowed(&Method::GET, "/app.css", &same_origin_style));
         assert!(fetch_metadata_allowed(&Method::GET, "/api/v1/tokens", &HeaderMap::new()));
-        // A WebSocket handshake: WebKit sends the destination `websocket` (the Fetch standard), Chromium and Firefox send `empty`.
-        for dest in ["websocket", "empty"] {
-            let mut socket = HeaderMap::new();
-            socket.insert("sec-fetch-site", "same-origin".parse().unwrap());
-            socket.insert("sec-fetch-mode", "websocket".parse().unwrap());
-            socket.insert("sec-fetch-dest", dest.parse().unwrap());
-            assert!(fetch_metadata_allowed(&Method::GET, "/api/v1/stream", &socket), "{dest}");
-            socket.insert("sec-fetch-site", "same-site".parse().unwrap());
-            assert!(!fetch_metadata_allowed(&Method::GET, "/api/v1/stream", &socket), "{dest}");
+        let socket = |site: &str, mode: &str| {
+            HeaderMap::from_iter([
+                ("sec-fetch-site".parse().unwrap(), site.parse().unwrap()),
+                ("sec-fetch-mode".parse().unwrap(), mode.parse().unwrap()),
+                ("sec-fetch-dest".parse().unwrap(), "websocket".parse().unwrap()),
+            ])
+        };
+        for path in ["/api/v1/stream", "/api/v1/terminal"] {
+            assert!(fetch_metadata_allowed(&Method::GET, path, &socket("same-origin", "websocket")), "{path}");
+            for site in ["cross-site", "same-site", "none"] {
+                assert!(!fetch_metadata_allowed(&Method::GET, path, &socket(site, "websocket")), "{path} {site}");
+            }
+        }
+        for path in ["/api/v1/tokens", "/api/v1/worker/connect", "/app.js", "/"] {
+            for mode in ["websocket", "cors", "no-cors"] {
+                assert!(!fetch_metadata_allowed(&Method::GET, path, &socket("same-origin", mode)), "{path} {mode}");
+            }
         }
         let malformed_same_origin = HeaderMap::from_iter([
             ("sec-fetch-site".parse().unwrap(), "same-origin".parse().unwrap()),
@@ -4038,6 +4374,9 @@ fn build_router(st: St, group: Option<crate::config::ListenerGroup>) -> Router {
         .route("/api/v1/workers/{name}/restore", post(worker_restore_resource))
         .route("/api/v1/workers/{name}/doctor", get(worker_doctor_resource))
         .route("/api/v1/workers/{name}/agents", get(worker_agents_resource))
+        .route("/api/v1/workers/{name}/missions", get(worker_missions_resource))
+        .route("/api/v1/workers/{name}/sessions", get(worker_sessions_resource))
+        .route("/api/v1/workers/{name}/usage", get(worker_usage_resource))
         .route("/api/v1/workers/{name}/audit", get(worker_audit_resource))
         .route("/api/v1/workers/{name}/gc", post(worker_gc_resource))
         .route("/api/v1/tokens", get(list_tokens).post(create_token))
@@ -4048,6 +4387,7 @@ fn build_router(st: St, group: Option<crate::config::ListenerGroup>) -> Router {
         .route("/api/v1/missions/{id}", get(mission_status_resource).delete(mission_delete_resource))
         .route("/api/v1/missions/{id}/events", get(mission_events))
         .route("/api/v1/missions/{id}/operations", get(mission_operations))
+        .route("/api/v1/missions/{id}/station", get(mission_station_resource))
         .route("/api/v1/missions/{id}/agents", get(mission_agents_resource))
         .route(
             "/api/v1/missions/{id}/settings",
@@ -4171,7 +4511,9 @@ fn fetch_metadata_allowed(method: &Method, path: &str, headers: &HeaderMap) -> b
         // Same-origin ES modules use mode=cors and dest=script. Rejecting every
         // destination except `empty` breaks the lazy terminal bundle.
         (Some("cors" | "same-origin"), Some("empty" | "script" | "style" | "font" | "image" | "worker" | "sharedworker")) => true,
-        (Some("websocket"), Some("empty" | "websocket")) => true,
+        (Some("websocket"), Some("empty")) => true,
+        // WebKit names the destination `websocket`, as the Fetch standard does. Only the two browser WebSocket routes take it.
+        (Some("websocket"), Some("websocket")) => matches!(path, "/api/v1/stream" | "/api/v1/terminal"),
         (Some("no-cors"), Some("image" | "script" | "style" | "font")) => true,
         (Some("navigate"), Some("document")) => top_level_console_navigation,
         _ => false,

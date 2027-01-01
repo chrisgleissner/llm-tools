@@ -1,5 +1,5 @@
 import * as api from "../api";
-import { h } from "../dom";
+import { h, hc } from "../dom";
 import { DEFAULT_POLICY } from "../password";
 import { announce } from "../ui";
 import { check, checkbox, errorBox, failure, newPasswordFields, secret, submitButton, working } from "./login";
@@ -25,13 +25,13 @@ export function passwordForm(opts: PasswordFormOpts): HTMLElement {
     { class: page ? "card auth-card" : "panel account-block", id: "password-form", novalidate: true },
     h(page ? "h1" : "h2", {}, page?.title ?? "Change password"),
     ...(page?.intro ?? []),
-    h("p", { class: "muted" }, "Changing the password signs out every session, including this one. You sign in again with the new password."),
+    hc("p", "muted", "Changing the password signs out every session, including this one. You sign in again with the new password."),
     cur.wrap,
     ...np.nodes,
     keepLabel,
-    h("p", { class: "hint" }, "By default every API token is revoked as well. Worker enrolment tokens are not affected."),
+    hc("p", "hint", "By default every API token is revoked as well. Worker enrolment tokens are not affected."),
     error,
-    h("div", { class: "actions" }, submit),
+    hc("div", "actions", submit),
   );
   form.addEventListener("submit", async (e) => {
     e.preventDefault();

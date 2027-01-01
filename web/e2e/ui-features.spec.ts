@@ -21,6 +21,13 @@ test.describe("workers page", () => {
     await setupViaUi(page, coord);
     await navTo(page, "Workers");
     await expect(page.getByRole("heading", { name: "No workers enrolled" })).toBeVisible();
+    const coordinatorHost = new URL(page.url()).host;
+    await expect(page.getByText(`llm-bridge worker enroll --name NAME --coordinator wss://${coordinatorHost}`)).toBeVisible();
+    // One line only: a second line in the paste would be read by `--token-file -` as part of the token.
+    await expect(page.locator('pre[aria-label="Worker enrolment command"]')).not.toContainText("worker run");
+    await expect(page.getByRole("link", { name: "Installation and operations guide" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Installation and operations guide" })).toHaveAttribute("href", /operations\.md#worker-service$/);
+    await expect(page.getByText("appears in this list with an Online mark")).toBeVisible();
     await page.locator("#add-worker-button").click();
     const dialog = page.getByRole("dialog", { name: "Add a worker" });
     await dialog.getByLabel("Worker name").fill("Bad Name");
@@ -31,6 +38,7 @@ test.describe("workers page", () => {
     const result = page.getByRole("dialog", { name: "Worker added" });
     await expect(result.locator("#worker-token")).toHaveText(/^[A-Za-z0-9_-]{43}$/);
     await expect(result).toContainText("llm-bridge worker enroll --name build-1");
+    await expect(result.locator("pre.cmd")).not.toContainText("worker run");
     await expect(page.locator(".toast.applied")).toContainText("Worker build-1 added");
     await expectAccessible(page, "worker added dialog");
     // Escape and the close button do not discard a token that is shown once without asking first.
@@ -223,7 +231,7 @@ test("mission activity humanizes events, counts background events and shows only
   await page.goto(MISSION_PATH);
   await showTab(page, "Activity");
   const events = page.locator("#events-list");
-  // Milestones by default: lifecycle and task changes; commands, terminal and provider selection are detail.
+  // Milestones by default: lifecycle and task changes; the terminal is detail; queued commands and provider selection are background events.
   await expect(events).toContainText("Mission created");
   await expect(events).toContainText("Task updated · Task 2 · RUNNING → VERIFYING");
   await expect(events).not.toContainText("Terminal opened");
@@ -238,14 +246,15 @@ test("mission activity humanizes events, counts background events and shows only
   await page.getByRole("button", { name: "All activity" }).click();
   await expect(events).toContainText("Terminal opened");
   await expect(events).toContainText("Terminal closed · Terminal closed by test");
-  await expect(events).toContainText("Command queued: task.verify");
-  await expect(events).toContainText("Selected codex (gpt-5)");
   await expect(events).toContainText("Started provider · codex · Task 2 · gpt-5");
   await expect(events).toContainText("Task added · Task 3 · Write a regression test");
   // Background events stay hidden until asked for.
   await expect(events).not.toContainText("controller alive");
   await page.getByRole("button", { name: "Show background events" }).click();
   await expect(page.locator('[data-event-class="plumbing"]').first()).toBeVisible();
+  const background = page.getByRole("list", { name: "Background events" });
+  await expect(background).toContainText("Command queued: task.verify");
+  await expect(background).toContainText("Selected codex (gpt-5)");
   // The Raw block of every event holds allowlisted fields only.
   for (const summary of await page.locator("summary", { hasText: /^Raw$/ }).all()) await summary.click();
   expect(await page.locator("main").innerText()).not.toContain("do-not-render-this");

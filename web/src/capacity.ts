@@ -68,7 +68,7 @@ export function capacityChips(): { el: HTMLElement; dispose: () => void } {
   // ResizeObserver, a read after a write forces a layout of the whole page, and a refresh with the same data draws nothing. `data-paints` counts the draws for the test.
   const paint = (): void => {
     const key = JSON.stringify([chips, Math.round(width)]);
-    if (key === drawn || !chips.length) return;
+    if (key === drawn) return;
     drawn = key;
     el.dataset["paints"] = String(++paints);
     const narrow = width < NARROW_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
@@ -98,16 +98,18 @@ export function capacityChips(): { el: HTMLElement; dispose: () => void } {
     const first = store.workers.find((w) => w.state === "online")?.name ?? "";
     if (first !== worker) {
       worker = first;
+      chips = [];
+      schedule();
       // The read goes to a worker and takes a round trip: it starts after the page has been painted, not before (LCP, T37).
-      window.clearTimeout(first_read);
-      if (first) first_read = window.setTimeout(() => void load(), 400);
+      clearTimeout(first_read);
+      if (first) first_read = setTimeout(() => void load(), 400);
     }
   };
   const tick = (): void => {
     if (document.visibilityState === "visible" && store.conn === "live") void load();
   };
   const unsubscribe = subscribe(sync);
-  timer = window.setInterval(tick, REFRESH_MS);
+  timer = setInterval(tick, REFRESH_MS);
   document.addEventListener("visibilitychange", tick);
   const watch = new ResizeObserver(([entry]) => {
     width = entry?.contentRect.width ?? 0;
@@ -119,9 +121,9 @@ export function capacityChips(): { el: HTMLElement; dispose: () => void } {
     el,
     dispose: () => {
       disposed = true;
-      window.clearTimeout(first_read);
+      clearTimeout(first_read);
       unsubscribe();
-      window.clearInterval(timer);
+      clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
       watch.disconnect();
       cancelAnimationFrame(frame);

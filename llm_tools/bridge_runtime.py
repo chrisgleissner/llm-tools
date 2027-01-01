@@ -19,6 +19,8 @@ from typing import Any, Callable
 from . import common
 from .fileio import read_proc_text
 from .common import LAUNCH_REFUSED_STATUS, python_module_argv, rooted_module_argv, scrubbed_environment
+from .bridge_notify import Notifier, start_for_controller
+from .bridge_notify import load as load_notify_config
 from .bridge_sockets import (  # noqa: F401  (re-exported; defined where mission list can use them without loading this module)
     _RUN_USER_ROOT,
     _TMP_ROOT,
@@ -378,6 +380,10 @@ class BridgeMissionHooks:
                 task = tasks[0]
                 from . import bridge_budget
 
+                if mission["config"].get("pr_watch_since"):
+                    from .bridge_github import end_watch
+
+                    end_watch(self.store, mission)
                 if bridge_budget.hold_if_reached(self.store, mission) is not None:
                     continue  # held as budget-exhausted; the PAUSED branch waits for the operator
                 current = self.store.begin_iteration(int(task["id"]))
@@ -448,10 +454,16 @@ class BridgeMissionHooks:
             total = sum(counts.values())
             completed, cancelled = counts.get("COMPLETED", 0), counts.get("CANCELLED", 0)
             if completed and completed + cancelled == total:
-                from .bridge_publish import push_mission
+                if self._pr_loop is None:
+                    from .bridge_github import PullRequestLoop
 
-                if not push_mission(self.store, mission):
-                    continue  # the push failed or was refused: the mission is held PAUSED until the operator fixes it
+                    self._pr_loop = PullRequestLoop()
+                step = self._pr_loop.step(self.store, mission)
+                if step == "again":
+                    continue  # held (push or pull request failed, feedback limit) or a feedback task was added
+                if step == "wait":  # watching the pull request: the mission stays RUNNING
+                    time.sleep(IDLE_POLL_SECONDS if self._pr_loop.in_flight() else IDLE_POLL_MAX_SECONDS)
+                    continue
                 self.store.set_mission_status(self.mission_id, "COMPLETED")
                 return {"action": "stop", "reason": "all tasks verified", "exit_code": 0}
             if total and cancelled == total:
@@ -466,6 +478,7 @@ class BridgeMissionHooks:
             time.sleep(idle_delay)
 
     _operator_wait_state: tuple[Any, ...] | None = None
+    _pr_loop: Any = None  # bridge_github.PullRequestLoop, made when the last task has passed
 
     def _record_operator_wait(self, counts: dict[str, int]) -> tuple[Any, ...]:
         """Record ``mission-waiting-for-operator`` when the set of unfinished tasks changed; return that set."""
@@ -512,6 +525,17 @@ class BridgeMissionHooks:
                 return int(ordinal), str(asked["question"])
         return 0, ""
 
+    def _record_verifier_due(self, task_id: int) -> None:
+        identity = {"pid": os.getpid(), "process_start": _process_start_token(os.getpid())}
+        self.store.record_runtime_event(self.mission_id, "verifier-due", {"task_id": task_id, "controller": identity})
+
+    def _run_verifier(self, task_id: int) -> dict[str, Any]:
+        self._record_verifier_due(task_id)
+        try:
+            return run_configured_verifier(self.store, self.mission_id, task_id, runtime=self.controller_logs.parent, progress=self.progress)
+        finally:
+            self.store.record_runtime_event(self.mission_id, "verifier-done", {"task_id": task_id})
+
     def _apply_pending_boundary_requests(self) -> None:
         mission = self.store.get_mission(self.mission_id)
         config = mission["config"]
@@ -520,7 +544,7 @@ class BridgeMissionHooks:
         for task_id in requests:
             task = self.store.get_task(task_id)
             if task["status"] == "VERIFYING":
-                outcome = run_configured_verifier(self.store, self.mission_id, task_id, runtime=self.controller_logs.parent, progress=self.progress)
+                outcome = self._run_verifier(task_id)
                 if outcome.get("reason") in {"interrupted", "mission-cancelled"}:
                     remaining.append(task_id)  # not run to the end: the request stays for the operator's next start
                     continue
@@ -1255,6 +1279,9 @@ class BridgeMissionHooks:
             task_before = self.store.get_task(int(operation["task_id"]))
             # The exit is recorded first: the session bookkeeping below is best
             # effort and must not turn a finished run into an uncertain one.
+            if int(status) == 0 and self.store.get_mission(self.mission_id)["config"].get("verifier"):
+                # Before the task can read VERIFYING: no one is asked to approve it until the verifier returned.
+                self._record_verifier_due(int(operation["task_id"]))
             task = self.store.finish_operation(operation_id, exit_code=int(status), logs_path=logs_path)
             self._record_session_outcome_best_effort(
                 operation_id, str(selection.get("provider") or scheduler_config.provider), scheduler_config.cwd,
@@ -1386,7 +1413,7 @@ class BridgeMissionHooks:
                     })
             verify_requests = self.store.get_mission(self.mission_id)["config"].get("verification_requests", [])
             if status == 0 and task["status"] == "VERIFYING" and int(task["id"]) not in verify_requests:
-                run_configured_verifier(self.store, self.mission_id, int(task["id"]), runtime=self.controller_logs.parent, progress=self.progress)
+                self._run_verifier(int(task["id"]))
             self._apply_pending_boundary_requests()
             mission_config = self.store.get_mission(self.mission_id)["config"]
             log_root = getattr(scheduler_config, "log_dir", None)
@@ -2185,6 +2212,10 @@ def _write_controller_ready(ready: Path, startup_token: str, status: str, *, tmu
 
 def _install_frozen_tool_config(mission: dict[str, Any], runtime: Path) -> None:
     path = runtime / "config.toml"
+    # Notification settings are read from the operator's config, which the saved copy does not hold.
+    from . import bridge_notify
+
+    os.environ.setdefault(bridge_notify.OPERATOR_CONFIG_ENV, str(bridge_notify.operator_config_path().absolute()))
     content = str(mission["config"].get("frozen_tool_config", ""))
     with path.open("w", encoding="utf-8") as stream:
         os.chmod(path, 0o600)
@@ -2414,6 +2445,16 @@ def ralph_argv(mission: dict[str, Any], runtime: Path, *, providers: str, routes
 
 def run_controller(mission_id: str, *, headless: bool = False, native_tui: bool = False, background: bool = False, providers: str | None = None, routes: str | None = None, startup_token: str = "") -> int:
     """Own one mission until it is completed, stopped, or requires recovery."""
+    notifiers: list[Notifier] = []
+    try:
+        return _own_mission(mission_id, notifiers, headless=headless, native_tui=native_tui, background=background,
+                            providers=providers, routes=routes, startup_token=startup_token)
+    finally:
+        for notifier in notifiers:  # after the lock is released, so a new start is not kept waiting
+            notifier.stop()
+
+
+def _own_mission(mission_id: str, notifiers: list[Notifier], *, headless: bool, native_tui: bool, background: bool, providers: str | None, routes: str | None, startup_token: str) -> int:
     lock = _process_controller_lock(mission_id)
     try:
         lock.acquire(timeout=_LOCK_STARTUP_WAIT_SECONDS)
@@ -2504,6 +2545,9 @@ def run_controller(mission_id: str, *, headless: bool = False, native_tui: bool 
             _write_controller_ready(ready, startup_token, mission["status"])
             return 0
 
+        notifier = start_for_controller(mission_id, store_path(), runtime, load_notify_config())
+        if notifier is not None:
+            notifiers.append(notifier)
         backend: TmuxTerminalBackend | None = None
         handle: TerminalHandle | None = None
         try:
