@@ -206,7 +206,8 @@ function shortcutDialog(): void {
 
 let palettePending = false;
 async function openPaletteLazy(): Promise<void> {
-  const open = document.getElementById("palette") as HTMLDialogElement | null;
+  // A dialog that has just closed is still in the document until its `close` event runs: only an open one is toggled shut.
+  const open = document.querySelector<HTMLDialogElement>("#palette[open]");
   if (open) return open.close();
   if (!live || palettePending) return;
   const { hooks } = live;
