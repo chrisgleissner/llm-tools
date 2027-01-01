@@ -323,7 +323,7 @@ def test_explicit_simulation_never_arms_a_real_wake_timer(tmp_path, monkeypatch)
     with BridgeStore(database) as store:
         mission_id = store.create_mission("mission", "objective", cwd=tmp_path)["id"]
     monkeypatch.setattr(bridge_power, "_refresh", lambda _mission: _blocked())
-    monkeypatch.setattr(bridge_power, "_safe_to_suspend", lambda _store, _env: "")
+    monkeypatch.setattr(bridge_power, "_safe_to_suspend", lambda _store, _env, *, mission_id: "")
     monkeypatch.setattr(bridge_power, "update_wake_request", lambda *_args, **_kwargs: pytest.fail("simulation must not arm"))
 
     result = bridge_power.suspend_until_credits(
@@ -350,7 +350,7 @@ def test_explicit_suspend_records_intent_actual_outcome_and_resume(tmp_path, mon
         return _blocked() if calls == 1 else {"all_rate_limited": False, "decisions": []}
 
     monkeypatch.setattr(bridge_power, "_refresh", refresh)
-    monkeypatch.setattr(bridge_power, "_safe_to_suspend", lambda _store, _env: "")
+    monkeypatch.setattr(bridge_power, "_safe_to_suspend", lambda _store, _env, *, mission_id: "")
     monkeypatch.setattr(bridge_power, "update_wake_request", lambda *_args, **_kwargs: common.WakeArm(True, "systemd-timer", False, unit="llm-bridge-capacity-wake-5000", target_epoch=5000))
     monkeypatch.setattr(bridge_power, "shared_wake_target", lambda _env: 5000)
     monkeypatch.setattr(

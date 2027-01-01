@@ -103,7 +103,7 @@ def test_single_missions_keep_their_selection(capacity, capsys) -> None:
                               str(capacity.provider), *BOTH, "--json")
         assert code == 0, out + err
         mission = json.loads(out)
-        assert _run(capsys, "start", "--mission", str(mission.get("id") or mission["mission"]["id"]), "--headless", "--detach")[0] == 0
+        assert _run(capsys, "start", "--mission", str(mission.get("id") or mission["mission"]["id"]), "--mode", "background", "--json")[0] == 0
     wait_for(lambda: len(_active()) == 2, timeout=45, message="two providers run")
     assert _stations() == ["claude", "claude"]
 

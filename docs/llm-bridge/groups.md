@@ -109,14 +109,32 @@ provider ends.
 
 Exit status: 0 success, 1 a mission could not be started or stopped, 2 usage, 3 no such group, 4 wrong state or a mission was kept.
 
+## Capacity
+
+The missions of a group share what they learn about the providers:
+
+- **Low provider.** When a provider has less than 20 % left in any window and another mission of this machine uses it, a group member takes the next
+  ready provider. If there is none, it waits awake until that run ends; `group status` shows for example `claude is low and in use`. Missions outside
+  a group keep their selection, but their runs count. `llm-bridge steer --kind handoff --to PROVIDER` overrides the rule once.
+- **Limit.** When a provider reports its usage limit, or a member's run ends with an HTTP 429, the usage is read again. If it confirms the limit, no
+  mission of this machine starts the provider until the reset; if it cannot be read, the pause is 5 minutes, and longer when the limit repeats. Usage
+  that shows more than 5 % left contradicts the limit, and nothing is blocked. A member's failed run is not repeated inside the same run as for a single
+  mission: the mission selects again, with a delay of 30 seconds to 15 minutes for the provider that failed.
+- **Reset.** After a reset that several members waited for, `--at-once` of them start and the others wait for a place. Until then `group status` shows
+  `usage limit until 16:40`.
+- **Suspend.** With `mission set --suspend-when-rate-limited on`, the machine sleeps only when every other running mission only waits for a reset too, and it wakes for the
+  earliest one. After a wake, no mission suspends it again within 60 seconds.
+
+In `group status --json`, `waiting_for` is `place`, `provider` or `capacity`, and `until_epoch` is the time of the reset when it is known.
+
 ## Merge
 
 `llm-bridge group merge GROUP` creates the branch `bridge/<name>-<id>` at the tip of the branch the missions came from. Each call makes a fresh
 worktree under the Bridge state directory at the last verified commit and removes it at the end, also after an error; do not keep files in it. After
 a killed call, the next one removes that worktree. For each completed mission with commits, in order, the call runs `git merge --no-ff` and then the
 verifier. `--setup` runs once in each call, and once more when the verifier fails after a merge, before the verifier is tried a second time. Before
-every verifier run, git-ignored files that an earlier verifier run made are removed; dependency folders and what `--setup` made stay, including
-files a verifier adds inside a folder that `--setup` made. Initialised submodules are updated after the checkout and after each merge; if that fails
+every verifier run, git-ignored files that an earlier verifier run made are removed, and so is every file changed after `--setup` inside a folder that `--setup`
+made. Dependency folders and the other files of `--setup` stay. Initialised submodules are updated after the checkout and after each merge; if that fails
 or leaves changes, the call stops before the verifier. The group branch moves only when the verifier passed. Missions that are not completed or have
 no commit are named and skipped.
 
@@ -138,6 +156,6 @@ keeps it on another branch. If your branch moved on, the output says so, and the
 
 ## Limits of this version
 
-- Missions can choose the same provider at the same time, and a rate limit found by one is not shared with the others in Background mode.
+- With unreadable usage, no provider counts as low. Two routes on one provider count as the same capacity only inside one rotation.
 - An older llm-bridge opens the same database and ignores groups, including the limit.
 - Remote (`--target`) and MCP clients cannot create or control groups.
