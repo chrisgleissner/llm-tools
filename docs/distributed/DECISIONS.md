@@ -967,6 +967,7 @@ Approved by the maintainer on 2027-01-01. It replaces the earlier entries D58 an
 
 - Routes `jsRaw`: 114900 to 123200 bytes (measured 123182). Routes `jsGzip`: 47000 to 49700 bytes (measured 49593 with Node's zlib and 49609 with the reference zlib). Each cap is the measured size rounded up, without further reserve.
 - The growth is lazily loaded feature code: the diagnostics view, the alerts, the command palette and the shortcut list.
+- Coordinator sign-in (approved by the maintainer on 2027-01-01): routes `jsRaw` 123200 to 132200 bytes (measured 132138) and `jsGzip` 49700 to 52800 bytes (measured 52781 with Node's zlib and 52786 with the reference zlib), for the authenticator, passkey management, session list, audit log and verify dialog, all in lazy chunks. The initial JavaScript is 31075 bytes compressed, within the unchanged cap of 32000.
 - The build minifies esbuild's output a second time with Terser (a pinned development dependency; xterm.js is left as it is). This took the initial JavaScript from 31419 to 30707 bytes compressed.
 - Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000), the terminal caps and the 2.5 s LCP limit, because every visit pays for the initial load.
 

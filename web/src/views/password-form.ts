@@ -1,5 +1,5 @@
 import * as api from "../api";
-import { h, hc } from "../dom";
+import { field, h, hc } from "../dom";
 import { DEFAULT_POLICY } from "../password";
 import { announce } from "../ui";
 import { check, checkbox, errorBox, failure, newPasswordFields, secret, submitButton, working } from "./login";
@@ -17,6 +17,8 @@ export function passwordForm(opts: PasswordFormOpts): HTMLElement {
   const page = opts.page;
   const cur = secret("current-password", "Current password", "current-password", "current password");
   const np = newPasswordFields(me?.password_policy ?? DEFAULT_POLICY, () => me?.username ?? "", "new-password", "Repeat new password");
+  const code = field("password-code", "Authenticator or recovery code", "text", { autocomplete: "one-time-code", maxlength: 64 });
+  code.wrap.hidden = !me?.totp_enabled;
   const [keep, keepLabel] = checkbox("keep-tokens", "Keep existing API tokens valid");
   const error = errorBox();
   const submit = submitButton("Change password");
@@ -28,6 +30,7 @@ export function passwordForm(opts: PasswordFormOpts): HTMLElement {
     hc("p", "muted", "Changing the password signs out every session, including this one. You sign in again with the new password."),
     cur.wrap,
     ...np.nodes,
+    code.wrap,
     keepLabel,
     hc("p", "hint", "By default every API token is revoked as well. Worker enrolment tokens are not affected."),
     error,
@@ -39,12 +42,16 @@ export function passwordForm(opts: PasswordFormOpts): HTMLElement {
     if (!check(cur, cur.input.value ? "" : "Enter your current password.", true) || !np.validatePassword(true) || !np.validateConfirm(true)) return;
     working(submit, true);
     try {
-      await api.post("/api/v1/auth/password", { current: cur.input.value, new: np.pass.input.value, keep_api_tokens: keep.checked });
+      await api.changePassword(cur.input.value, np.pass.input.value, code.input.value, keep.checked);
       announce("Password changed. Sign in again.", "applied");
       opts.onPasswordChanged();
     } catch (err) {
       working(submit, false);
-      if (err instanceof api.ApiError && err.code === "invalid-credentials") check(cur, "The current password is not correct.", true);
+      if (err instanceof api.ApiError && err.code === "invalid-credentials") {
+        // The authenticator may have been turned on after this form was built.
+        code.wrap.hidden = !(await api.authState()).totp_enabled;
+        check(cur, code.wrap.hidden ? "The current password is not correct." : "The current password or the code is not correct.", true);
+      }
       else error.textContent = failure(err, { 429: "Too many wrong current passwords." });
     }
   });

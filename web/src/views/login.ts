@@ -14,6 +14,8 @@ const RESET_DOCS_URL = installDocs("locked-out-or-forgot-the-password");
 export interface LoginOpts {
   setupRequired: boolean;
   passkeySignInAvailable?: boolean;
+  /** An authenticator is set up, so the password form also takes a code. */
+  totpEnabled?: boolean;
   passkeyCanonicalOrigin?: string | null;
   policy?: api.PasswordPolicy;
   sessionPolicy?: api.AuthState["session_policy"];
@@ -147,6 +149,7 @@ function signInView(root: HTMLElement, opts: LoginOpts): void {
   } catch {
     // Ignore an invalid origin; the password form remains available.
   }
+  const code = field("login-code", "Authenticator or recovery code", "text", { autocomplete: "one-time-code", maxlength: 64 });
   const form = h(
     "form",
     { class: "card auth-card", id: "login-form", novalidate: true },
@@ -155,6 +158,7 @@ function signInView(root: HTMLElement, opts: LoginOpts): void {
     noticeEl(opts.notice),
     user.wrap,
     pass.wrap,
+    opts.totpEnabled ? code.wrap : null,
     rememberLabel,
     aside("What does remembering do?", "remember-hint", rememberHint),
     error,
@@ -247,7 +251,7 @@ function signInView(root: HTMLElement, opts: LoginOpts): void {
     submit.textContent = "Signing in…";
     showProgress("Signing in…");
     try {
-      await api.login(user.input.value, pass.input.value, remember.checked);
+      await api.login(user.input.value, pass.input.value, remember.checked, code.input.value);
       opts.onDone(`Signed in as ${user.input.value}.`);
     } catch (err) {
       submit.classList.remove("busy");
@@ -265,7 +269,7 @@ function signInView(root: HTMLElement, opts: LoginOpts): void {
       submit.disabled = false;
       submit.textContent = label;
       error.setAttribute("role", "alert");
-      error.textContent = failure(err, { 401: "Username or password is incorrect. Check both and try again.", 0: NO_NETWORK });
+      error.textContent = failure(err, { 401: opts.totpEnabled ? "Username, password or code is incorrect. Check them and try again." : "Username or password is incorrect. Check both and try again.", 0: NO_NETWORK });
       error.scrollIntoView?.({ block: "nearest" });
       pass.input.focus();
       pass.input.select();

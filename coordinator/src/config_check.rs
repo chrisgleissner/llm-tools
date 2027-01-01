@@ -209,6 +209,11 @@ fn specs() -> Vec<Spec> {
             kind: Kind::UIntRange { min: 1, max: 10_000 },
             default: n(d.mutation_limit_per_address as u64),
         },
+        Spec {
+            key: "mutation_limit_global",
+            kind: Kind::UIntRange { min: 1, max: 10_000 },
+            default: n(d.mutation_limit_global as u64),
+        },
     ]
 }
 
@@ -682,6 +687,7 @@ pub fn evaluate(text: &str, env: &dyn Fn(&str) -> Option<String>, opts: CheckOpt
     }
     let mut table = table;
     table.remove("lan_enabled");
+    let global_limit_set = table.contains_key("mutation_limit_global");
     let mut cfg: Config = toml::Value::Table(table)
         .try_into()
         .map_err(|e: toml::de::Error| vec![err("config.toml", "<table>", e.message(), "fix the value named above")])?;
@@ -699,6 +705,9 @@ pub fn evaluate(text: &str, env: &dyn Fn(&str) -> Option<String>, opts: CheckOpt
         if let Some(v) = env(env_name).filter(|v| !v.trim().is_empty()) {
             *slot = Some(v);
         }
+    }
+    if !global_limit_set && cfg.exposure == crate::config::Exposure::Internet {
+        cfg.mutation_limit_global = crate::auth::INTERNET_GLOBAL_MUTATION_LIMIT_PER_MINUTE;
     }
     cfg.validate_internet_static().map_err(|e| {
         vec![err(

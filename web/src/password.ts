@@ -1,7 +1,7 @@
 // Password policy checks (the rules the server enforces) and an advisory strength estimate.
 import type { PasswordPolicy } from "./api";
 
-export const DEFAULT_POLICY: PasswordPolicy = { min_length: 12, max_length: 256 };
+export const DEFAULT_POLICY: PasswordPolicy = { min_length: 15, max_length: 256 };
 
 /** The server counts bytes, not characters. */
 export const byteLength = (s: string): number => new TextEncoder().encode(s).length;

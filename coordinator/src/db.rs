@@ -179,6 +179,15 @@ pub(crate) fn busy(message: &str) -> rusqlite::Error {
 }
 
 /// True when an insert failed because a row with the same key already exists.
+/// What kind of storage error this is, for the log. SQLite's message text can name paths,
+/// columns or values, so only the result code is written.
+pub(crate) fn error_class(e: &rusqlite::Error) -> String {
+    match e.sqlite_error_code() {
+        Some(code) => format!("{code:?}"),
+        None => "not a SQLite result".to_string(),
+    }
+}
+
 pub(crate) fn is_duplicate_key(e: &rusqlite::Error) -> bool {
     matches!(
         e,
@@ -629,6 +638,9 @@ pub const MAX_ENROLLED_WORKERS: u64 = 256;
 pub struct Session {
     pub principal_id: String,
     pub csrf: String,
+    /// Until when the session may perform sensitive actions, and how it was last verified.
+    pub fresh_auth_until: i64,
+    pub fresh_auth_method: String,
     pub token_hash: String,
     pub remember: bool,
     pub expires_at: i64,
@@ -717,7 +729,7 @@ fn command_row(r: &rusqlite::Row) -> rusqlite::Result<CommandRow> {
 }
 
 /// Highest `PRAGMA user_version` this binary understands. Migrations are forward-only.
-pub const SCHEMA_VERSION: i64 = 19;
+pub const SCHEMA_VERSION: i64 = 20;
 
 /// Version 2: API token expiry, per-name generation high-water mark (survives worker revoke),
 /// salted hashes of addresses with a recent successful login, and a small key/value table.
@@ -799,6 +811,88 @@ const MIGRATE_V19_INDEX: &str =
 /// counts each id once.
 const MIGRATE_V18: &str = "CREATE TABLE IF NOT EXISTS worker_refused_missions(worker TEXT NOT NULL, mission_id TEXT NOT NULL, refused_at INTEGER NOT NULL, PRIMARY KEY(worker, mission_id)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS worker_refused_overflow(worker TEXT PRIMARY KEY, extra INTEGER NOT NULL, refused_at INTEGER NOT NULL) WITHOUT ROWID;";
 /// Most refused ids remembered per worker.
+/// Version 20 (with the audit hash chain): manageable, re-verifiable browser sessions, the
+/// authenticator app, and passkey records keyed by principal id instead of user name (a ceremony
+/// under way is dropped). Each part is applied when its table exists and the change is not there.
+fn migrate_sign_in(tx: &rusqlite::Transaction<'_>) -> R<()> {
+    let tables = |name: &str| -> R<bool> {
+        tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)", [name], |r| {
+            r.get(0)
+        })
+    };
+    if tables("sessions")? && !has_column(tx, "sessions", "session_id")? {
+        tx.execute_batch(
+            "ALTER TABLE sessions ADD COLUMN session_id TEXT;
+             ALTER TABLE sessions ADD COLUMN fresh_auth_until INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE sessions ADD COLUMN fresh_auth_method TEXT NOT NULL DEFAULT '';
+             UPDATE sessions SET session_id=lower(hex(randomblob(16)));
+             CREATE UNIQUE INDEX sessions_public_id ON sessions(session_id);",
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS totp_auth(principal_id TEXT PRIMARY KEY, secret TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)), last_step INTEGER NOT NULL DEFAULT -1);
+         CREATE TABLE IF NOT EXISTS recovery_codes(principal_id TEXT NOT NULL, code_hash TEXT NOT NULL, PRIMARY KEY(principal_id, code_hash));",
+    )?;
+    if tables("admin")? && tables("principals")? {
+        const ID: &str = "(SELECT id FROM principals WHERE role='admin' ORDER BY created_at,id LIMIT 1)";
+        const NAME: &str = "(SELECT username FROM admin WHERE id=1)";
+        if tables("webauthn_challenges")? {
+            tx.execute(&format!("DELETE FROM webauthn_challenges WHERE principal_id={NAME}"), [])?;
+        }
+        for table in ["passkeys", "auth_policy"] {
+            if tables(table)? {
+                tx.execute(&format!("UPDATE {table} SET principal_id={ID} WHERE principal_id={NAME}"), [])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> R<bool> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)", [table, column], |r| {
+        r.get(0)
+    })
+}
+
+/// The hash of one audit entry, over its predecessor's hash and every stored field.
+pub(crate) fn audit_entry_hash(prev: &str, ts: i64, actor: &str, action: &str, detail: &str, remote: &str, principal: &str) -> String {
+    let canonical = serde_json::to_string(&(prev, ts, actor, action, detail, remote, principal)).expect("audit fields serialize");
+    crate::auth::sha256_hex(&canonical)
+}
+
+/// Predecessor of the first entry.
+const AUDIT_GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// Add the hash chain columns and fill them for the rows that are already there.
+fn chain_audit(tx: &rusqlite::Transaction<'_>) -> R<()> {
+    tx.execute_batch("ALTER TABLE audit ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''; ALTER TABLE audit ADD COLUMN entry_hash TEXT NOT NULL DEFAULT '';")?;
+    let mut read = tx.prepare("SELECT id,ts,actor,action,detail,remote,principal_id FROM audit ORDER BY id")?;
+    let mut write = tx.prepare("UPDATE audit SET prev_hash=?,entry_hash=? WHERE id=?")?;
+    let mut rows = read.query([])?;
+    let mut previous = AUDIT_GENESIS.to_string();
+    while let Some(r) = rows.next()? {
+        let text = |i| r.get::<_, String>(i);
+        let hash = audit_entry_hash(&previous, r.get(1)?, &text(2)?, &text(3)?, &text(4)?, &text(5)?, &text(6)?);
+        write.execute(params![previous, hash, r.get::<_, i64>(0)?])?;
+        previous = hash;
+    }
+    Ok(())
+}
+
+/// Version 20, in one transaction: the audit log becomes a hash chain and [`migrate_sign_in`] runs.
+fn migrate_v20(conn: &mut Connection) -> R<()> {
+    let tx = conn.transaction()?;
+    let has_audit: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit')", [], |r| {
+        r.get(0)
+    })?;
+    if has_audit && !has_column(&tx, "audit", "entry_hash")? {
+        chain_audit(&tx)?;
+    }
+    migrate_sign_in(&tx)?;
+    tx.pragma_update(None, "user_version", 20)?;
+    tx.commit()
+}
+
 const MAX_REFUSED_TRACKED: i64 = 10_000;
 /// The finished summaries to drop first: the least recently touched. The index `missions_worker_touched` serves it.
 const EVICT_SELECT: &str = "SELECT mission_id FROM missions WHERE worker=?1 AND upper(COALESCE(json_extract(info,'$.status'),'')) NOT IN ('CREATED','RUNNING','PAUSED','STOPPING') ORDER BY touched_at ASC, mission_id ASC LIMIT ?2";
@@ -1039,6 +1133,9 @@ impl Db {
             let has_commands = !columns.is_empty();
             let index = if has_commands { MIGRATE_V19_INDEX } else { "" };
             conn.execute_batch(&format!("BEGIN; {alter} {index} PRAGMA user_version = 19; COMMIT;"))?;
+        }
+        if version < 20 {
+            migrate_v20(&mut conn)?;
         }
         let has_missions: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='missions')", [], |r| r.get(0))?;
         if has_missions {
@@ -1392,8 +1489,8 @@ impl Db {
         let now = crate::now();
         let (_, absolute) = session_policy(remember);
         self.c()?.execute(
-            "INSERT INTO sessions(token_hash, csrf, created_at, last_seen, expires_at, remember,principal_id) VALUES(?,?,?,?,?,?,?)",
-            params![token_hash, csrf, now, now, now + absolute, remember, principal_id],
+            "INSERT INTO sessions(token_hash, csrf, created_at, last_seen, expires_at, remember,principal_id,session_id) VALUES(?,?,?,?,?,?,?,?)",
+            params![token_hash, csrf, now, now, now + absolute, remember, principal_id, crate::totp::new_public_id()],
         )?;
         Ok(())
     }
@@ -1401,15 +1498,16 @@ impl Db {
         let now = crate::now();
         // The lookup reads from a read-only connection; the writer connection is used only for the
         // delete of an expired session and for the occasional last-seen update.
-        let row: Option<(String, i64, i64, bool, String)> = self
+        #[allow(clippy::type_complexity)]
+        let row: Option<(String, i64, i64, bool, String, i64, String)> = self
             .r()?
             .query_row(
-                "SELECT csrf, last_seen, expires_at, remember,principal_id FROM sessions WHERE token_hash=?",
+                "SELECT csrf, last_seen, expires_at, remember,principal_id,fresh_auth_until,fresh_auth_method FROM sessions WHERE token_hash=?",
                 params![token_hash],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0, r.get(4)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0, r.get(4)?, r.get(5)?, r.get(6)?)),
             )
             .optional()?;
-        let Some((csrf, last_seen, expires_at, remember, principal_id)) = row else {
+        let Some((csrf, last_seen, expires_at, remember, principal_id, fresh_auth_until, fresh_auth_method)) = row else {
             return Ok(None);
         };
         let (idle_secs, _) = session_policy(remember);
@@ -1427,6 +1525,8 @@ impl Db {
             remember,
             expires_at,
             idle_secs,
+            fresh_auth_until,
+            fresh_auth_method,
         }))
     }
     pub fn session_delete(&self, token_hash: &str) -> R<()> {
@@ -2506,7 +2606,7 @@ impl Db {
     /// transactional variants (`command_insert_audited`) so that the action fails with the audit.
     pub fn audit(&self, actor: &str, action: &str, detail: &str, remote: &str) {
         if let Err(e) = self.audit_checked(actor, action, detail, remote) {
-            eprintln!("bridge-coordinator: audit write failed for {action}: {e}");
+            eprintln!("bridge-coordinator: audit write failed for {action}: {}", error_class(&e));
         }
     }
 
@@ -2549,16 +2649,33 @@ impl Db {
         }
     }
 
-    fn audit_insert(conn: &Connection, actor: &str, action: &str, detail: &str, remote: &str) -> R<()> {
+    /// Append one entry. The caller holds an IMMEDIATE transaction, so that no other writer (this
+    /// process or a command line tool) can add an entry between reading the predecessor and writing.
+    pub(crate) fn audit_insert(conn: &Connection, actor: &str, action: &str, detail: &str, remote: &str) -> R<()> {
+        let principal: String = conn.query_row(
+            "SELECT COALESCE((SELECT id FROM principals WHERE username=?1),CASE WHEN ?1='admin' THEN 'admin' WHEN substr(?1,1,6)='token:' THEN (SELECT principal_id FROM api_tokens WHERE name=substr(?1,7)) END,'system')",
+            [actor],
+            |r| r.get(0),
+        )?;
+        let previous: Option<String> = conn
+            .query_row("SELECT entry_hash FROM audit ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
+            .optional()?;
+        let previous = previous.unwrap_or_else(|| AUDIT_GENESIS.to_string());
+        let ts = crate::now();
+        let hash = audit_entry_hash(&previous, ts, actor, action, detail, remote, &principal);
         conn.execute(
-            "INSERT INTO audit(ts, actor, action, detail, remote,principal_id) VALUES(?,?,?,?,?,COALESCE((SELECT id FROM principals WHERE username=?),CASE WHEN ?='admin' THEN 'admin' WHEN substr(?,1,6)='token:' THEN (SELECT principal_id FROM api_tokens WHERE name=substr(?,7)) ELSE 'system' END))",
-            params![crate::now(), actor, action, detail, remote, actor, actor, actor, actor],
+            "INSERT INTO audit(ts,actor,action,detail,remote,principal_id,prev_hash,entry_hash) VALUES(?,?,?,?,?,?,?,?)",
+            params![ts, actor, action, detail, remote, principal, previous, hash],
         )?;
         Ok(())
     }
 
     pub fn audit_checked(&self, actor: &str, action: &str, detail: &str, remote: &str) -> R<()> {
-        let result = self.c().and_then(|c| Self::audit_insert(&c, actor, action, detail, remote));
+        let result = self.c().and_then(|mut c| {
+            let tx = c.transaction()?;
+            Self::audit_insert(&tx, actor, action, detail, remote)?;
+            tx.commit()
+        });
         self.audit_outcome(&result);
         result
     }

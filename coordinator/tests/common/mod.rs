@@ -126,7 +126,24 @@ impl Env {
             .await;
         assert_eq!(st, 201, "{body}");
         api.login("admin", PASSWORD).await;
+        self.mark_fresh(&api);
         api
+    }
+    /// Mark the API's session as verified just now, as a passkey step-up would, without a request
+    /// that would show in the audit log or count against a budget.
+    pub fn mark_fresh(&self, api: &Api) {
+        let hash = bridge_coordinator::auth::sha256_hex(api.cookie.as_deref().expect("a signed-in session"));
+        let db = &self.srv.state.db;
+        let principal = db.admin_principal_id().unwrap().unwrap();
+        let csrf = api.csrf.as_deref().expect("csrf token");
+        assert!(db
+            .session_step_up_rotate(&principal, &hash, &hash, csrf, bridge_coordinator::now() + 600, "passkey")
+            .unwrap());
+    }
+    /// Make every session as old as one that signed in more than ten minutes ago.
+    pub fn make_stale(&self) {
+        let db = rusqlite::Connection::open(bridge_coordinator::db_path(&self.dir)).unwrap();
+        db.execute("UPDATE sessions SET fresh_auth_until=0, fresh_auth_method=''", []).unwrap();
     }
     // Test helper: callers inspect the handshake error, so it is returned unboxed.
     #[allow(clippy::result_large_err)]

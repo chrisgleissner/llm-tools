@@ -33,11 +33,17 @@ const RESEND_BATCH: i64 = 20;
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
 
 fn plain(status: StatusCode, text: &'static str) -> Response {
-    (
-        status,
-        axum::Json(json!({"error": {"code": if status == StatusCode::UNAUTHORIZED { "unauthorized" } else { "unavailable" }, "message": text}})),
-    )
-        .into_response()
+    let code = if status == StatusCode::UNAUTHORIZED { "unauthorized" } else { "unavailable" };
+    let mut body = json!({"error": {"code": code, "message": text}});
+    let correlation = status.is_server_error().then(|| crate::http::correlation_id(status, code));
+    if let Some(id) = &correlation {
+        body["correlation_id"] = json!(id);
+    }
+    let mut r = (status, axum::Json(body)).into_response();
+    if let Some(value) = correlation.and_then(|id| id.parse().ok()) {
+        r.headers_mut().insert(crate::http::CORRELATION_HEADER, value);
+    }
+    r
 }
 
 /// 503 when the database did not answer in time (a slow commit), 500 for any other storage error.
@@ -64,7 +70,7 @@ pub async fn connect(
     let authentication = match token_hash.as_deref().map(|hash| st.db.worker_by_connection_token(hash, crate::now())) {
         Some(Ok(Some(authenticated))) => authenticated,
         Some(Err(e)) => {
-            eprintln!("database error: {e}");
+            eprintln!("database error: {}", crate::db::error_class(&e));
             return db_failure(&e);
         }
         _ => return plain(StatusCode::UNAUTHORIZED, "invalid or revoked worker token"),
@@ -78,7 +84,7 @@ pub async fn connect(
             Ok(true) => {}
             Ok(false) => return plain(StatusCode::UNAUTHORIZED, "worker client certificate does not match token"),
             Err(e) => {
-                eprintln!("database error: {e}");
+                eprintln!("database error: {}", crate::db::error_class(&e));
                 return db_failure(&e);
             }
         }
@@ -241,7 +247,7 @@ async fn run(st: St, name: String, remote: String, pending: PendingGuard, pendin
             return;
         }
         Err(e) => {
-            eprintln!("database error: {e}");
+            eprintln!("database error: {}", crate::db::error_class(&e));
             let _ = socket.send(close_frame(1011, "internal error")).await;
             return;
         }
@@ -257,7 +263,7 @@ async fn run(st: St, name: String, remote: String, pending: PendingGuard, pendin
                 return;
             }
             Err(e) => {
-                eprintln!("database error: {e}");
+                eprintln!("database error: {}", crate::db::error_class(&e));
                 let _ = socket.send(close_frame(1011, "internal error")).await;
                 return;
             }
@@ -307,7 +313,7 @@ async fn run(st: St, name: String, remote: String, pending: PendingGuard, pendin
                 }
             }
             Err(e) => {
-                eprintln!("database error: {e}");
+                eprintln!("database error: {}", crate::db::error_class(&e));
                 alive = false
             }
         }
@@ -365,7 +371,7 @@ async fn run(st: St, name: String, remote: String, pending: PendingGuard, pendin
                     Ok(rows) => for row in rows {
                         if !deliver_row(&st, &mut socket, &worker_id, generation, &row).await { alive = false; break }
                     },
-                    Err(e) => eprintln!("database error: {e}"),
+                    Err(e) => eprintln!("database error: {}", crate::db::error_class(&e)),
                 }
             }
             _ = tick.tick() => {
@@ -407,7 +413,7 @@ fn notify_finished(st: &St, rows: rusqlite::Result<Vec<crate::db::CommandRow>>) 
                 st.hub.publish(json!({"type": "command", "command": row.to_notice()}));
             }
         }
-        Err(e) => eprintln!("database error: {e}"),
+        Err(e) => eprintln!("database error: {}", crate::db::error_class(&e)),
     }
 }
 
@@ -533,7 +539,7 @@ fn handle(st: &St, name: &str, worker_id: &str, generation: u64, m: Message) -> 
     if m.generation != generation {
         return reply("stale-generation", "message generation is not this connection's generation");
     }
-    let db = |e: rusqlite::Error| eprintln!("database error: {e}");
+    let db = |e: rusqlite::Error| eprintln!("database error: {}", crate::db::error_class(&e));
     match m.kind.as_str() {
         "ping" => Ok(vec![protocol::encode("pong", worker_id, generation, json!({}))]),
         "pong" => Ok(vec![]),

@@ -37,6 +37,7 @@ const USAGE: &str = "usage: bridge-coordinator <command> [--data-dir DIR]
   setup-token                   (new setup token; only while no administrator exists)
   serve [--web-dir DIR]
   worker add NAME [--client-cert-file FILE --client-key-file FILE] | worker rotate-token NAME | worker revoke NAME
+  admin reset-passkeys          (removes every passkey and signs out every browser)
   admin reset-password [--temporary] [--keep-api-tokens] [--username NAME]
                                 (on a terminal: asks for the new password twice, without echo;
                                  otherwise reads it from stdin. --temporary generates a one-time
@@ -454,6 +455,19 @@ async fn run(args: Args) -> Result<(), String> {
             drop(db);
             admin_reset::restore_ownership(&dir);
             print!("{}", report?.text(args.keep_api_tokens));
+            Ok(())
+        }
+        ["admin", "reset-passkeys"] => {
+            let db = open_db(&dir)?;
+            if db.admin_get().map_err(|e| e.to_string())?.is_none() {
+                return Err("no administrator exists yet; use the setup token".into());
+            }
+            let removed = db.admin_reset_passkeys().map_err(|e| e.to_string())?;
+            drop(db);
+            admin_reset::restore_ownership(&dir);
+            println!("{removed} passkey(s) removed and every browser signed out. Sign in with the password and register a new passkey.");
+            println!("Under exposure = \"internet\" the server needs a passkey to start: set exposure = \"lan\", restart, sign in,");
+            println!("register the passkey, restore exposure = \"internet\" and restart.");
             Ok(())
         }
         ["cert", "renew"] => certs::renew(&dir, &sans),

@@ -136,12 +136,13 @@ fn response_schema(path: &str, method: &str) -> Value {
     if path == "/api/v1/auth/state" && method == "GET" {
         return json!({
             "type":"object",
-            "required":["setup_required","authenticated","passkey_sign_in_available","passkey_canonical_origin"],
+            "required":["setup_required","authenticated","passkey_sign_in_available","passkey_canonical_origin","totp_enabled"],
             "properties":{
                 "setup_required":{"type":"boolean"},
                 "authenticated":{"type":"boolean"},
                 "passkey_sign_in_available":{"type":"boolean"},
                 "passkey_canonical_origin":{"type":["string","null"],"format":"uri"},
+                "totp_enabled":{"type":"boolean"},
                 "session":{"type":"object","required":["remember","expires_at","idle_timeout_secs"],"properties":{
                     "remember":{"type":"boolean"},
                     "expires_at":{"type":"integer"},
@@ -175,7 +176,7 @@ fn response_schema(path: &str, method: &str) -> Value {
     if path.ends_with("/registration/start") && method == "POST" {
         return json!({"type":"object","required":["challenge_id","options"],"properties":{"challenge_id":{"type":"string","minLength":64,"maxLength":64},"options":{"type":"object"}},"additionalProperties":false});
     }
-    if path.ends_with("/assertion/start") && method == "POST" {
+    if (path.ends_with("/assertion/start") || path.ends_with("/step-up/start")) && method == "POST" {
         return json!({"type":"object","required":["challenge_id","options"],"properties":{"challenge_id":{"type":"string","minLength":64,"maxLength":64},"options":{"type":"object"}},"additionalProperties":false});
     }
     if path == "/api/v1/missions" && method == "GET" {
@@ -330,13 +331,44 @@ fn operation(path: &str, method: &str, access: Access, scope: &str) -> Value {
                 "properties":{
                     "username":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[A-Za-z0-9._@-]+$"},
                     "password":{"type":"string","minLength":12,"maxLength":256},
-                    "remember":{"type":"boolean"}
+                    "remember":{"type":"boolean"},
+                    "totp_code":{"type":"string","maxLength":16,"description":"Authenticator code; not together with recovery_code."},
+                    "recovery_code":{"type":"string","maxLength":64,"description":"A one-time recovery code."}
                 }
             }}}
         });
         op["requestBody"]["content"]["application/json"]["example"] = json!({
             "username":"operator","password":"replace-with-your-password","remember":false
         });
+    }
+    if let Some((required, properties)) = match (path, method) {
+        ("/api/v1/auth/step-up", "POST") => Some((
+            json!(["password"]),
+            json!({"password":{"type":"string","maxLength":256},"totp_code":{"type":"string","maxLength":16},"recovery_code":{"type":"string","maxLength":64}}),
+        )),
+        ("/api/v1/auth/totp/enroll", "POST") => Some((json!(["current_password"]), json!({"current_password":{"type":"string","maxLength":256}}))),
+        ("/api/v1/auth/totp/confirm", "POST") => Some((json!(["code"]), json!({"code":{"type":"string","maxLength":16}}))),
+        ("/api/v1/auth/passkeys/step-up/start", "POST") => Some((json!([]), json!({}))),
+        ("/api/v1/auth/passkeys/step-up/finish", "POST") => Some((
+            json!(["challenge_id", "credential"]),
+            json!({"challenge_id":{"type":"string","minLength":64,"maxLength":64},"credential":{"type":"object"}}),
+        )),
+        ("/api/v1/auth/passkeys/{id}", "PATCH") => Some((json!(["name"]), json!({"name":{"type":"string","minLength":1,"maxLength":64}}))),
+        ("/api/v1/auth/totp/disable", "POST") => Some((
+            json!(["current_password", "code"]),
+            json!({"current_password":{"type":"string","maxLength":256},"code":{"type":"string","maxLength":16}}),
+        )),
+        _ => None,
+    } {
+        op["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{
+            "type":"object","additionalProperties":false,"required":required,"properties":properties
+        }}}});
+    }
+    if path == "/api/v1/audit" {
+        op["parameters"] = json!([
+            {"name":"limit","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":500,"default":100}},
+            {"name":"cursor","in":"query","required":false,"schema":{"type":"string","maxLength":2048,"description":"next_cursor of the previous page."}}
+        ]);
     }
     if path.ends_with("/registration/start") && method == "POST" {
         op["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","required":["name"],"additionalProperties":false,"properties":{"name":{"type":"string","minLength":1,"maxLength":64}}}}}});
@@ -359,7 +391,7 @@ fn operation(path: &str, method: &str, access: Access, scope: &str) -> Value {
                 "required":["current","new"],
                 "properties":{
                     "current":{"type":"string","minLength":12,"maxLength":256},
-                    "new":{"type":"string","minLength":12,"maxLength":256},
+                    "new":{"type":"string","minLength":15,"maxLength":256},
                     "keep_api_tokens":{"type":"boolean"}
                 }
             }}}
@@ -375,7 +407,7 @@ fn operation(path: &str, method: &str, access: Access, scope: &str) -> Value {
                 "properties":{
                     "setup_token":{"type":"string","minLength":1,"maxLength":256},
                     "username":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[A-Za-z0-9._@-]+$"},
-                    "password":{"type":"string","minLength":12,"maxLength":256}
+                    "password":{"type":"string","minLength":15,"maxLength":256}
                 }
             }}}
         });
@@ -823,7 +855,8 @@ mod tests {
         assert_eq!(schema["required"], json!(["username", "password"]));
         assert_eq!(schema["properties"]["username"]["type"], "string");
         assert_eq!(schema["properties"]["password"]["type"], "string");
-        assert_eq!(schema["properties"]["password"]["minLength"], crate::auth::MIN_PASSWORD_LEN);
+        // Signing in accepts passwords that were set under the earlier minimum of 12.
+        assert_eq!(schema["properties"]["password"]["minLength"], 12);
         assert_eq!(schema["properties"]["remember"]["type"], "boolean");
     }
 
@@ -893,7 +926,7 @@ mod tests {
         assert_eq!(schema["required"], json!(["setup_token", "username", "password"]));
         assert_eq!(schema["properties"]["setup_token"]["type"], "string");
         assert_eq!(schema["properties"]["username"]["type"], "string");
-        assert_eq!(schema["properties"]["password"]["minLength"], 12);
+        assert_eq!(schema["properties"]["password"]["minLength"], crate::auth::MIN_PASSWORD_LEN);
         assert_eq!(schema["additionalProperties"], false);
     }
 

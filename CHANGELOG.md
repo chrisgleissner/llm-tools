@@ -51,7 +51,7 @@ Scripts: exit statuses and `--json` error objects now follow the [command-line c
 
 ### Security
 
-- The llm-tools cache and Bridge state files are private to the user, and the `llm-usage` service unit is hardened.
+- The llm-tools cache and Bridge state files are private to the user, and the `llm-usage` service unit is hardened. The coordinator gains an authenticator app, passkey management, a renewed sign-in before sensitive actions, a session list and a hash-chained audit log; streams and terminals close when their session or token ends. New passwords need 15 characters. **API tokens can no longer create or revoke tokens or workers, or change the password**: use a browser session (creating a token there needs a passkey) or `bridge-coordinator token create|revoke` and `worker add|revoke` on the host.
 
 ## [1.4.0] - 2026-11-05
 
