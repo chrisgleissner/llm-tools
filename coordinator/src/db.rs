@@ -178,6 +178,17 @@ pub(crate) fn busy(message: &str) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), Some(message.to_string()))
 }
 
+/// True when an insert failed because a row with the same key already exists.
+pub(crate) fn is_duplicate_key(e: &rusqlite::Error) -> bool {
+    matches!(
+        e,
+        rusqlite::Error::SqliteFailure(f, _) if matches!(
+            f.extended_code.get(),
+            rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY | rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+        )
+    )
+}
+
 /// True for the busy and locked errors of SQLite and of [`busy`].
 pub fn is_busy(e: &rusqlite::Error) -> bool {
     matches!(
@@ -469,6 +480,9 @@ pub struct CommandRow {
     pub result: Option<Value>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The principal that submitted the command. NULL for rows from before schema 19: only the admin scope reads
+    /// those, and only as the projection (`command_view`).
+    pub creator: Option<String>,
 }
 
 impl CommandRow {
@@ -486,7 +500,8 @@ impl CommandRow {
     pub fn to_notice(&self) -> Value {
         let outcome = self.result.as_ref().and_then(|r| r.get("outcome")).cloned().unwrap_or(Value::Null);
         json!({"request_id": self.request_id, "target": self.worker, "operation": self.operation, "mutating": self.mutating,
-               "state": self.state, "outcome": outcome, "created_at": self.created_at, "updated_at": self.updated_at})
+               "state": self.state, "outcome": outcome, "created_at": self.created_at, "updated_at": self.updated_at,
+               "creator": self.creator})
     }
 }
 
@@ -684,7 +699,7 @@ fn worker_row(r: &rusqlite::Row) -> rusqlite::Result<WorkerRow> {
     })
 }
 
-const CCOLS: &str = "request_id, worker, operation, mutating, request, state, result, created_at, updated_at";
+const CCOLS: &str = "request_id, worker, operation, mutating, request, state, result, created_at, updated_at, creator";
 
 fn command_row(r: &rusqlite::Row) -> rusqlite::Result<CommandRow> {
     Ok(CommandRow {
@@ -697,11 +712,12 @@ fn command_row(r: &rusqlite::Row) -> rusqlite::Result<CommandRow> {
         result: json_col(r.get(6)?),
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
+        creator: r.get(9)?,
     })
 }
 
 /// Highest `PRAGMA user_version` this binary understands. Migrations are forward-only.
-pub const SCHEMA_VERSION: i64 = 18;
+pub const SCHEMA_VERSION: i64 = 19;
 
 /// Version 2: API token expiry, per-name generation high-water mark (survives worker revoke),
 /// salted hashes of addresses with a recent successful login, and a small key/value table.
@@ -771,6 +787,11 @@ const MIGRATE_V16: &str = "CREATE TABLE known_login_devices(principal_id TEXT NO
 /// Version 17: durable principal ownership for security records and reserved sender-binding
 /// columns for future DPoP/mTLS constrained API tokens.
 const MIGRATE_V17_BASE: &str = "CREATE TABLE principals(id TEXT PRIMARY KEY, username TEXT UNIQUE, role TEXT NOT NULL, created_at INTEGER NOT NULL); INSERT OR IGNORE INTO principals(id,username,role,created_at) VALUES('system',NULL,'system',0); INSERT OR IGNORE INTO principals(id,username,role,created_at) VALUES('admin',NULL,'admin',0);";
+/// Version 19: the creator and the client-supplied idempotency key of each command. A key is unique per creator,
+/// so another principal can neither collide with it nor learn that it exists.
+const MIGRATE_V19_INDEX: &str =
+    "CREATE UNIQUE INDEX IF NOT EXISTS commands_creator_key ON commands(creator, idempotency_key) WHERE idempotency_key IS NOT NULL;";
+
 /// Version 18: `missions.touched_at` is the coordinator's own ordering of mission rows (set when a row is inserted
 /// or its summary changes; replayed old rows get values below the worker's minimum), used to drop the oldest
 /// finished summaries over the per-worker cap. Existing rows are numbered in `updated_at` order. The index serves
@@ -1000,6 +1021,24 @@ impl Db {
                  FROM missions) AS r WHERE missions.worker = r.w AND missions.mission_id = r.m;"
             };
             conn.execute_batch(&format!("BEGIN; {alter} {MIGRATE_V18} {backfill} PRAGMA user_version = 18; COMMIT;"))?;
+        }
+        if version < 19 {
+            let columns: Vec<String> = {
+                let mut stmt = conn.prepare("PRAGMA table_info(commands)")?;
+                let names = stmt.query_map([], |row| row.get::<_, String>(1))?.collect::<Result<Vec<_>, _>>()?;
+                names
+            };
+            let mut alter = String::new();
+            if !columns.is_empty() && !columns.iter().any(|name| name == "creator") {
+                alter.push_str("ALTER TABLE commands ADD COLUMN creator TEXT;");
+            }
+            if !columns.is_empty() && !columns.iter().any(|name| name == "idempotency_key") {
+                alter.push_str("ALTER TABLE commands ADD COLUMN idempotency_key TEXT;");
+            }
+            // A database that has no commands table (a minimal fixture, or one still being built) has nothing to alter.
+            let has_commands = !columns.is_empty();
+            let index = if has_commands { MIGRATE_V19_INDEX } else { "" };
+            conn.execute_batch(&format!("BEGIN; {alter} {index} PRAGMA user_version = 19; COMMIT;"))?;
         }
         let has_missions: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='missions')", [], |r| r.get(0))?;
         if has_missions {
@@ -2181,6 +2220,25 @@ impl Db {
             .optional()
     }
 
+    /// The command, only for a principal allowed to see it: `admin` reads every row, anyone else only the rows
+    /// they created. A row from before schema 19 has no creator and is readable by admin only.
+    pub fn command_get_visible(&self, id: &str, principal_id: &str, admin: bool) -> R<Option<CommandRow>> {
+        Ok(self
+            .command_get(id)?
+            .filter(|row| admin || row.creator.as_deref() == Some(principal_id)))
+    }
+
+    /// The command this creator submitted with this idempotency key, if any.
+    pub fn command_get_by_key(&self, creator: &str, key: &str) -> R<Option<CommandRow>> {
+        self.r_after_writes()?
+            .query_row(
+                &format!("SELECT {CCOLS} FROM commands WHERE creator=? AND idempotency_key=?"),
+                params![creator, key],
+                command_row,
+            )
+            .optional()
+    }
+
     /// The most recently finished command of `operation` for `worker`, if its result body is still kept.
     pub fn latest_done_command(&self, worker: &str, operation: &str) -> R<Option<CommandRow>> {
         self.r_after_writes()?
@@ -2203,7 +2261,7 @@ impl Db {
             .optional()
     }
 
-    /// The placement answer given to a create request with this idempotency key.
+    /// The placement answer given to a create request. The key is `<creator>:<idempotency key>`.
     pub fn placement_get(&self, request_id: &str) -> R<Option<Value>> {
         let text: Option<String> = self
             .r_after_writes()?
@@ -2234,6 +2292,23 @@ impl Db {
         request: &Value,
         audit: Option<(&str, &str, &str, &str)>,
     ) -> R<InsertOutcome> {
+        self.command_insert_for(worker, operation, mutating, request, audit, None, None)
+    }
+
+    /// [`Db::command_insert_audited`] that records the `creator` and an optional client `idempotency_key`. A key is
+    /// unique per creator: the same creator repeating it with the same request gets the original row back, with a
+    /// different request a conflict; another creator's identical key is a different command.
+    #[allow(clippy::too_many_arguments)]
+    pub fn command_insert_for(
+        &self,
+        worker: &str,
+        operation: &str,
+        mutating: bool,
+        request: &Value,
+        audit: Option<(&str, &str, &str, &str)>,
+        creator: Option<&str>,
+        idempotency_key: Option<&str>,
+    ) -> R<InsertOutcome> {
         let id = request.get("request_id").and_then(Value::as_str).unwrap_or_default().to_string();
         let request_json = request.to_string();
         if request_json.len() > MAX_COMMAND_REQUEST_BYTES {
@@ -2241,6 +2316,29 @@ impl Db {
         }
         let mut c = self.c()?;
         let tx = c.transaction()?;
+        if let (Some(creator), Some(key)) = (creator, idempotency_key) {
+            let by_key: Option<CommandRow> = tx
+                .query_row(
+                    &format!("SELECT {CCOLS} FROM commands WHERE creator=? AND idempotency_key=?"),
+                    params![creator, key],
+                    command_row,
+                )
+                .optional()?;
+            if let Some(row) = by_key {
+                let strip = |value: &Value| {
+                    let mut value = value.clone();
+                    if let Some(object) = value.as_object_mut() {
+                        object.remove("request_id");
+                    }
+                    value
+                };
+                return Ok(if row.worker == worker && row.operation == operation && strip(&row.request) == strip(request) {
+                    InsertOutcome::Existing(row)
+                } else {
+                    InsertOutcome::Conflict
+                });
+            }
+        }
         let existing: Option<CommandRow> = tx
             .query_row(&format!("SELECT {CCOLS} FROM commands WHERE request_id=?"), params![id], command_row)
             .optional()?;
@@ -2269,8 +2367,8 @@ impl Db {
         }
         let now = crate::now();
         tx.execute(
-            "INSERT INTO commands(request_id, worker, operation, mutating, request, state, created_at, updated_at) VALUES(?,?,?,?,?,'pending',?,?)",
-            params![id, worker, operation, mutating as i64, request_json, now, now],
+            "INSERT INTO commands(request_id, worker, operation, mutating, request, state, created_at, updated_at, creator, idempotency_key) VALUES(?,?,?,?,?,'pending',?,?,?,?)",
+            params![id, worker, operation, mutating as i64, request_json, now, now, creator, idempotency_key],
         )?;
         let row = tx.query_row(&format!("SELECT {CCOLS} FROM commands WHERE request_id=?"), params![id], command_row)?;
         if let Some((actor, action, detail, remote)) = audit {
@@ -2549,7 +2647,8 @@ impl Db {
         loop {
             let n = self.c()?.execute(
                 "DELETE FROM meta WHERE key IN (SELECT key FROM meta WHERE key LIKE 'placement:%' \
-                 AND substr(key, 11) NOT IN (SELECT request_id FROM commands) LIMIT ?1)",
+                 AND substr(key, 11) NOT IN (SELECT creator || ':' || idempotency_key FROM commands \
+                 WHERE creator IS NOT NULL AND idempotency_key IS NOT NULL) LIMIT ?1)",
                 params![MAINTENANCE_BATCH],
             )?;
             if (n as i64) < MAINTENANCE_BATCH {
@@ -2840,6 +2939,38 @@ mod batch_write_cost {
         f.batch(10, 100, None);
         f.batch(10, 100, None);
         assert_eq!(f.stored().len(), 20, "a new worker of the same name starts from an empty count");
+    }
+}
+
+#[cfg(test)]
+mod duplicate_key_tests {
+    use super::*;
+
+    #[test]
+    fn a_second_passkey_with_the_same_id_is_a_duplicate_key() {
+        let dir = std::env::temp_dir().join(format!("bridge-duplicate-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("test.sqlite3")).unwrap();
+        let row = PasskeyCredentialRow {
+            credential_id: "c1".into(),
+            principal_id: "u".into(),
+            credential: "{}".into(),
+            user_name: "Passkey".into(),
+            created_at: 1,
+            last_used: None,
+            aaguid: None,
+            transports: "[]".into(),
+            backup_eligible: false,
+            backed_up: false,
+            sign_count: 0,
+        };
+        assert!(db.passkey_put_at_origin(&row, "https://a.example").unwrap());
+        let error = db.passkey_put_at_origin(&row, "https://a.example").unwrap_err();
+        assert!(is_duplicate_key(&error), "{error:?}");
+        assert!(!is_duplicate_key(&busy("locked")));
+        // Windows refuses to delete an open database file.
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

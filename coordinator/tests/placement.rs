@@ -375,11 +375,15 @@ async fn stored_placements_are_pruned_with_the_command_they_belong_to() {
     assert_eq!(gone["placement"]["worker"], "beta");
     let db = &f.env.srv.state.db;
     db.maintenance().unwrap();
-    assert!(db.placement_get("keep-1").unwrap().is_some() && db.placement_get("gone-1").unwrap().is_some());
+    // The placement is stored under the creating principal's id and the idempotency key.
+    let creator = db.command_get(kept["request_id"].as_str().unwrap()).unwrap().unwrap().creator.unwrap();
+    let keep_key = format!("{creator}:keep-1");
+    let gone_key = format!("{creator}:gone-1");
+    assert!(db.placement_get(&keep_key).unwrap().is_some() && db.placement_get(&gone_key).unwrap().is_some());
     // Removing a worker deletes its commands, as retention does for an old or surplus finished command.
     assert!(db.worker_revoke("beta").unwrap());
     db.maintenance().unwrap();
-    assert!(db.placement_get("keep-1").unwrap().is_some(), "the placement of a retained command stays");
-    assert!(db.placement_get("gone-1").unwrap().is_none(), "the placement of a removed command is pruned");
+    assert!(db.placement_get(&keep_key).unwrap().is_some(), "the placement of a retained command stays");
+    assert!(db.placement_get(&gone_key).unwrap().is_none(), "the placement of a removed command is pruned");
     f.env.stop().await;
 }

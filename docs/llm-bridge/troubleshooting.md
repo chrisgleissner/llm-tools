@@ -350,6 +350,10 @@ exception type only; details stay in the local logs.
 Repeat the command once. If it fails again, run `llm-bridge doctor --bundle`
 and report the bundle.
 
+### request-id-conflict
+
+A request id was used again for a different request, usually because an idempotency key was reused with changed values. Nothing was changed. Send the original request with that key, or choose a new key.
+
 ### rejected
 
 A command was accepted for processing but its effect was refused when it was
