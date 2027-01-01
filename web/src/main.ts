@@ -43,7 +43,7 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   go(a.pathname + a.search);
 });
-window.addEventListener("popstate", () => void route());
+addEventListener("popstate", () => void route());
 installShortcuts((p) => authed && go(p));
 
 function toLogin(n: { kind: NoticeKind; text: string } | null): void {

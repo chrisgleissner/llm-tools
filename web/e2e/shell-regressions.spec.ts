@@ -17,10 +17,9 @@ async function override(page: Page, operation: string, reply: (route: Route) => 
 test("the capacity chips go away when usage becomes unavailable", async ({ page }) => {
   await mockApp(page, { ...IN, fakeClock: true });
   let unavailable = false;
-  await override(page, "usage.snapshot", async (route) => {
-    if (!unavailable) return false;
+  await page.route("**/api/v1/workers/*/usage?*", async (route) => {
+    if (!unavailable) return route.fallback();
     await route.fulfill({ json: { request_id: "x", target: "alpha", operation: "usage.snapshot", state: "done", result: { outcome: "ok", result: { available: false, observed_at: null, source: "none", providers: [] }, error: null } } });
-    return true;
   });
   await page.goto("/");
   await page.clock.runFor(2000);

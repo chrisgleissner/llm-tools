@@ -245,12 +245,12 @@ async function openPaletteLazy(): Promise<void> {
 const TYPING_FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=range]),textarea";
 let leaveTyping = 0;
 export function syncTyping(now = false): void {
-  window.clearTimeout(leaveTyping);
+  clearTimeout(leaveTyping);
   const typing = (): boolean => !!document.activeElement?.matches(TYPING_FIELD) && !document.activeElement.closest(".xterm");
   const set = (): void => void document.body.toggleAttribute("data-typing", typing());
   // A tap on a button blurs the field first: keep the layout until the click has landed. A new page (now) has no click in flight.
   if (now || typing()) set();
-  else leaveTyping = window.setTimeout(set, 300);
+  else leaveTyping = setTimeout(set, 300);
 }
 
 export function installShortcuts(go: (path: string) => void): void {
@@ -346,11 +346,11 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   let hideTimer = 0;
   let ageTimer = 0;
   const paintAge = (): void => {
-    window.clearTimeout(ageTimer);
+    clearTimeout(ageTimer);
     const wait = store.lastSync ? AGE_AFTER_MS - (Date.now() - store.lastSync) : 0;
     bannerAge.textContent = store.lastSync && wait <= 0 ? `(${ago(store.lastSync)})` : "";
     main.setAttribute("data-asof", store.lastSync ? new Date(store.lastSync).toISOString() : "");
-    ageTimer = window.setTimeout(paintAge, wait > 0 ? wait : 15000);
+    ageTimer = setTimeout(paintAge, wait > 0 ? wait : 15000);
   };
   const paintConn = (): void => {
     conn.dataset["s"] = shown;
@@ -358,7 +358,7 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
     connText.className = shown === "live" || shown === "connecting" ? "conn-text sr-only" : "conn-text";
     main.dataset["conn"] = shown;
     const down = shown === "reconnecting" || shown === "offline";
-    window.clearTimeout(ageTimer);
+    clearTimeout(ageTimer);
     if (!down) return banner.replaceChildren();
     const at = store.lastSync ? absTime(new Date(store.lastSync)).slice(11) : "";
     bannerText.textContent = `${shown === "offline" ? "Disconnected" : "Reconnecting"}. ${at ? `Showing data as of ${at}` : "No data yet"} `;
@@ -367,18 +367,18 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   };
   const onConn = (): void => {
     if (store.conn === "live") {
-      window.clearTimeout(showTimer);
+      clearTimeout(showTimer);
       showTimer = 0;
       if (shown === "live" || hideTimer) return;
       if (shown === "connecting") return void ((shown = "live"), paintConn());
-      hideTimer = window.setTimeout(() => {
+      hideTimer = setTimeout(() => {
         hideTimer = 0;
         shown = "live";
         paintConn();
       }, HIDE_AFTER_MS);
       return;
     }
-    window.clearTimeout(hideTimer);
+    clearTimeout(hideTimer);
     hideTimer = 0;
     const next: Shown = store.conn;
     if (shown === next) return;
@@ -387,7 +387,7 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
       return paintConn();
     }
     if (showTimer) return;
-    showTimer = window.setTimeout(() => {
+    showTimer = setTimeout(() => {
       showTimer = 0;
       shown = store.conn === "live" ? "live" : store.conn;
       paintConn();
@@ -460,8 +460,8 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   // Missions whose attention the list does not carry (an older worker) are read here, so every page has the same count, not only the Inbox.
   let readTimer = 0;
   const readGaps = (): void => {
-    window.clearTimeout(readTimer);
-    readTimer = window.setTimeout(() => {
+    clearTimeout(readTimer);
+    readTimer = setTimeout(() => {
       const gaps = attentionGaps(store.missions).slice(0, 12).filter((e) => !hasStatus(e));
       if (gaps.length) void loadStatuses(gaps);
     }, 200);
@@ -472,7 +472,7 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
     readGaps();
   });
   const unDetails = onDetails(paintAttention);
-  const asOf = window.setInterval(paintAge, 15000);
+  const asOf = setInterval(paintAge, 15000);
   paintConn();
   paintAttention();
   live = { hooks, asks: () => void askNotify() };
@@ -514,12 +514,12 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
       stopSecurity();
       unsubscribe();
       unDetails();
-      window.clearTimeout(readTimer);
+      clearTimeout(readTimer);
       caps.dispose();
       mo?.disconnect();
-      for (const t of [showTimer, hideTimer]) window.clearTimeout(t);
-      window.clearTimeout(ageTimer);
-      window.clearInterval(asOf);
+      for (const t of [showTimer, hideTimer]) clearTimeout(t);
+      clearTimeout(ageTimer);
+      clearInterval(asOf);
       document.title = document.title.replace(prefix, "");
       if (iconLink) iconLink.href = faviconHref(false);
       live = null;

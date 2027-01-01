@@ -40,7 +40,7 @@ uxr({ t: "T49", uxr: ["UXR-053"], needs: [...NEEDS] }, "UXR-053: the capacity ch
   const app = await openApp(page, DENSE, "/");
   await expect(page.locator("#capacity .cap-chip")).toHaveCount(2);
   const paints = async (): Promise<number> => Number(await page.locator("#capacity").getAttribute("data-paints"));
-  const reads = (): number => app.requests().filter((r) => r.operation === "usage.snapshot").length;
+  const reads = (): number => app.requests().filter((r) => /^\/workers\/[^/]+\/usage$/.test(r.path)).length;
   expect(await paints(), "the first read of the data and the width draw the chips once (twice at most)").toBeLessThanOrEqual(2);
   const before = { paints: await paints(), reads: reads() };
   const cdp = await page.context().newCDPSession(page);

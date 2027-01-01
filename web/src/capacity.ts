@@ -101,15 +101,15 @@ export function capacityChips(): { el: HTMLElement; dispose: () => void } {
       chips = [];
       schedule();
       // The read goes to a worker and takes a round trip: it starts after the page has been painted, not before (LCP, T37).
-      window.clearTimeout(first_read);
-      if (first) first_read = window.setTimeout(() => void load(), 400);
+      clearTimeout(first_read);
+      if (first) first_read = setTimeout(() => void load(), 400);
     }
   };
   const tick = (): void => {
     if (document.visibilityState === "visible" && store.conn === "live") void load();
   };
   const unsubscribe = subscribe(sync);
-  timer = window.setInterval(tick, REFRESH_MS);
+  timer = setInterval(tick, REFRESH_MS);
   document.addEventListener("visibilitychange", tick);
   const watch = new ResizeObserver(([entry]) => {
     width = entry?.contentRect.width ?? 0;
@@ -121,9 +121,9 @@ export function capacityChips(): { el: HTMLElement; dispose: () => void } {
     el,
     dispose: () => {
       disposed = true;
-      window.clearTimeout(first_read);
+      clearTimeout(first_read);
       unsubscribe();
-      window.clearInterval(timer);
+      clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
       watch.disconnect();
       cancelAnimationFrame(frame);
