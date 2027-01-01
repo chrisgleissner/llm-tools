@@ -15,7 +15,9 @@ An accepted record is not rewritten (0019). A record also lists the places that 
 In an accepted record a change may do only this:
 
 - add a gap under "Not met yet:", or remove one that is closed, with evidence in the change;
-- correct the name of a test or a link after a move;
+- under "How it is checked", name a test or check that was added, renamed or removed, with what it covers;
+- correct a link after a move;
+- set the status to `Superseded by NNNN` when the maintainer has accepted the new record;
 - add the `Covers` line of an element that the record already names on a `Planned` line, in the change that builds the element.
 
 Everything else stays, in particular the Context and Decision sections, the rules of 0018 about the interface check, and the checksum of its baseline. A decision does not belong under "Not met yet:". A listed gap permits no new violation of the record.

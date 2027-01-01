@@ -26,7 +26,7 @@ A person with a coordinator token could otherwise change missions, type into ter
 
 Not met yet:
 
-- `llm-scheduler` and `ralph-robin` answer a recognised folder-trust question of a provider by default. `--no-auto-confirm` turns this off. A Bridge mission already does it only with `--trust-folder`. ([#148](https://github.com/chrisgleissner/llm-tools/issues/148))
+- `llm-scheduler` and `ralph-robin` answer a recognised folder-trust question of a provider by default. `--no-auto-confirm` turns this off. The terminal capture of a Copilot usage read (`capture_copilot_screen` in `common.py`) also answers it, without a switch. A Bridge mission already does it only with `--trust-folder`. ([#148](https://github.com/chrisgleissner/llm-tools/issues/148))
 - `commit_task` commits to the branch that is checked out in the worktree. It does not check that this is the mission's own branch. ([#162](https://github.com/chrisgleissner/llm-tools/issues/162))
 - A remote client that may create missions can set `trust_folder`. No separate worker flag covers this. ([#163](https://github.com/chrisgleissner/llm-tools/issues/163))
 
