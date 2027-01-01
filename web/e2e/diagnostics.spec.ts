@@ -6,7 +6,7 @@ import { mockApp } from "./mock";
 import { IN } from "./screens/types";
 import { ageWords, backupRows, checkRows, valueText } from "../src/views/diagnostics";
 
-const OLD = { version: "0.9.2", protocol_version: 1, uptime_seconds: 93784, rss_kib: 38400, db_bytes: 466944, sqlite_version: "3.46.0", connected_workers: 2, command_queue_depths: { beta: { pending: 1 } } };
+const OLD = { version: "0.9.2", protocol_version: 1, uptime_seconds: 93784, rss_kib: 38400, db_bytes: 466944, sqlite_version: "3.46.0", connected_workers: ["alpha", "gamma"], command_queue_depths: { beta: { pending: 1 } } };
 const NEW = {
   ...OLD,
   status: "fail",
@@ -87,4 +87,31 @@ test("old-shape response renders the previous view without errors", async ({ pag
   await expect(page.locator("#diag-checks")).toHaveCount(0);
   await expect(page.locator("section[aria-labelledby=dg-backup]")).toHaveCount(0);
   expect(problems).toEqual([]);
+});
+
+test("the answer line and the Connected workers value name the connected workers", async ({ page }) => {
+  await open(page, OLD);
+  await expect(page.locator(".answers")).toContainText("with 2 workers connected");
+  await expect(page.getByRole("definition").filter({ hasText: "alpha, gamma" })).toBeVisible();
+  await open(page, { ...OLD, connected_workers: [] });
+  await expect(page.locator(".answers")).toContainText("with 0 workers connected");
+  await expect(page.locator("dt", { hasText: "Connected workers" }).locator("+ dd")).toHaveText("None");
+});
+
+for (const [status, word] of [["fail", "Failing"], ["warn", "Warning"]] as const)
+  test(`an Overall state of ${word} with no queued command names the checks that need attention`, async ({ page }) => {
+    await open(page, { ...NEW, status, command_queue_depths: {}, checks: { disk_free: { value: 1, status, fix: "Free space." }, uptime: { value: 5, status: "ok", fix: null } } });
+    const answers = page.locator(".answers");
+    await expect(answers).toContainText(`${word}: disk_free.`);
+    await expect(answers).toContainText("Each one has its fix under Checks.");
+    await expect(answers).not.toContainText("Nothing");
+    await expect(answers).not.toContainText("uptime.");
+  });
+
+test("the recorded coordinator shape fits the page without sideways scrolling", async ({ page }) => {
+  await mockApp(page, IN);
+  await page.goto("/diagnostics");
+  await expect(page.locator("#diag-checks li")).toHaveCount(14);
+  await expect(page.locator(".answers")).toContainText("Warning: connected_workers.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 });

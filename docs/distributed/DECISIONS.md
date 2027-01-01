@@ -964,6 +964,7 @@ Second review follow-up. Replayed summaries (`replay: true` on the deferred `eve
 Decided by the lead under the maintainer's delegation of 2026-12-31.
 
 - Routes `jsRaw`: 114900 to 117000 bytes (measured 116914). Routes `jsGzip`: 47000 to 47700 bytes (measured 47692). Each cap is the measured size, with feat/bridge-agent-api (#132, which contains #100, #107 and #108) merged, rounded up to the next 100 bytes, without reserve.
+- Updated 2027-01-01 after the review fixes to the Diagnostics sentence and worker list: `jsRaw` 117300 (measured 117292), `jsGzip` 47900 (measured 47850). Initial `jsGzip` is 31995 of 32000.
 - The growth is the diagnostics view: the overall status, one row per check with its fix, and the backup panel. It is lazily loaded.
 - Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000) and the 2.5 s LCP limit, because every visit pays for them.
 
@@ -974,3 +975,4 @@ Decided by the lead under the maintainer's delegation of 2026-12-31.
 - Routes `jsRaw`: 117000 (D58) to 121800 bytes (measured 121765). Routes `jsGzip`: 47700 to 50000 bytes (measured 49977). Against main the caps move from 114900 and 47000. Each cap is the measured size rounded up to the next 100 bytes, without reserve.
 - The growth is lazily loaded feature code: the alerts chunk (worker offline and rate limit lifted alerts, browser notification opt-in and delivery) and the command palette and shortcut list, on top of the diagnostics view (D58).
 - Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000) and the 2.5 s LCP limit, because every visit pays for them. Initial JavaScript was 327 bytes over `jsGzip`; notification code and shortcut wording moved to lazy chunks, which the budget test counts in routes. It is now 31950 bytes. The alerts chunk is requested one second after the page shell is up: requested at once it raised the LCP of the mission page by about 200 ms in Lighthouse.
+- Updated 2027-01-01 after the review fixes (hidden-tab reads, alert state across pages, held alerts, Diagnostics sentence): `jsRaw` 123000 (measured 122916), `jsGzip` 50500 (measured 50472). Initial `jsGzip` is 31994 of 32000. The generated event phrases are already outside the initial load (they are in the mission page chunk), so phrases added to that table do not count against the initial cap.

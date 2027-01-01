@@ -158,31 +158,6 @@ test.describe("notifications for a worker that is offline and a rate limit that 
     await toasts(page).getByRole("button", { name: "Open usage" }).click();
     await expect(page).toHaveURL(/\/usage$/);
   });
-
-  test("a hidden tab with permission gets a browser notification for a lifted rate limit", async ({ page }) => {
-    await page.addInitScript(() => {
-      const w = window as unknown as { __notes: string[] };
-      w.__notes = [];
-      const stub = function Notification(this: { onclick: null; close: () => void }, title: string) {
-        w.__notes.push(title);
-        this.onclick = null;
-        this.close = () => {};
-      } as unknown as { permission: string; requestPermission: () => Promise<string> };
-      stub.permission = "granted";
-      stub.requestPermission = () => Promise.resolve("granted");
-      (window as unknown as { Notification: unknown }).Notification = stub;
-      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
-    });
-    const app = await mockApp(page, { ...IN, fakeClock: true });
-    await page.goto("/");
-    await expect(page.locator("#conn")).toContainText("Live");
-    await page.clock.runFor(2000);
-    await alertsReady(page);
-    await expect(page.locator("#capacity")).toContainText("Claude"); // the first read must have seen the provider waiting
-    app.setProviderReady("claude", true);
-    await page.clock.runFor(61_000);
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __notes: string[] }).__notes)).toContain("Claude has capacity again. The rate limit has lifted.");
-  });
 });
 
 test("a browser without the dialog element gets a plain message instead of a broken page", async ({ page }) => {

@@ -103,13 +103,22 @@ export function diagnostics(root: HTMLElement): () => void {
     const counts = Object.values(depths).flatMap((states) => Object.values(states));
     const waiting = counts.reduce((sum, n) => sum + n, 0);
     const uptime = duration(Number(d["uptime_seconds"] ?? 0));
-    answers.set({
-      what: `Coordinator ${String(d["version"] ?? "")} has been up ${uptime} with ${plural(Number(d["connected_workers"] ?? 0), "worker")} connected.`,
-      needMe: waiting === 0 ? "Nothing needs you." : `${plural(waiting, "command")} ${waiting === 1 ? "is" : "are"} still waiting for a worker.`,
-      next: waiting === 0 ? "Nothing to do." : "Check that the workers named under Command queues are online.",
-    });
+    // The coordinator sends the names of the connected workers.
+    const workers = Array.isArray(d["connected_workers"]) ? d["connected_workers"].map(String) : [];
     const rows = checkRows(d["checks"]);
     const overall = d["status"] === undefined ? null : asStatus(d["status"]);
+    // The sentence never contradicts "Overall": it names the checks that are not OK before it says anything about queued commands.
+    const bad = (["fail", "warn"] as const).flatMap((s) => {
+      const names = rows.filter((r) => r.status === s).map((r) => r.name);
+      return names.length > 0 ? [`${STATUS_WORD[s]}: ${names.join(", ")}.`] : [];
+    });
+    if (overall && overall !== "ok" && bad.length === 0) bad.push(`Overall state: ${STATUS_WORD[overall]}.`);
+    const queued = waiting === 0 ? "" : `${plural(waiting, "command")} ${waiting === 1 ? "is" : "are"} still waiting for a worker.`;
+    answers.set({
+      what: `Coordinator ${String(d["version"] ?? "")} has been up ${uptime} with ${plural(workers.length, "worker")} connected.`,
+      needMe: [...bad, queued].join(" ").trim() || "Nothing needs you.",
+      next: bad.length > 0 ? (rows.some((r) => r.status !== "ok") ? "Each one has its fix under Checks." : "See the coordinator log.") : queued ? "Check that the workers named under Command queues are online." : "Nothing to do.",
+    });
     const backup = backupRows(d["backup"]);
     const backupOff = (d["backup"] as Record<string, unknown> | undefined)?.["enabled"] === false;
     body.replaceChildren(
@@ -124,7 +133,7 @@ export function diagnostics(root: HTMLElement): () => void {
           ["Memory", d["rss_kib"] == null ? null : bytes(Number(d["rss_kib"]) * 1024)],
           ["Database", bytes(Number(d["db_bytes"] ?? 0))],
           ["SQLite", d["sqlite_version"]],
-          ["Connected workers", d["connected_workers"]],
+          ["Connected workers", workers.join(", ") || "None"],
         ]),
       ),
       section(
