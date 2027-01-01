@@ -202,21 +202,9 @@ function reconnectNow(): void {
   connect();
 }
 
+/** For the forced password change. A session that ends loads a new document instead (main.ts). */
 export function stopLive(): void {
   wanted = false;
-  clearTimeout(timer);
-  clearTimeout(refreshTimer);
   clearInterval(poll);
-  removeEventListener("online", reconnectNow);
   ws?.close();
-  ws = null;
-  attempts = 0;
-  store.conn = "offline";
-  store.loaded = false;
-  store.lastSync = 0;
-  lastMissionState.clear();
-  lastWorkerState.clear();
-  store.workers = [];
-  store.missions = [];
-  emit();
 }

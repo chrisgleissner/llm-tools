@@ -6,7 +6,7 @@ import type { BridgeEvent } from "../../api";
 import { debounce, emptyState, button, h, patch, hc } from "../../dom";
 import { humanizeEvent } from "../../event-humanizer";
 import { hasDigest, listedNeeds, missionState, onStream, refresh, store, subscribe, worker } from "../../store";
-import { announceNextPage, announceStreamEvent, confirmDialog as confirm, reportOutcome, type ToastAction } from "../../ui";
+import { announce, announceStreamEvent, confirmDialog as confirm, reportOutcome, type ToastAction } from "../../ui";
 import { aboutBlock } from "./about";
 import type { Control } from "./control";
 import { turnsFromEvents } from "./facts";
@@ -211,7 +211,7 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
     const title = name();
     const r = await api.deleteMission(workerName, missionId);
     if (r.outcome !== "applied") return void reportOutcome(r, "", "delete the mission");
-    announceNextPage(`Deleted mission "${title}".`, "applied");
+    announce(`Deleted mission "${title}".`, "applied");
     history.pushState(null, "", "/missions");
     window.dispatchEvent(new PopStateEvent("popstate"));
   }

@@ -118,9 +118,8 @@ interface Binding {
 let navigate: (path: string) => void = () => {};
 let alerts: typeof import("./alerts") | null = null;
 let live: { hooks: ShellHooks; asks: () => void } | null = null;
-// The "needs you" entries already seen, and a count of sign-ins: both outlive the page view, and a sign-out (which empties the store) starts them again.
+// The "needs you" entries already seen: they outlive the page view, and a sign-out loads a new document (main.ts).
 let seen: Set<string> | null = null;
-let signIn = 0;
 
 const mainEl = (): HTMLElement | null => document.getElementById("main");
 const rowSelector = '[data-kb-row], [data-l0$="-row"], [data-entity]';
@@ -297,10 +296,6 @@ const CONN_LABEL: Record<Shown, string> = { connecting: "Connecting", live: "Liv
 export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispose: () => void } {
   const active = (p: string) => (p === "/" ? path === "/" : path === p || path.startsWith(p + "/"));
   const caps = capacityChips();
-  if (!store.loaded) {
-    seen = null;
-    signIn += 1;
-  }
 
   // user menu
   const name = hooks.me()?.username ?? "admin";
@@ -464,7 +459,7 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
     alerts = m;
     m.fillOffer(offer);
     paintAttention();
-    if (!shellDisposed) stopAlerts = m.mountAlerts(hooks.go, signIn);
+    if (!shellDisposed) stopAlerts = m.mountAlerts(hooks.go);
   }).catch(() => {}), 1000);
 
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);

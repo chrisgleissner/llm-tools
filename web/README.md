@@ -43,12 +43,15 @@ Notifications: a toast that stays until dismissed (and a browser notification wh
 needs you, for a worker that has been offline for longer than the configured time, and for a rate limit that has lifted (a provider that waited
 for capacity is ready again). The offline time defaults to 5 minutes. Change it from the command palette ("Change the worker offline alert time"); the
 choice (1, 5, 15, 30 or 60 minutes) is kept in this browser (`localStorage` key `bridge-notify-offline-min`). A worker that is already offline when
-the console opens is not announced. The webhook is a separate item (SEC2-014).
+the console opens is not announced. A toast stays when the page changes. After a sleep or a lost connection the console waits one minute before
+it counts a worker as offline. The webhook is a separate item (SEC2-014).
 
 A hidden tab sends no usage reads unless browser notifications are on. With them on, it reads usage every 5 minutes and once a few seconds after
-a known reset time, so a lifted rate limit is notified while the tab is hidden; the browser may delay timers in a hidden tab. After an alert for a
-worker or provider, no tab of this browser repeats it for 30 minutes. A hidden tab without permission leaves the alert to a visible tab and shows
-it when it becomes visible. Alerts already seen are remembered across pages and forgotten at sign-out.
+a known reset time (at least one minute after the previous read), so a lifted rate limit is notified while the tab is hidden; the browser may
+delay timers in a hidden tab. After an alert for a worker or provider, no tab of this browser repeats it for 30 minutes, and one outage of a worker
+is announced once. A hidden tab without permission leaves the alert to a visible tab and shows it when it becomes visible. Alerts already seen are
+remembered across pages. When a session ends (sign-out, expiry or a password change) the console loads the page anew, so nothing of it is left for
+the next sign-in.
 
 A browser that lacks WebSocket, fetch, the dialog element, or ResizeObserver gets a plain "This browser is not supported" page
 that says what is missing.

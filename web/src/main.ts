@@ -20,6 +20,14 @@ const app = document.getElementById("app") as HTMLElement;
 let authed = false;
 let cleanup: () => void = () => {};
 let notice: { kind: NoticeKind; text: string } | null = null;
+// Why the previous document ended the session: the sign-in page of this one says it.
+const NOTICE = "bridge-alert";
+try {
+  notice = JSON.parse(sessionStorage[NOTICE]);
+  delete sessionStorage[NOTICE];
+} catch {
+  /* no storage: no notice */
+}
 let disposeShell: () => void = () => {};
 let me: api.AuthState | null = null;
 let returnTo = "";
@@ -46,13 +54,17 @@ document.addEventListener("click", (e) => {
 addEventListener("popstate", () => void route());
 installShortcuts((p) => authed && go(p));
 
-function toLogin(n: { kind: NoticeKind; text: string } | null): void {
+// The one place that ends a session. The document is loaded anew, so no list, stored answer, toast, alert state or running request of this
+// session is left for the next one. The alert claims in localStorage go with it.
+function toLogin(n: typeof notice): void {
   authed = false;
-  notice = n;
-  stopLive();
-  cleanup();
-  cleanup = () => {};
-  void route();
+  try {
+    for (const key in localStorage) if (key.startsWith("bridge-alert")) localStorage.removeItem(key);
+    sessionStorage[NOTICE] = JSON.stringify(n);
+  } catch {
+    /* no storage: no notice, and no claims to remove */
+  }
+  location.reload();
 }
 api.onUnauthorized(() => {
   if (authed) toLogin({ kind: "expired", text: "Your session expired or was ended. Sign in again to continue." });
@@ -62,6 +74,8 @@ api.onUnauthorized(() => {
 api.onPasswordChangeRequired(() => {
   if (authed) void route();
 });
+
+const passwordChanged = (): void => toLogin({ kind: "changed", text: "Password changed. Every session was signed out. Sign in with the new password." });
 
 async function signOut(): Promise<void> {
   try {
@@ -89,10 +103,10 @@ async function route(navigated = true): Promise<void> {
     return;
   }
   if (generation !== routeGeneration) return;
+  if (authed && !state.authenticated) return toLogin(notice);
   authed = state.authenticated;
   me = state;
   if (!state.authenticated) {
-    stopLive();
     if (path !== "/login" && path !== "/") returnTo = location.pathname + location.search;
     if (path !== "/login") history.replaceState(null, "", "/login");
     const n = notice;
@@ -102,7 +116,7 @@ async function route(navigated = true): Promise<void> {
     try {
       login = await loadAuth();
     } catch {
-      if (generation === routeGeneration) showLoadError(app, generation);
+      if (generation === routeGeneration) showLoadError(generation);
       return;
     }
     if (generation !== routeGeneration) return;
@@ -129,12 +143,12 @@ async function route(navigated = true): Promise<void> {
     try {
       reset = await loadAuth();
     } catch {
-      if (generation === routeGeneration) showLoadError(app, generation);
+      if (generation === routeGeneration) showLoadError(generation);
       return;
     }
     if (generation !== routeGeneration) return;
     reset.forcedChangeView(app, state, {
-      onChanged: () => toLogin({ kind: "changed", text: "Password changed. Every session was signed out. Sign in with the new password." }),
+      onChanged: passwordChanged,
       signOut: () => void signOut(),
     });
     return;
@@ -153,7 +167,6 @@ async function route(navigated = true): Promise<void> {
   const main = app.querySelector<HTMLElement>("#main") as HTMLElement;
   document.title = "LLM Bridge";
   const m = /^\/missions\/([^/]+)\/([^/]+)$/.exec(path);
-  const signedOut = () => toLogin({ kind: "changed", text: "Password changed. Every session was signed out. Sign in with the new password." });
   try {
     if (path === "/") cleanup = inbox(main);
     else if (path === "/missions") cleanup = missions(main, new URLSearchParams(location.search));
@@ -162,10 +175,10 @@ async function route(navigated = true): Promise<void> {
     else if (path === "/sessions") cleanup = await lazyView(main, generation, loadFleet, (v) => v.sessions(main, new URLSearchParams(location.search)));
     else if (path === "/usage") cleanup = await lazyView(main, generation, loadFleet, (v) => v.usage(main, new URLSearchParams(location.search)));
     else if (path === "/diagnostics") cleanup = await lazyView(main, generation, loadFleet, (v) => v.diagnostics(main));
-    else if (path === "/account") cleanup = await lazyView(main, generation, loadAccount, (v) => v.account(main, { me, signOut: () => void signOut(), onPasswordChanged: signedOut }));
+    else if (path === "/account") cleanup = await lazyView(main, generation, loadAccount, (v) => v.account(main, { me, signOut: () => void signOut(), onPasswordChanged: passwordChanged }));
     else main.append(h("h1", {}, "Not found"), h("p", {}, h("a", { href: "/" }, "Back to the Inbox")));
   } catch {
-    if (generation === routeGeneration) main.replaceChildren(h("h1", {}, "This page could not be loaded"), errorBlock({ message: "Part of the console could not be fetched. Check the connection and try again.", retry: () => void route(false), code: "chunk-load-failed" }));
+    if (generation === routeGeneration) main.replaceChildren(...loadError(generation));
   }
   if (generation !== routeGeneration) return;
   const reset = state.password_reset_notice;
@@ -203,9 +216,14 @@ async function lazyView<T>(main: HTMLElement, generation: number, load: () => Pr
   return mount(module);
 }
 
-function showLoadError(into: HTMLElement, generation: number): void {
+const loadError = (generation: number): HTMLElement[] => [
+  h("h1", {}, "This page could not be loaded"),
+  errorBlock({ message: "Part of the console could not be fetched. Check the connection and try again.", retry: () => generation === routeGeneration && void route(false), code: "chunk-load-failed" }),
+];
+
+function showLoadError(generation: number): void {
   void ensureRouteCss("auth");
-  into.replaceChildren(h("main", { id: "main", class: "auth" }, h("div", { class: "card auth-card" }, h("h1", {}, "This page could not be loaded"), errorBlock({ message: "Part of the console could not be fetched. Check the connection and try again.", retry: () => generation === routeGeneration && void route(false), code: "chunk-load-failed" }))));
+  app.replaceChildren(h("main", { id: "main", class: "auth" }, h("div", { class: "card auth-card" }, ...loadError(generation))));
 }
 
 /** What this browser lacks that the console needs, or undefined. A browser that cannot parse the script never gets here. */

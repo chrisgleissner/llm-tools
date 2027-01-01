@@ -27,19 +27,13 @@ export function reportOutcome(r: { outcome: string; message: string }, did: stri
   return ok;
 }
 
-const nextRoute: Array<[string, ToastKind, string]> = [];
-
-/** Toast for the page that is about to replace this one: every route change mounts a fresh toast box, so it is shown once that page is up. */
-export function announceNextPage(message: string, kind: ToastKind = "info", detail = ""): void {
-  nextRoute.push([message, kind, detail]);
-}
-
 export function mountFeedback(root: HTMLElement): void {
-  liveRegion = h("div", { id: "live-status", class: "sr-only", role: "status", "aria-live": "polite", "aria-atomic": "true" });
-  toastBox = h("div", { id: "toasts", class: "toasts", role: "status", "aria-label": "Notifications", "aria-atomic": "false" });
-  queue.length = 0;
+  // The same elements on every page, so a toast that stays until dismissed does so over a change of page.
+  liveRegion ??= h("div", { id: "live-status", class: "sr-only", role: "status", "aria-live": "polite", "aria-atomic": "true" });
+  toastBox ??= h("div", { id: "toasts", class: "toasts", role: "status", "aria-label": "Notifications", "aria-atomic": "false" });
   root.append(liveRegion, toastBox);
-  for (const [message, kind, detail] of nextRoute.splice(0)) announce(message, kind, detail);
+  // A toast that stayed over a change of page moves above the new page's bars once they are drawn.
+  new MutationObserver(lift).observe(root, { childList: true, subtree: true });
 }
 
 /** Speak a message to screen readers without showing anything (copy confirmations, routine changes). */
@@ -120,17 +114,18 @@ function showToast(spec: ToastSpec): void {
 
 /** On a phone the toast sits just above the lowest fixed bar (composer, action dock or navigation), so it never covers the header or those controls. */
 function lift(): void {
+  if (!toastBox!.firstChild || !isPhone()) return;
   const half = window.innerHeight / 2;
   const tops = [...document.querySelectorAll<HTMLElement>("[data-composer], .mission-head .head-actions, .main-nav")].filter((e) => e.offsetWidth > 0).map((e) => e.getBoundingClientRect().top).filter((t) => t > half);
-  toastBox?.style.setProperty("--toast-floor", `${Math.round(window.innerHeight - Math.min(window.innerHeight, ...tops)) + 8}px`);
+  toastBox!.style.setProperty("--toast-floor", `${Math.round(window.innerHeight - Math.min(window.innerHeight, ...tops)) + 8}px`);
 }
 
 function pump(): void {
   if (!toastBox) return;
-  if (isPhone()) lift();
   while (queue.length > 0 && toastBox.querySelectorAll(".toast").length < maxVisible()) showToast(queue.shift() as ToastSpec);
   toastBox.querySelector(".toast-more")?.remove();
   if (queue.length > 0) toastBox.append(h("div", { class: "toast-more" }, `+${queue.length} more`));
+  lift();
 }
 
 /**
