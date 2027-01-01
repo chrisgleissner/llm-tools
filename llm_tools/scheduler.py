@@ -85,6 +85,20 @@ Scopes:
 """
 
 
+@dataclass(frozen=True)
+class ReachedLimit:
+    """A provider's usage-limit notice, compared with its usage as read after the notice."""
+
+    notice: Any  # bridge_limit_notice.UsageLimitNotice
+    usage: str  # "confirmed", "contradicted" or "unknown"
+    blocked_until: int  # 0 when there is no block
+    backoff: int
+
+    @property
+    def confirmed(self) -> bool:
+        return self.usage == "confirmed"
+
+
 @dataclass
 class SchedulerConfig:
     provider: str = ""
@@ -134,9 +148,9 @@ class SchedulerConfig:
     # for undeterminable capacity before this launch, so the scheduler launches
     # optimistically at once instead of starting a second full wait.
     unavailable_wait_done: bool = field(default=False, repr=False, compare=False)
-    # Set by ``submit_once`` under Ralph when the provider exited at its usage limit:
-    # (notice, epoch its block lasts until). Ralph then rotates instead of retrying.
-    usage_limit: tuple[Any, int] | None = field(default=None, repr=False, compare=False)
+    # Set by ``submit_once`` under Ralph when the provider exited after printing a usage-limit notice.
+    # Ralph then rotates instead of retrying the same provider.
+    usage_limit: ReachedLimit | None = field(default=None, repr=False, compare=False)
     # Internal Bridge callback, called before each wait between two attempts:
     # (exit status, attempts so far, delay in seconds, epoch of the next attempt).
     on_retry_wait: Callable[[int, int, int, int], None] | None = field(default=None, repr=False, compare=False)
@@ -1090,7 +1104,7 @@ class CodexStreamRenderer:
         try:
             event = json.loads(stripped.decode("utf-8", "replace"))
         except json.JSONDecodeError:
-            self.scannable = line
+            self.scannable = self.log_line = line  # plain text is the CLI's own message, such as its usage-limit notice
             return line
         if not isinstance(event, dict):
             return b""
@@ -1157,13 +1171,11 @@ class CodexStreamRenderer:
             self.provider_credit_diagnostic = common.output_signals_credit_exhausted(rendered)
 
         self.scannable = scannable.encode("utf-8", "replace")
-        self.log_line = (log_text or rendered).encode("utf-8", "replace")
         if rendered and not rendered.endswith("\n"):
             rendered += "\n"
         if log_text and not log_text.endswith("\n"):
             log_text += "\n"
-        if log_text:
-            self.log_line = log_text.encode("utf-8", "replace")
+        self.log_line = (log_text or rendered).encode("utf-8", "replace")  # one line per message: the next one is read on its own
         return rendered.encode("utf-8", "replace")
 
 
@@ -1874,6 +1886,10 @@ def submit_once(cfg: SchedulerConfig, logs: common.RunLogs, attempt: int, argv: 
             if key in scheduler_diagnostic:
                 failure[key] = scheduler_diagnostic[key]
     common.log_event(logs, "attempt_result", {"attempt": attempt, "status": status, "failure": failure})
+    # A limit notice can look like a question to the prompt guard, which then reports status 75, so it is read first.
+    guarded = status == common.AUTONOMY_ABORT_STATUS and (cfg.exec_mode == "tmux" or failure["cause"] != "interactive-prompt")
+    if cfg.ralph_robin_active and status not in (0, 124, 130, 143) and not guarded and _record_usage_limit_exit(cfg, logs, output):
+        return 1
     if (
         cfg.provider == "claude"
         and status not in (0, 124, 130, 143, common.AUTONOMY_ABORT_STATUS)
@@ -1928,12 +1944,15 @@ def submit_once(cfg: SchedulerConfig, logs: common.RunLogs, attempt: int, argv: 
         )
         return common.AUTONOMY_ABORT_STATUS
     retryable = common.output_is_retryable(status, output, cfg.attached, trust_clean_exit=cfg.ralph_robin_active)
-    if cfg.ralph_robin_active and status not in (0, 124, 130, 143) and _record_usage_limit_exit(cfg, logs, output):
-        return 1
     # A clean exit on a route is a real successful increment; the
     # route's local block (if any) is no longer needed.
     if status == 0 and cfg.route_id:
         clear_route_runtime_block(cfg.route_id)
+    if status == 0 and not cfg.route_id and cfg.provider:
+        from . import routes
+
+        if not routes.is_locally_blocked(cfg.provider):
+            routes.clear_local_block(cfg.provider)  # the next notice is a first one again, not a repeat
     # A clean exit with a pinned model in provider mode also clears any
     # stale model runtime block — the model is working again.
     if status == 0 and not cfg.route_id and cfg.model and cfg.provider:
@@ -1946,39 +1965,63 @@ def submit_once(cfg: SchedulerConfig, logs: common.RunLogs, attempt: int, argv: 
     return 1 if retryable else 0
 
 
-def _record_usage_limit_exit(cfg: SchedulerConfig, logs: common.RunLogs, output: str) -> bool:
-    """Record the usage limit a failed provider run ended with; False when its output holds no such notice.
+# A window with this much left or less confirms a usage-limit notice.
+NEAR_LIMIT_PERCENT = 5.0
 
-    The block is the one Bridge writes for a notice at an open prompt: rate-limited until the stated
-    reset, so Ralph selects another provider now and this one again after its reset. When the notice
-    states no reset but the usage data now shows the exhausted window, that window's reset is used
-    and no block is needed: a fixed back-off could end earlier or later than the real reset.
+
+def judge_usage_limit(cfg: SchedulerConfig, notice: Any) -> ReachedLimit:
+    """Compare a usage-limit notice with the provider's usage, read again now.
+
+    The text alone is no proof: the agent may have printed it. Usage at its limit confirms it and gives the
+    real reset. Usage with clear capacity left contradicts it: no block. When usage cannot be read, the block
+    is the normal back-off, doubled on each repeat and never longer than an hour.
     """
     from . import routes
-    from .bridge_limit_notice import detect_limit_at_exit
 
     now = common.now_epoch()
-    notice = detect_limit_at_exit(cfg.provider, common.strip_ansi(output), now=now)
+    try:
+        decision = _route_or_provider_decision(cfg)[1]
+    except Exception:  # noqa: BLE001 - a failed usage read must not hide the limit
+        decision = {}
+    left: list[float] = []
+    resets: list[int] = []
+    if decision.get("usable") is True or decision.get("reason") == "rate-limited":  # otherwise the numbers are old or missing
+        for window in decision.get("windows") or []:
+            remaining, reset = common.num(window.get("remaining")), window.get("reset_epoch")
+            if remaining is None or (isinstance(reset, int) and reset <= now):
+                continue
+            left.append(remaining)
+            if remaining <= max(NEAR_LIMIT_PERCENT, common.num(cfg.min_remaining) or 0.0):
+                resets.append(reset if isinstance(reset, int) else 0)
+    stated = notice.reset_epoch
+    backoff = routes.next_backoff_seconds(cfg.route_id or cfg.provider)
+    if resets:
+        return ReachedLimit(notice, "confirmed", max(resets) or stated or now + backoff, backoff)
+    if left:
+        return ReachedLimit(notice, "contradicted", 0, backoff)
+    return ReachedLimit(notice, "unknown", now + backoff if stated is None else min(stated, now + backoff), backoff)
+
+
+def record_limit_block(key: str, limit: ReachedLimit) -> None:
+    """Keep the provider or route ``key`` out of the rotation until the limit's block ends."""
+    from . import routes
+
+    if limit.blocked_until > common.now_epoch():
+        routes.record_local_block(
+            key, reason="rate-limited", blocked_until=limit.blocked_until, last_message=limit.notice.notice, backoff_seconds=limit.backoff,
+        )
+
+
+def _record_usage_limit_exit(cfg: SchedulerConfig, logs: common.RunLogs, output: str) -> bool:
+    """Record the usage limit a failed provider run ended with; False when its output holds no such notice."""
+    from .bridge_limit_notice import detect_limit_at_exit
+
+    notice = detect_limit_at_exit(cfg.provider, common.strip_ansi(output), now=common.now_epoch())
     if notice is None:
         return False
-    backoff = routes.default_backoff_seconds()
-    blocked_until = notice.reset_epoch or 0
-    measured = False
-    if not blocked_until:
-        try:
-            decision = _route_or_provider_decision(cfg)[1]
-        except Exception:  # noqa: BLE001 - a failed usage read must not hide the limit
-            decision = {}
-        target = decision.get("wait_until")
-        measured = decision.get("reason") == "rate-limited" and isinstance(target, int) and target > now
-        blocked_until = int(target) if measured and isinstance(target, int) else now + backoff
-    if not measured:
-        routes.record_local_block(
-            cfg.route_id or cfg.provider, reason="rate-limited", blocked_until=blocked_until,
-            last_message=notice.notice, backoff_seconds=backoff,
-        )
-    cfg.usage_limit = (notice, blocked_until)
-    common.log_event(logs, "usage_limit", {"provider": cfg.provider, "route": cfg.route_id, "blocked_until": blocked_until, "reset_known": notice.reset_epoch is not None})
+    limit = cfg.usage_limit = judge_usage_limit(cfg, notice)
+    record_limit_block(cfg.route_id or cfg.provider, limit)
+    common.log_event(logs, "usage_limit", {"provider": cfg.provider, "route": cfg.route_id, "usage": limit.usage, "blocked_until": limit.blocked_until})
     return True
 
 

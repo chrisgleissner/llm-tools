@@ -1633,11 +1633,11 @@ class BridgeStore:
         """
         if max_failures < 1:
             raise ValueError("max_failures must be positive")
-        # A run that ended at a usage limit is no failure of the provider and no stop by the watchdog.
-        not_capacity = (
-            "NOT EXISTS (SELECT 1 FROM events e WHERE e.mission_id=o.mission_id AND e.kind='provider-result-diagnosed' "
-            "AND json_extract(e.data_json,'$.operation_id')=o.id AND json_extract(e.data_json,'$.failure.class')='capacity')"
-        )
+        # A run that ended at a confirmed usage limit is no failure of the provider; after any limit notice it is no stop by the watchdog.
+        def without(field: str, value: str) -> str:
+            return ("NOT EXISTS (SELECT 1 FROM events e WHERE e.mission_id=o.mission_id AND e.kind='provider-result-diagnosed' "
+                    f"AND json_extract(e.data_json,'$.operation_id')=o.id AND json_extract(e.data_json,'$.failure.{field}')='{value}')")
+
         with self._transaction():
             op = self.db.execute("SELECT * FROM operations WHERE id=?", (operation_id,)).fetchone()
             if op is None:
@@ -1654,7 +1654,7 @@ class BridgeStore:
             if op["exit_code"] == AUTONOMY_ABORT_EXIT_CODE:
                 aborts = int(self.db.execute(
                     "SELECT COUNT(*) FROM operations o WHERE o.task_id=? AND o.status='EXITED' AND o.exit_code=? "
-                    f"AND {not_capacity}",
+                    f"AND {without('cause', 'provider-quota')}",
                     (task["id"], AUTONOMY_ABORT_EXIT_CODE),
                 ).fetchone()[0])
                 if aborts > max_autonomy_aborts:
@@ -1674,7 +1674,7 @@ class BridgeStore:
             # eventually leave the task BLOCKED with nothing for the loop to run.
             failures = int(self.db.execute(
                 "SELECT COUNT(*) FROM operations o WHERE o.task_id=? AND o.status='EXITED' AND o.exit_code<>0 AND o.exit_code<>? "
-                f"AND {not_capacity}",
+                f"AND {without('class', 'capacity')}",
                 (task["id"], OPERATOR_DECLINED_EXIT_CODE),
             ).fetchone()[0])
             if failures > max_failures:

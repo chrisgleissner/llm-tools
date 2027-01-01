@@ -2253,7 +2253,8 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
                 common.log_event(logs, "final", {"status": "launch-refused"})
                 return status
             continue
-        limited = scfg.usage_limit is not None
+        # Only a limit that the usage data confirms is no fault of the provider; any other exit counts as a failure.
+        limited = scfg.usage_limit is not None and scfg.usage_limit.confirmed
         if limited or status == common.AUTONOMY_ABORT_STATUS:
             if limited:
                 # A usage limit is not a provider fault: no failure backoff and no failure streak. The

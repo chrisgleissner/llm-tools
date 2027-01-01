@@ -45,13 +45,14 @@ QUESTION_CLAUDE_IDLE = "claude-idle"
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")
 _OPAQUE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{7,127}\Z")  # a leading dash would be read as an option by the provider CLI
 
-_DECORATION = r"^[\s■●⎿✻▐│|>*•·]*"
+_DECORATION = r"^[\s■●⎿✻▐✗⚠]*"  # not |, > or *: those begin table rows, quotes and list items
 _APOSTROPHE = "['’]"
 _CLAUDE_LIMIT = re.compile(
     _DECORATION + r"(?:"
     r"(?:claude (?:ai )?)?usage limit reached\b"
     r"|(?:\d+-hour|weekly|monthly|session|opus|sonnet)(?: \w+)? limit reached\b"
-    rf"|you{_APOSTROPHE}ve hit your (?:(?:usage|session|weekly|\d+-hour) )?limit\b"
+    rf"|you{_APOSTROPHE}ve (?:hit|reached) your (?:(?:usage|session|weekly|opus|sonnet|\d+-hour) )?limit\b"
+    rf"|you{_APOSTROPHE}re out of extra usage\b"
     r")",
     re.IGNORECASE,
 )

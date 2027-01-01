@@ -71,6 +71,10 @@ def test_the_most_recent_notice_wins() -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
+        ("resets 9:14pm", int(NOW)),  # just passed: now, not tomorrow
+        ("resets 9:05pm", int(NOW)),
+        ("resets 9:04pm", _at(2026, 11, 7, 21, 4)),
+        ("resets Nov 6 at 9:10pm", int(NOW)),
         ("resets 12am", _at(2026, 11, 7, 0, 0)),
         ("resets 12pm", _at(2026, 11, 7, 12, 0)),
         ("resets Nov 9 at 3pm", _at(2026, 11, 9, 15, 0)),
@@ -108,6 +112,12 @@ def test_default_zone_is_the_local_one() -> None:
         ("claude", "Working.\nYou've hit your limit · resets 11:40pm (Europe/Berlin)\n", _at(2026, 11, 6, 23, 40)),
         ("claude", "5-hour limit reached ∙ resets 11:40pm\n", _at(2026, 11, 6, 23, 40)),
         ("claude", "Usage limit reached\nstopping\n", None),
+        ("claude", "You've hit your Opus limit · resets 11:40pm\n", _at(2026, 11, 6, 23, 40)),
+        ("claude", "You've reached your weekly limit · resets Nov 8 at 3pm\n", _at(2026, 11, 8, 15, 0)),
+        ("claude", "You're out of extra usage · resets 11:40pm\n", _at(2026, 11, 6, 23, 40)),
+        ("claude", "  ✗ 5-hour limit reached · resets 11:40pm\n", _at(2026, 11, 6, 23, 40)),
+        ("codex", "2026-11-06T20:15:00.123Z ERROR: You've hit your usage limit.\n", None),
+        ("codex", "stream error: You've hit your usage limit.\n", None),
         ("codex", "ERROR: You've hit your usage limit. Upgrade to Pro or try again in 2 hours.\n", int(NOW) + 7200),
     ],
 )
@@ -126,6 +136,15 @@ def test_the_notice_of_a_provider_that_exited_is_recognized(provider: str, outpu
         "+    raise Error('5-hour limit reached')\n",
         "Usage limit reached · resets 9pm\n" + "later output\n" * 6,
         "Error: connection reset\n",
+        "| Weekly limit reached · resets Jan 6 at 3pm | claude |\nThe parser test still fails.\n",
+        "Weekly limit reached · resets Jan 6 at 3pm | claude\n",
+        "Session limit reached for user 42\n",
+        "Session limit reached: max 10 concurrent sessions per user\n",
+        "Monthly limit reached, so the invoice job now stops\n",
+        "Usage limit reached: I added a test for that message but it fails.\n",
+        "Usage limit reached · resets are parsed in limits.py\n",
+        "> 5-hour limit reached · resets 11:40pm\n",
+        "* Weekly limit reached (handled in limits.py)\n",
         "",
     ],
 )

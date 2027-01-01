@@ -28,10 +28,18 @@ MAX_RESET_SECONDS = 8 * 24 * 3600
 NOTICE_CHARS = 240
 # After a provider has exited, its notice is among the last lines it printed.
 EXIT_TAIL_LINES = 6
-# What may follow the limit phrase in the last output of a provider that exited: nothing, punctuation or a
-# reset time. "Usage limit reached handler is fixed" is a sentence about the work, not a notice.
-_NOTICE_END = re.compile(r"\s*(?:$|[.·∙•|:;,!(—–-]|(?:limit\s+)?resets?\b|try again\b|until\b|for\b)", re.IGNORECASE)
-_ERROR_PREFIX = re.compile(r"^\s*(?:error|fatal)\s*:\s*", re.IGNORECASE)
+# A stated time of day that passed this recently means "now", not tomorrow: the provider was slow to print it.
+PASSED_RESET_SECONDS = 600
+# What may follow the limit phrase: nothing, a reset time, or the advice the provider prints with it.
+# "Session limit reached for user 42" and "Usage limit reached: I fixed it" are sentences about the work.
+_NOTICE_END = re.compile(
+    r"[.!]?\s*$|\|\d{10}\b"
+    r"|[\s.·∙•,;:(—–-]*(?:(?:(?:your )?limit (?:will )?)?resets?\s+(?:(?:at|in|on)\s+)?(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*\b)"
+    r"|(?:please )?try again (?:at|in|later)\b|upgrade to \w|visit https?://|to (?:get more|continue)\b|/upgrade\b)",
+    re.IGNORECASE,
+)
+# A command prints its errors behind a prefix, sometimes with a time stamp.
+_ERROR_PREFIX = re.compile(r"^\s*(?:\[?\d{4}-\d\d-\d\d[T ][\d:.,+]+Z?\]?\s+)?(?:(?:stream )?error|fatal)\s*:\s*", re.IGNORECASE)
 _EPOCH = re.compile(r"limit reached\|(\d{10})\b", re.IGNORECASE)  # `claude --print`: "Claude AI usage limit reached|1786000000"
 
 _UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
@@ -94,15 +102,16 @@ def _absolute_epoch(match: re.Match[str], now: float, local: tzinfo) -> int | No
             month, day = _MONTHS.index(month_name) + 1, int(match["day"])
             year = int(match["year"]) if match["year"] else current.year
             target = datetime(year, month, day, hour, minute, tzinfo=zone)
-            if target <= current and not match["year"]:
+            if (current - target).total_seconds() > PASSED_RESET_SECONDS and not match["year"]:
                 target = target.replace(year=year + 1)
         else:
             target = current.replace(hour=hour, minute=minute, second=0, microsecond=0)
-            if target <= current:
+            if (current - target).total_seconds() > PASSED_RESET_SECONDS:
                 target = target + timedelta(days=1)
     except ValueError:
         return None
-    return int(target.timestamp())
+    passed = now - target.timestamp()
+    return int(now) if 0 <= passed <= PASSED_RESET_SECONDS else int(target.timestamp())
 
 
 def parse_reset(text: str, now: float, tz: tzinfo | None = None) -> tuple[str | None, int | None]:
@@ -120,23 +129,24 @@ def parse_reset(text: str, now: float, tz: tzinfo | None = None) -> tuple[str | 
     if absolute is None:
         return None, None
     epoch = _absolute_epoch(absolute, now, local)
-    if epoch is not None and not 0 < epoch - now <= MAX_RESET_SECONDS:
+    if epoch is not None and not 0 <= epoch - int(now) <= MAX_RESET_SECONDS:
         epoch = None
     return absolute.group(0).strip(), epoch
 
 
-def detect_usage_limit(provider: str, screen: str, *, now: float, tz: tzinfo | None = None) -> UsageLimitNotice | None:
-    """The usage-limit notice at the bottom of ``screen`` for ``provider``, or ``None``.
-
-    Only a line that begins with the provider's limit phrase counts; the most recent such line wins.
-    """
+def _notice_line(provider: str, line: str) -> bool:
+    """Whether ``line`` as a whole is the provider's notice, not a table row, a quote, a diff or code that mentions one."""
     spec = bridge_providers.get(provider)
     start = spec.limit_notice_pattern if spec is not None else None
-    if start is None or not screen:
-        return None
-    lines = [line.rstrip() for line in screen.splitlines() if line.strip()][-SCREEN_TAIL_LINES:]
+    match = start.match(line) if start is not None else None
+    if match is None or not _NOTICE_END.match(line, match.end()):
+        return False
+    return "|" not in line or _EPOCH.search(line) is not None
+
+
+def _detect(provider: str, lines: list[str], now: float, tz: tzinfo | None) -> UsageLimitNotice | None:
     for index in range(len(lines) - 1, -1, -1):
-        if not start.match(lines[index]):
+        if not _notice_line(provider, lines[index]):
             continue
         sentence = " ".join(re.sub(bridge_providers._DECORATION, "", line) for line in lines[index:index + 1 + CONTINUATION_LINES])
         reset_text, reset_epoch = parse_reset(sentence, now, tz)
@@ -144,21 +154,16 @@ def detect_usage_limit(provider: str, screen: str, *, now: float, tz: tzinfo | N
     return None
 
 
+def detect_usage_limit(provider: str, screen: str, *, now: float, tz: tzinfo | None = None) -> UsageLimitNotice | None:
+    """The usage-limit notice at the bottom of ``screen`` for ``provider``, or ``None``; the most recent one wins."""
+    return _detect(provider, [line.rstrip() for line in screen.splitlines() if line.strip()][-SCREEN_TAIL_LINES:], now, tz)
+
+
 def detect_limit_at_exit(provider: str, output: str, *, now: float, tz: tzinfo | None = None) -> UsageLimitNotice | None:
     """The usage-limit notice a provider printed just before it exited with a failure, or ``None``.
 
-    ``output`` is the cleaned log of the run. It also holds what the agent wrote about its work, so this is
-    stricter than the screen check: only the last few lines count, and nothing but punctuation or a reset
-    time may follow the limit phrase.
+    ``output`` is the cleaned log of the run. It also holds what the agent wrote about its work, so only the
+    last few lines count, and the caller compares the notice with the provider's usage.
     """
-    spec = bridge_providers.get(provider)
-    start = spec.limit_notice_pattern if spec is not None else None
-    if start is None:
-        return None
     lines = [line for line in output[-16384:].splitlines() if line.strip()][-EXIT_TAIL_LINES:]
-    for index in range(len(lines) - 1, -1, -1):
-        line = _ERROR_PREFIX.sub("", lines[index])
-        match = start.match(line)
-        if match and _NOTICE_END.match(line, match.end()):
-            return detect_usage_limit(provider, "\n".join([line, *lines[index + 1:index + 1 + CONTINUATION_LINES]]), now=now, tz=tz)
-    return None
+    return _detect(provider, [_ERROR_PREFIX.sub("", line) for line in lines], now, tz)

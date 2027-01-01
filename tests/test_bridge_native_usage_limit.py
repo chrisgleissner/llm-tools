@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -79,8 +80,14 @@ def _run_ralph(native, hooks: BridgeMissionHooks, providers: str, runner) -> int
     )
 
 
-def _watch_until_ended(scheduler_config) -> int:
-    """What the scheduler's tmux wait loop does: poll the observer until it ends the run."""
+def _watch_until_ended(scheduler_config, usage: dict[str, Any] | None = None) -> int:
+    """What the scheduler's tmux wait loop does: poll the observer until it ends the run.
+
+    ``usage`` is what the provider's usage reads as once it printed its notice; by default its limit, until RESET.
+    """
+    full = {"available": True, "five_hour": {"remaining": 0, "resets_at": RESET}, "week": {"remaining": 60}}
+    usages = json.loads(os.environ["LLM_SCHEDULER_USAGE_JSON"])
+    os.environ["LLM_SCHEDULER_USAGE_JSON"] = json.dumps({**usages, scheduler_config.provider: usage or full})  # the fixture restores it
     for _ in range(5):
         ended = scheduler_config.process_observer()
         if ended:
@@ -151,7 +158,8 @@ def test_a_notice_with_an_unknown_reset_blocks_for_the_default_backoff(native) -
 
     def run_provider(scheduler_config) -> int:
         launched.append(scheduler_config.provider)
-        return _watch_until_ended(scheduler_config) if scheduler_config.provider == "claude" else 0
+        unreadable = {"available": False, "reason": "network-error"}
+        return _watch_until_ended(scheduler_config, unreadable) if scheduler_config.provider == "claude" else 0
 
     assert _run_ralph(native, hooks, "claude,codex", run_provider) == 0
     assert launched == ["claude", "codex"]
@@ -173,7 +181,21 @@ def test_codex_notice_is_recognized_for_a_codex_run(native) -> None:
     assert _run_ralph(native, hooks, "codex,claude", run_provider) == 0
     assert launched == ["codex", "claude"]
     block = routes.read_local_block("codex")
-    assert block is not None and block["blocked_until"] == NOW + 2 * 3600 + 13 * 60
+    assert block is not None and block["blocked_until"] == RESET
+    limit = next(event for event in native.store.events(mission_id) if event["kind"] == "provider-usage-limit")["data"]
+    assert limit["reset_text"] and limit["reset_epoch"] == RESET  # the usage data wins over the text
+
+
+def test_usage_with_capacity_left_ends_the_run_without_a_block(native) -> None:
+    mission_id, hooks = native.mission("claude,codex")
+    launched: list[str] = []
+
+    def run_provider(scheduler_config) -> int:
+        launched.append(scheduler_config.provider)
+        return _watch_until_ended(scheduler_config, READY) if scheduler_config.provider == "claude" else 0
+
+    assert _run_ralph(native, hooks, "claude,codex", run_provider) == 0
+    assert launched == ["claude", "codex"] and routes.read_local_block("claude") is None
 
 
 def test_prose_that_mentions_a_usage_limit_does_not_end_the_run(native) -> None:

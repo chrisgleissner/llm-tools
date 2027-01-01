@@ -241,6 +241,23 @@ def default_backoff_seconds() -> int:
     return max(5, value)
 
 
+# The longest block a usage-limit notice can cause while the provider's usage is unknown.
+MAX_UNCONFIRMED_BLOCK_SECONDS = 3600
+
+
+def next_backoff_seconds(route_id: str, env: dict[str, str] | None = None) -> int:
+    """The back-off for a limit that usage data cannot confirm: the default, doubled while it repeats, at most an hour."""
+    backoff = default_backoff_seconds()
+    try:
+        last = json.loads(_route_block_path(route_id, env).read_text(encoding="utf-8"))
+        repeated = last.get("reason") == "rate-limited" and common.now_epoch(env) - int(last["blocked_until"]) <= MAX_UNCONFIRMED_BLOCK_SECONDS
+        if repeated:
+            backoff = max(backoff, 2 * int(last.get("backoff_seconds") or 0))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+    return min(backoff, MAX_UNCONFIRMED_BLOCK_SECONDS)
+
+
 def model_block_key(provider: str, model: str) -> str:
     """Stable block-store key for a provider + model pin (provider mode).
 
@@ -795,6 +812,7 @@ __all__ = [
     "model_block_key",
     "opaque_scope_for_route",
     "parse_routes",
+    "next_backoff_seconds",
     "read_local_block",
     "record_local_block",
     "resolve_routes",
