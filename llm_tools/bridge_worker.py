@@ -13,6 +13,7 @@ never imports this module (LOCAL-001, SEC-001).
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import platform
@@ -159,7 +160,9 @@ class OutcomeLedger:
             os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT, 0o600))
         os.chmod(self.path, 0o600)
         db = sqlite3.connect(self.path, timeout=10)
-        db.execute("CREATE TABLE IF NOT EXISTS outcomes(request_id TEXT PRIMARY KEY, recorded REAL NOT NULL, result TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS outcomes(request_id TEXT PRIMARY KEY, recorded REAL NOT NULL, result TEXT NOT NULL, digest TEXT)")
+        if "digest" not in {column[1] for column in db.execute("PRAGMA table_info(outcomes)")}:
+            db.execute("ALTER TABLE outcomes ADD COLUMN digest TEXT")  # a ledger written by an older worker
         return db
 
     def get(self, request_id: str) -> dict[str, Any] | None:
@@ -170,16 +173,30 @@ class OutcomeLedger:
             db.close()
         return json.loads(row[0]) if row else None
 
-    def record(self, request_id: str, result: dict[str, Any]) -> None:
+    def digest(self, request_id: str) -> str | None:
+        """The digest of the request that produced the stored result; None for a row of an older worker."""
+        db = self._connect()
+        try:
+            row = db.execute("SELECT digest FROM outcomes WHERE request_id=?", (request_id,)).fetchone()
+        finally:
+            db.close()
+        return row[0] if row else None
+
+    def record(self, request_id: str, result: dict[str, Any], digest: str | None = None) -> None:
         now = self.clock()
         db = self._connect()
         try:
             with db:
-                db.execute("INSERT OR REPLACE INTO outcomes(request_id, recorded, result) VALUES(?,?,?)", (request_id, now, json.dumps(result)))
+                db.execute("INSERT OR REPLACE INTO outcomes(request_id, recorded, result, digest) VALUES(?,?,?,?)", (request_id, now, json.dumps(result), digest))
                 db.execute("DELETE FROM outcomes WHERE recorded<?", (now - OUTCOMES_KEEP_SECONDS,))
                 db.execute("DELETE FROM outcomes WHERE rowid NOT IN (SELECT rowid FROM outcomes ORDER BY recorded DESC, rowid DESC LIMIT ?)", (OUTCOMES_KEEP,))
         finally:
             db.close()
+
+
+def _request_digest(request: commands.CommandRequest) -> str:
+    content = {"operation": request.operation, "mission_id": request.mission_id, "params": dict(request.params)}
+    return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def _make_private_dir(path: Path) -> None:
@@ -930,6 +947,13 @@ class WorkerSession:
         ack = self.message("command.ack", {"request_id": request.request_id, "status": "duplicate" if duplicate else "received"})
         mutating = spec is not None and spec.mutating
         stored = self._stored_outcome(request.request_id) if mutating else None
+        if stored is not None and self._stored_digest(request.request_id) not in (None, _request_digest(request)):
+            # The coordinator pruned its row and the same idempotency key came back with a different request.
+            refused = commands.CommandResult(request.request_id, request.operation, "rejected", error=commands.CommandError(
+                "request-id-conflict", "request_id exists with a different request or target"))
+            self.audit("command", operation=request.operation, request_id=request.request_id, mission_id=request.mission_id,
+                       outcome=refused.outcome, error="request-id-conflict", duplicate=True)
+            return [ack, self.message("command.result", refused.to_json())]
         if stored is not None:
             # A repeated request id: send the first result again; the operation does not run a second time.
             self.audit("command", operation=request.operation, request_id=request.request_id, mission_id=request.mission_id,
@@ -947,7 +971,7 @@ class WorkerSession:
             self.audit("command", operation=request.operation, request_id=request.request_id, mission_id=request.mission_id,
                        outcome=result.outcome, error=result.error.code if result.error else None, duplicate=duplicate)
         if mutating:
-            self._record_outcome(request.request_id, result.to_json())
+            self._record_outcome(request.request_id, result.to_json(), _request_digest(request))
         return [ack, self.message("command.result", result.to_json())]
 
     def _stored_outcome(self, request_id: str) -> dict[str, Any] | None:
@@ -957,9 +981,16 @@ class WorkerSession:
             self.audit("outcomes.unavailable", error=type(exc).__name__)
             return None
 
-    def _record_outcome(self, request_id: str, result: dict[str, Any]) -> None:
+    def _stored_digest(self, request_id: str) -> str | None:
         try:
-            self.outcomes.record(request_id, result)
+            return self.outcomes.digest(request_id)
+        except (OSError, sqlite3.Error) as exc:
+            self.audit("outcomes.unavailable", error=type(exc).__name__)
+            return None
+
+    def _record_outcome(self, request_id: str, result: dict[str, Any], digest: str) -> None:
+        try:
+            self.outcomes.record(request_id, result, digest)
         except (OSError, sqlite3.Error) as exc:
             self.audit("outcomes.unavailable", error=type(exc).__name__)
 

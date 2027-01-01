@@ -214,6 +214,12 @@ def composer_is_empty(screen: str) -> bool:
     return False
 
 
+def holds_draft(screen: str) -> bool:
+    """Whether the input line shows typed but unsent text; a menu entry or a screen without an input line has none."""
+    line = next((text for text in reversed(strip_escapes(screen).splitlines()) if COMPOSER_LINE.match(text.rstrip())), "")
+    return bool(line) and not re.match(r"^[\s│┃|]*[›❯>]\s*\d+\. ", line) and not composer_is_empty(screen)
+
+
 class TaskNoticeDelivery:
     """Per-operation delivery state: the event cursor, the announcements waiting, and the pane quiet timer."""
 

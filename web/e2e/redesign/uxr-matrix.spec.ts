@@ -137,8 +137,8 @@ uxr({ t: "T31", uxr: ["UXR-027"], needs: [] }, "interactive elements are at leas
 const TEXT_SPACING = "* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-block-end: 2em !important; }";
 for (const def of PAGES) {
   uxr({ t: "T32", uxr: ["UXR-026"], needs: needsFor(def) }, `${def.id}: reflows at 320x225 (400%), with 200% text, with text spacing and in both orientations`, async ({ page }, info) => {
-    // Under the text-spacing stylesheet Firefox lays the rows of xterm.js out higher than the pane that holds them and clips them; Chromium does not (the same on the commit before the merge of main).
-    pw.skip(def.id === "mission" && info.project.name.startsWith("firefox"), "the terminal pane of the mission page clips its rows under the text-spacing stylesheet in Firefox");
+    // Under the text-spacing stylesheet Firefox and WebKit lay the rows of xterm.js out higher than the pane that holds them and clips them; Chromium does not (the same on the commit before the merge of main).
+    pw.skip(def.id === "mission" && /^(firefox|webkit)/.test(info.project.name), "the terminal pane of the mission page clips its rows under the text-spacing stylesheet in Firefox and WebKit");
     await openApp(page, def.mock, def.path);
     await page.locator(def.ready).first().waitFor();
     const problems = () => reflowProblems(page);

@@ -1,6 +1,6 @@
 // "Session" details of a mission (PRD-015): provider and model, the task being worked on, how long the current run has taken, the last line the
 // provider printed, and the history of runs (turns). Everything comes from `facts.ts`; a value the worker does not report is left out, never guessed.
-import { h } from "../../dom";
+import { h, hc } from "../../dom";
 import { fields } from "./kit";
 import { durationText, sessionFacts, turnLine, type Turn } from "./facts";
 
@@ -21,7 +21,7 @@ export interface SessionInfo {
 const HISTORY_SHOWN = 10;
 
 export function sessionInfo(): SessionInfo {
-  const body = h("div", { class: "disclosure-body" }, h("p", { class: "muted" }, "Loading..."));
+  const body = hc("div", "disclosure-body", hc("p", "muted", "Loading..."));
   // Closed, so the side column keeps its height; the summary says what matters at a glance (provider, model, task, elapsed time).
   const glance = h("span", { class: "muted small", "data-q": "session-glance" });
   const el = h("details", { class: "disclosure", id: "session-details" }, h("summary", {}, h("span", {}, "Session"), glance), body);
@@ -43,13 +43,13 @@ export function sessionInfo(): SessionInfo {
       key = next;
       const nodes: Node[] = [];
       if (rows.length) nodes.push(fields("about-fields session-facts", rows));
-      else nodes.push(h("p", { class: "muted" }, "The worker has not reported a provider run yet."));
+      else nodes.push(hc("p", "muted", "The worker has not reported a provider run yet."));
       if (turns.length) {
         nodes.push(
-          h("h3", { class: "session-turns-title" }, `Turn history (${f.turns.length})`),
+          hc("h3", "session-turns-title", `Turn history (${f.turns.length})`),
           h("ol", { class: "session-turns", "aria-label": "Provider runs, newest first" }, ...turns.map((t) => h("li", { "data-outcome": t.outcome }, turnLine(t, m.nowMs)))),
         );
-        if (f.turns.length > turns.length) nodes.push(h("p", { class: "muted small" }, `Showing the newest ${turns.length} of ${f.turns.length} runs.`));
+        if (f.turns.length > turns.length) nodes.push(hc("p", "muted small", `Showing the newest ${turns.length} of ${f.turns.length} runs.`));
       }
       body.replaceChildren(...nodes);
     },

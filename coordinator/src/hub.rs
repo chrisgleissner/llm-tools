@@ -81,7 +81,9 @@ pub enum SendResult {
 pub struct Hub {
     conns: Mutex<HashMap<String, ConnHandle>>,
     terms: Mutex<HashMap<String, TermEntry>>,
-    pub stream: broadcast::Sender<Arc<str>>,
+    /// Browser notices. The first element is `None` for everyone, or the only principal besides admins that may
+    /// see the message (empty: admins only).
+    pub stream: broadcast::Sender<(Option<Arc<str>>, Arc<str>)>,
     next_id: AtomicU64,
     active: AtomicUsize,
     /// Worker names with a connection that has not sent its hello yet.
@@ -371,6 +373,7 @@ impl Hub {
 
     pub fn publish(&self, value: serde_json::Value) {
         let mut value = value;
+        let mut audience = None;
         // Live notifications tell the SPA what changed; detail is fetched from the bounded API.
         // Retaining an event batch or command result here multiplies its size by the ring and pins
         // it for every browser subscriber, which used to let one large payload consume hundreds
@@ -386,6 +389,8 @@ impl Hub {
                     if let Some(command) = object.get_mut("command").and_then(serde_json::Value::as_object_mut) {
                         command.remove("request");
                         command.remove("result");
+                        let creator = command.remove("creator");
+                        audience = Some(Arc::from(creator.as_ref().and_then(serde_json::Value::as_str).unwrap_or("")));
                     }
                 }
                 _ => {}
@@ -393,7 +398,7 @@ impl Hub {
         }
         let text = value.to_string();
         if text.len() <= MAX_STREAM_MESSAGE_BYTES {
-            let _ = self.stream.send(Arc::from(text));
+            let _ = self.stream.send((audience, Arc::from(text)));
         }
     }
 }

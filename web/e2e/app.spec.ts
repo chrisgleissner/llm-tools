@@ -74,13 +74,14 @@ test("missions index is empty without workers and the SPA serves deep links", as
 });
 
 test("keyboard: skip link, navigation and sign-in work without a mouse", async ({ page, coord, browserName }) => {
-  test.skip(browserName === "webkit");
+  // WebKit, like Safari, leaves links out of the Tab order; Option+Tab walks every control.
+  const TAB = browserName === "webkit" ? "Alt+Tab" : "Tab";
   await setupViaUi(page, coord);
   await signOutViaUi(page);
   await page.goto("/login");
   await page.getByLabel("Username", { exact: true }).focus();
   await page.keyboard.type("admin");
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(TAB);
   await page.keyboard.type(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).focus();
   await page.keyboard.press("Enter");
@@ -94,7 +95,7 @@ test("keyboard: skip link, navigation and sign-in work without a mouse", async (
     marker.focus();
     marker.remove();
   });
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(TAB);
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
   // Keyboard focus is visible: the focused element has an outline.
   expect(await page.evaluate(() => getComputedStyle(document.activeElement as Element).outlineStyle)).not.toBe("none");
@@ -103,7 +104,7 @@ test("keyboard: skip link, navigation and sign-in work without a mouse", async (
   // Security notices add dismiss buttons ahead of navigation; keep the keyboard walk tied to
   // landmarks rather than a fragile fixed number of tab stops.
   for (let i = 0; i < 24; i++) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(TAB);
     reached.push(await name());
   }
   for (const label of ["LLM Bridge", "Inbox", "Workers", "Missions", "Sessions", "Usage"]) expect(reached.some((r) => r.includes(label)), `${label} in ${reached.join(" | ")}`).toBe(true);
@@ -148,7 +149,7 @@ test("diagnostics shows coordinator data", async ({ page, coord }) => {
   await expect(page.locator("dt", { hasText: "Live stream" }).locator("+ dd")).toHaveText("live");
 });
 
-test("static responses carry the security headers and the app logs no console errors", async ({ page, coord, request }) => {
+test("static responses carry the security headers and the app logs no console errors", async ({ page, coord, request, browserName }) => {
   const r = await request.get(coord.url + "/");
   const h = r.headers();
   expect(h["content-security-policy"]).toContain("default-src 'self'");
@@ -162,7 +163,8 @@ test("static responses carry the security headers and the app logs no console er
   expect(h["strict-transport-security"]).toBeTruthy();
   // No console errors (including CSP violations) while using the app.
   const problems: string[] = [];
-  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  // WebKit reports the Chromium and Firefox viewport key `interactive-widget` as an error and ignores it.
+  page.on("console", (m) => m.type() === "error" && !(browserName === "webkit" && m.text().startsWith('Viewport argument key "interactive-widget"')) && problems.push(m.text()));
   page.on("pageerror", (e) => problems.push(String(e)));
   await setupViaUi(page, coord);
   await navTo(page, "Diagnostics");

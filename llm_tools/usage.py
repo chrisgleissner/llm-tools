@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -1393,13 +1394,13 @@ def _copilot_payg_guidance(payg: CopilotPayg) -> str:
 def copilot_rows(cfg: Config, copilot_json: dict[str, Any] | None) -> list[UsageRow]:
     reset_epoch = common.copilot_monthly_reset_epoch()
     if not copilot_json:
-        rows = [UsageRow("Copilot", "monthly", None, "unavailable", reset_epoch, "copilot cli")]
+        rows = [UsageRow("Copilot", "monthly", None, "unavailable", None, "copilot cli")]
         if cfg.show_copilot_credits:
             rows.append(UsageRow("Copilot", "ai-credits", None, "unavailable", None, "copilot cli"))
         return rows
     source = copilot_json.get("source", "copilot cli")
     if copilot_json.get("available") is False:
-        rows = [UsageRow("Copilot", "monthly", None, "unavailable", reset_epoch, source)]
+        rows = [UsageRow("Copilot", "monthly", None, "unavailable", None, source)]
         if cfg.show_copilot_credits:
             rows.append(UsageRow("Copilot", "ai-credits", None, "unavailable", None, source))
         return rows
@@ -2307,16 +2308,55 @@ def render_from_provider_data(
     provider_data: dict[str, Any],
     generated_at: str | None = None,
     pending: "set[str] | None" = None,
+    terminal: bool | None = None,
 ) -> None:
+    """Print the JSON or the table. On a terminal, providers that are not installed are one line, not rows."""
     if cfg.json_output:
         _emit_json(cfg, provider_data, generated_at)
         return
-    rows, show_model = _build_usage_rows(cfg, provider_data, pending) if pending else _build_usage_rows(cfg, provider_data)
+    skip = not_installed(cfg, provider_data, pending) if (sys.stdout.isatty() if terminal is None else terminal) else ()
+    rows, show_model = _build_usage_rows(cfg, provider_data, pending, frozenset(skip))
     cols = fitted_columns_for_rows(cfg, rows, show_model)
     if not cfg.no_header:
         print_dashboard_header(cfg)
-        print_table_header(cfg, show_model, cols)
-    print_usage_rows(cfg, rows, cols)
+    _print_table_body(cfg, rows, show_model, cols, skip)
+
+
+def _print_table_body(cfg: Config, rows: list[Any], show_model: bool, cols: Any, skip: Sequence[str]) -> None:
+    """Column titles and rows, then the line about the providers left out. No titles when there is no row."""
+    if rows or not skip:
+        if not cfg.no_header:
+            print_table_header(cfg, show_model, cols)
+        print_usage_rows(cfg, rows, cols)
+    if skip and not any(getattr(row, "pending", False) for row in rows):  # a wrapped line would break the redraw of the early table
+        print(("\n" if rows else "") + not_installed_line(skip, nothing_shown=not rows))
+
+
+# The command each provider is read through; Z.ai has none, it needs an API key.
+PROVIDER_COMMANDS = {"claude": "claude", "codex": "codex", "copilot": "copilot", "kilo": "kilo", "minimax": "mmx", "opencode": "opencode"}
+
+
+def not_installed(cfg: Config, provider_data: dict[str, Any], pending: "set[str] | None" = None) -> list[str]:
+    """Visible providers that reported nothing and whose command (Z.ai: API key) is not on this computer."""
+    from .providers.zai import zai_api_key
+
+    names = []
+    for name in (*PROVIDER_COMMANDS, "zai"):
+        data = provider_data.get(name)
+        available = data.get("available") is not False if isinstance(data, dict) else bool(getattr(data, "available", False))
+        if name in (pending or ()) or not provider_visible(cfg, name) or available:
+            continue
+        if not (zai_api_key() if name == "zai" else common.have_cmd(PROVIDER_COMMANDS[name])):
+            names.append(name)
+    return names
+
+
+def not_installed_line(names: Sequence[str], *, nothing_shown: bool = False) -> str:
+    """One line that names the providers left out of the table and the next step."""
+    labels = ", ".join(PENDING_ROW_LABELS[name][0] + (" (no API key)" if name == "zai" else "") for name in names)
+    if nothing_shown:
+        return f"No provider is installed ({labels}) · install one and sign in, then check it with: llm-bridge doctor"
+    return f"Not installed: {labels} · after installing one, check it with: llm-bridge doctor"
 
 
 def render_from_service_payload(cfg: Config, payload: dict[str, Any]) -> bool:
@@ -2407,6 +2447,7 @@ def _build_usage_rows(
     cfg: Config,
     provider_data: dict[str, Any],
     pending: "frozenset[str] | set[str] | None" = None,
+    skip: "frozenset[str]" = frozenset(),
 ) -> tuple[list[Any], bool]:
     pending = pending or frozenset()
     builders: list[tuple[str, Any]] = [
@@ -2420,7 +2461,7 @@ def _build_usage_rows(
     ]
     rows: list[UsageRow] = []
     for name, build in builders:
-        if not provider_visible(cfg, name):
+        if name in skip or not provider_visible(cfg, name):
             continue
         rows.extend([pending_row(name)] if name in pending else build())
     # Route rows are appended in their declared config order so the
@@ -2701,7 +2742,7 @@ def _render_once_progressive(cfg: Config) -> None:
         render_from_provider_data(cfg, reads.snapshot())
         return
     pending = set(reads.pending())
-    partial = _capture(lambda: render_from_provider_data(cfg, reads.snapshot(), pending=pending))
+    partial = _capture(lambda: render_from_provider_data(cfg, reads.snapshot(), pending=pending, terminal=True))
     if len(partial) + 2 >= _terminal_rows():
         progress = new_progress()
         progress.start()
@@ -2825,12 +2866,7 @@ def render_watch_frame(cfg: Config) -> None:
         if cfg.json_output:
             _emit_json(cfg, provider_data, generated_at)
         else:
-            rows, show_model = _build_usage_rows(cfg, provider_data)
-            cols = fitted_columns_for_rows(cfg, rows, show_model)
-            if not cfg.no_header:
-                print_dashboard_header(cfg)
-                print_table_header(cfg, show_model, cols)
-            print_usage_rows(cfg, rows, cols)
+            render_from_provider_data(cfg, provider_data)
         return
 
     # 1. Home the cursor (no full-screen wipe → no flicker) and paint the
@@ -2847,9 +2883,10 @@ def render_watch_frame(cfg: Config) -> None:
 
     # 3. The data is in — fill in the table beneath the header, clearing each
     #    line, then erase any rows left over from a previous, taller frame.
-    rows, show_model = _build_usage_rows(cfg, provider_data)
+    skip = not_installed(cfg, provider_data)
+    rows, show_model = _build_usage_rows(cfg, provider_data, skip=frozenset(skip))
     cols = fitted_columns_for_rows(cfg, rows, show_model)
-    body_lines = _capture(lambda: (print_table_header(cfg, show_model, cols), print_usage_rows(cfg, rows, cols)))
+    body_lines = _capture(lambda: _print_table_body(cfg, rows, show_model, cols, skip))
     for line in body_lines:
         out.write(f"{line}\033[K\n")
     out.write("\033[J")

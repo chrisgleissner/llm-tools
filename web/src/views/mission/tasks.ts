@@ -1,7 +1,7 @@
 // The Tasks panel (spec 8.1): TaskRow with at most two visible buttons and an overflow menu, completed tasks grouped under a
 // disclosure, the inline "Add task" field, and the Evidence block of the selected task.
 import * as api from "../../api";
-import { button, disclosure, emptyState, h, hooks, patch, setBusy, statePill } from "../../dom";
+import { button, disclosure, emptyState, h, hooks, patch, setBusy, statePill, hc } from "../../dom";
 import { menu, type MenuItem } from "../../menu";
 import { deriveState } from "../../state";
 import { type TaskActions } from "./actions";
@@ -34,9 +34,9 @@ export function tasksPanel(ctx: PageCtx, actions: TaskActions, onAdd: (prompt: s
   let completedOpen = false;
   let signature = "";
 
-  const headBox = h("div", { class: "panel-head" });
-  const notices = h("div", { class: "panel-notices" });
-  const listBox = h("div", { class: "task-list-box" });
+  const headBox = hc("div", "panel-head");
+  const notices = hc("div", "panel-notices");
+  const listBox = hc("div", "task-list-box");
   const evidenceBox = h("section", { class: "evidence", "aria-label": "Evidence", hidden: true });
 
   // ---- add task: one inline field, Enter sends, Shift+Enter adds a line
@@ -57,7 +57,7 @@ export function tasksPanel(ctx: PageCtx, actions: TaskActions, onAdd: (prompt: s
     },
     prompt,
     promptError,
-    h("div", { class: "actions" }, submit, button("Cancel", closeForm, { kind: "small" })),
+    hc("div", "actions", submit, button("Cancel", closeForm, { kind: "small" })),
   );
   prompt.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -163,19 +163,19 @@ export function tasksPanel(ctx: PageCtx, actions: TaskActions, onAdd: (prompt: s
     return h(
       "li",
       { class: `task-row${sel ? " selected" : ""}`, "data-entity": `task:${ctx.missionId}/${t.ordinal}`, "data-task": t.ordinal },
-      h("span", { class: "task-ord num" }, t.ordinal),
+      hc("span", "task-ord num", t.ordinal),
       h(
         "div",
         { class: "task-main" },
         link,
-        h("div", { class: "task-meta" }, statePill(state, { dense: true }), t.priority > 0 ? h("span", { class: "pill-meta" }, `Priority ${t.priority}`) : null, t.status === "RUNNING" && ["PAUSED", "STOPPING"].includes(ctx.status()) ? h("span", { class: "pill-meta" }, "mission paused") : null),
+        hc("div", "task-meta", statePill(state, { dense: true }), t.priority > 0 ? hc("span", "pill-meta", `Priority ${t.priority}`) : null, t.status === "RUNNING" && ["PAUSED", "STOPPING"].includes(ctx.status()) ? hc("span", "pill-meta", "mission paused") : null),
       ),
-      h("div", { class: "task-actions" }, ...inlineButtons(t, state), menu({ label: `More actions for task ${t.ordinal}`, kind: "ghost small" }, menuItems(t))),
+      hc("div", "task-actions", ...inlineButtons(t, state), menu({ label: `More actions for task ${t.ordinal}`, kind: "ghost small" }, menuItems(t))),
     );
   }
 
   function renderHead(): void {
-    patch(headBox, [h("h2", { class: "panel-title" }, "Tasks"), button("Add task", () => (form.hidden ? openForm() : closeForm()), { icon: "plus", kind: "small", id: "add-task", reason: ctx.blocked(), action: "add-task" })]);
+    patch(headBox, [hc("h2", "panel-title", "Tasks"), button("Add task", () => (form.hidden ? openForm() : closeForm()), { icon: "plus", kind: "small", id: "add-task", reason: ctx.blocked(), action: "add-task" })]);
   }
 
   function renderList(): void {
@@ -205,7 +205,7 @@ export function tasksPanel(ctx: PageCtx, actions: TaskActions, onAdd: (prompt: s
         nodes.push(h("ul", { class: "task-list", "aria-label": "Open tasks" }, ...open.slice(0, openShown).map(row)));
         if (open.length > openShown) nodes.push(more(OPEN_PAGE, open.length - openShown, () => ((openShown += OPEN_PAGE), renderList())));
       }
-      if (data.total > data.tasks.length) nodes.push(h("p", { class: "notice info" }, `Showing the first ${data.tasks.length} of ${data.total} tasks.`));
+      if (data.total > data.tasks.length) nodes.push(hc("p", "notice info", `Showing the first ${data.tasks.length} of ${data.total} tasks.`));
       patch(listBox, nodes);
     }
   }
@@ -227,7 +227,7 @@ export function tasksPanel(ctx: PageCtx, actions: TaskActions, onAdd: (prompt: s
     evidenceBox.replaceChildren(h("h3", {}, `Evidence, task ${t.ordinal}`), view.el);
   }
 
-  const el = h("div", { class: "tasks-panel stack" }, headBox, form, notices, listBox, evidenceBox);
+  const el = hc("div", "tasks-panel stack", headBox, form, notices, listBox, evidenceBox);
   renderHead();
   renderList();
 

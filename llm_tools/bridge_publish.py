@@ -112,6 +112,14 @@ def git(cwd: str | Path, *args: str, timeout: float = GIT_TIMEOUT_SECONDS) -> Gi
     return GitResult(done.returncode, done.stdout.strip(), done.stderr.strip())
 
 
+def check_identity(cwd: str | Path, who: str) -> None:
+    """Raise ``ValueError`` when git has no author for ``who``'s commits here: the first verified task would be held."""
+    if all(git(cwd, "var", name).code == 0 for name in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
+        return
+    raise ValueError(f"{who} commits each verified task, but git has no name and email for the commits here. Set them, then run this command again:\n"
+                     '  git config --global user.name "Your Name"\n  git config --global user.email you@example.com')
+
+
 def commit_message(mission: dict[str, Any], task: dict[str, Any], summary: str) -> str:
     title = " ".join(str(task.get("title") or "").split())
     subject = f"Task {task['ordinal']}: {title}".rstrip(": ")
@@ -156,7 +164,7 @@ def _repo_state(cwd: str) -> tuple[str | None, str]:
 
 
 def commit_task(store: Any, mission: dict[str, Any], task: dict[str, Any], summary: str) -> bool:
-    """Commit the working directory after a verifier pass when the policy asks for it; returns False when it failed (mission held)."""
+    """Commit the working directory after a verifier pass when the policy asks for it; returns False when a failure held the mission."""
     policy = policy_of(mission.get("config"))
     if policy["commit"] != "per-task":
         return True

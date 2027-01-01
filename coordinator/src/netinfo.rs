@@ -147,15 +147,15 @@ mod tests {
 
     #[test]
     fn public_names_split_into_dns_names_and_addresses() {
-        let s = parse_public_names(" bridge.home.arpa, 192.168.1.20 ,[fd00::1],,bad name ");
+        let s = parse_public_names(" bridge.home.arpa, 192.0.2.20 ,[fd00::1],,bad name ");
         assert_eq!(s.hostnames, vec!["bridge.home.arpa".to_string()]);
-        assert_eq!(s.ips, vec!["192.168.1.20".parse::<IpAddr>().unwrap(), "fd00::1".parse::<IpAddr>().unwrap()]);
+        assert_eq!(s.ips, vec!["192.0.2.20".parse::<IpAddr>().unwrap(), "fd00::1".parse::<IpAddr>().unwrap()]);
     }
 
     #[test]
     fn fib_trie_local_addresses() {
-        let text = "Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 0.0.0.0\n        /0 universe UNICAST\n     +-- 127.0.0.0/8 2 0 2\n        |-- 127.0.0.1\n           /32 host LOCAL\n     +-- 192.168.1.0/24 2 0 2\n        |-- 192.168.1.0\n           /32 link BROADCAST\n        |-- 192.168.1.20\n           /32 host LOCAL\n";
-        assert_eq!(parse_fib_trie(text), vec![Ipv4Addr::new(127, 0, 0, 1), Ipv4Addr::new(192, 168, 1, 20)]);
+        let text = "Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 0.0.0.0\n        /0 universe UNICAST\n     +-- 127.0.0.0/8 2 0 2\n        |-- 127.0.0.1\n           /32 host LOCAL\n     +-- 192.0.2.0/24 2 0 2\n        |-- 192.0.2.0\n           /32 link BROADCAST\n        |-- 192.0.2.20\n           /32 host LOCAL\n";
+        assert_eq!(parse_fib_trie(text), vec![Ipv4Addr::new(127, 0, 0, 1), Ipv4Addr::new(192, 0, 2, 20)]);
     }
 
     #[test]
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn hostname_names() {
-        assert_eq!(clean_hostname("Mickey\n").as_deref(), Some("mickey"));
+        assert_eq!(clean_hostname("Buildhost\n").as_deref(), Some("buildhost"));
         assert_eq!(clean_hostname("bad name"), None);
         assert_eq!(clean_hostname("localhost"), None);
         assert_eq!(names_for_host("pi"), vec!["pi", "pi.home.arpa"]);

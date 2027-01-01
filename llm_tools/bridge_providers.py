@@ -45,13 +45,14 @@ QUESTION_CLAUDE_IDLE = "claude-idle"
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")
 _OPAQUE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{7,127}\Z")  # a leading dash would be read as an option by the provider CLI
 
-_DECORATION = r"^[\s■●⎿✻▐│|>*•·]*"
+_DECORATION = r"^[\s■●⎿✻▐✗⚠]*"  # not |, > or *: those begin table rows, quotes and list items
 _APOSTROPHE = "['’]"
 _CLAUDE_LIMIT = re.compile(
     _DECORATION + r"(?:"
-    r"(?:claude )?usage limit reached\b"
+    r"(?:claude (?:ai )?)?usage limit reached\b"
     r"|(?:\d+-hour|weekly|monthly|session|opus|sonnet)(?: \w+)? limit reached\b"
-    rf"|you{_APOSTROPHE}ve hit your (?:(?:usage|session|weekly|\d+-hour) )?limit\b"
+    rf"|you{_APOSTROPHE}ve (?:hit|reached) your (?:(?:usage|session|weekly|opus|sonnet|\d+-hour) )?limit\b"
+    rf"|you{_APOSTROPHE}re out of extra usage\b"
     r")",
     re.IGNORECASE,
 )
@@ -59,6 +60,11 @@ _CODEX_LIMIT = re.compile(
     _DECORATION + rf"you(?:{_APOSTROPHE}ve| have) (?:hit|reached) your usage limit\b",
     re.IGNORECASE,
 )
+
+
+# The work may print the same words, so these match only from the first column, in the full form the provider uses.
+_CLAUDE_429 = re.compile(r'(?:[■●⎿✗⚠] ?)?API Error: (?:Request rejected \(429\)|429 (?:\{"type":"error"|This request would exceed))')
+_CODEX_429 = re.compile(r"(?:[■●⎿✗⚠] ?)?(?:(?:ERROR|error|stream error): )?exceeded retry limit, last status: 429 Too Many Requests\b")
 
 
 def _flag(flag: str) -> re.Pattern[str]:
@@ -130,6 +136,7 @@ class ProviderSpec:
     idle_prompt: IdlePrompt | None = None  # how a native screen shows "waiting at the input prompt"; None: not detectable
     finish_idle_prompt: IdlePrompt | None = None  # input prompt used only by finish when ``idle_prompt`` is None (Copilot's is not trusted for notices)
     limit_notice_pattern: re.Pattern[str] | None = None
+    http_429_pattern: re.Pattern[str] | None = None  # the provider's own error line for an HTTP 429, from its first column
     question_detector: str = QUESTION_NONE
     notice_delivery: bool = False
     version_flag: str = "--version"
@@ -151,7 +158,7 @@ REGISTRY: dict[str, ProviderSpec] = {
         headless_argv=("codex", "exec", "{model}", "-C", "{cwd}", "{prompt}"),
         session_sources=frozenset({"codex:session_meta"}),
         resume_syntax=("resume",), resume_help_pattern=re.compile(r"(?im)^\s*resume(?:\s|$)"),
-        exit_command="/quit", idle_prompt=_CODEX_IDLE, limit_notice_pattern=_CODEX_LIMIT,
+        exit_command="/quit", idle_prompt=_CODEX_IDLE, limit_notice_pattern=_CODEX_LIMIT, http_429_pattern=_CODEX_429,
         question_detector=QUESTION_CODEX_QUEUED, notice_delivery=True,
     ),
     "claude": ProviderSpec(
@@ -162,7 +169,7 @@ REGISTRY: dict[str, ProviderSpec] = {
         session_sources=frozenset({"claude:system.init", "claude:transcript"}),
         resume_syntax=("--resume",), resume_help_pattern=_flag("--resume"),
         new_session_syntax=("--session-id",), new_session_pattern=_flag("--session-id"),
-        exit_command="/exit", idle_prompt=_CLAUDE_IDLE, limit_notice_pattern=_CLAUDE_LIMIT,
+        exit_command="/exit", idle_prompt=_CLAUDE_IDLE, limit_notice_pattern=_CLAUDE_LIMIT, http_429_pattern=_CLAUDE_429,
         question_detector=QUESTION_CLAUDE_IDLE, notice_delivery=True,
     ),
     "copilot": ProviderSpec(

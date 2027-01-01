@@ -147,7 +147,7 @@ export function inbox(root: HTMLElement): () => void {
 
   // ---- rendering
   function render(): void {
-    window.clearTimeout(renderTimer);
+    clearTimeout(renderTimer);
     if (disposed) return;
     const items = all();
     const workers = store.workers.length;
@@ -255,14 +255,14 @@ export function inbox(root: HTMLElement): () => void {
   }
 
   function scheduleRender(): void {
-    window.clearTimeout(renderTimer);
-    renderTimer = window.setTimeout(render, 30);
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(render, 30);
   }
 
   const signature = () => JSON.stringify([store.missions.map((m) => [m.worker, m.mission]), store.workers.map((w) => [w.name, w.state]), store.conn, store.loaded]);
   const scheduleDetails = (delay: number) => {
-    window.clearTimeout(detailTimer);
-    detailTimer = window.setTimeout(() => {
+    clearTimeout(detailTimer);
+    detailTimer = setTimeout(() => {
       fetchDetails(true);
       void renderPreview();
     }, delay);
@@ -281,7 +281,7 @@ export function inbox(root: HTMLElement): () => void {
     if (m.type === "event") scheduleDetails(1200);
   });
   // The relative times ("updated 3m") and the details are refreshed while the tab is visible.
-  const clock = window.setInterval(() => {
+  const clock = setInterval(() => {
     if (document.visibilityState !== "visible") return;
     render();
     fetchDetails(true, true);
@@ -293,7 +293,7 @@ export function inbox(root: HTMLElement): () => void {
   if (store.loaded) scheduleDetails(0);
   else {
     // The shell loads the lists; if they cannot be loaded say so with a retry instead of waiting forever.
-    probeTimer = window.setTimeout(() => {
+    probeTimer = setTimeout(() => {
       if (store.loaded || disposed) return;
       api.get("/api/v1/missions?limit=1").catch((e) => {
         if (store.loaded || disposed) return;
@@ -306,10 +306,10 @@ export function inbox(root: HTMLElement): () => void {
 
   return () => {
     disposed = true;
-    window.clearTimeout(renderTimer);
-    window.clearTimeout(detailTimer);
-    window.clearTimeout(probeTimer);
-    window.clearInterval(clock);
+    clearTimeout(renderTimer);
+    clearTimeout(detailTimer);
+    clearTimeout(probeTimer);
+    clearInterval(clock);
     cancelSkeleton?.();
     unsubscribe();
     unDetails();

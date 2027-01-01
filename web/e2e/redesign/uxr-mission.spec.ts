@@ -190,7 +190,7 @@ uxr({ t: "T15", uxr: ["UXR-009"], needs: [...ALL_MISSION_WPS] }, "activity shows
   expect(await page.locator("[data-event-class]:not([data-event-class=milestone]):visible").count(), "visible non-milestone rows by default").toBe(0);
   const footer = page.locator("[data-plumbing-count]");
   await expect(footer).toBeVisible();
-  const hidden = 1 + 4 + 2; // one heartbeat in the fixture, four heartbeats and two capacity refreshes pushed
+  const hidden = 3 + 4 + 2; // one heartbeat, one provider selection and one queued command in the fixture, four heartbeats and two capacity refreshes pushed
   await expect.poll(async () => `${await footer.getAttribute("data-plumbing-count")} ${await footer.textContent()}`).toContain(String(hidden));
   await evidence(page, info, ["UXR-009"], "activity-default");
   await footer.getByRole("button", { name: /show/i }).click();

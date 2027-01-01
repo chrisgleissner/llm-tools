@@ -35,11 +35,11 @@ STATUS_BYTE_LIMIT = 16 * 1024
 # histories are left out; they have their own reads.
 _TASK_FIELDS = (
     "id", "mission_id", "ordinal", "title", "status", "status_label", "priority", "ordering", "revision", "origin",
-    "proposal_status", "proposed_by_operation", "depends_on_ordinals", "pending", "created_at", "updated_at",
+    "proposal_status", "proposed_by_operation", "depends_on_ordinals", "pending", "created_at", "updated_at", "verifier_failure",
 )
 _FINISHED_TASK_STATUSES = frozenset({"COMPLETED", "CANCELLED"})
 # Parts dropped, in this order, when the result is still over STATUS_BYTE_LIMIT after the field limits.
-_OPTIONAL_PARTS = ("capacity", "waiting", "stations", "operations", "pending_commands", "provider_wait", "awaiting_answer")
+_OPTIONAL_PARTS = ("capacity", "waiting", "retry_wait", "provider_blocks", "stations", "operations", "pending_commands", "provider_wait", "limit_notice", "awaiting_answer")
 
 
 def _clip(text: str, limit: int) -> str:

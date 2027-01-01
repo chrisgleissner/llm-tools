@@ -209,9 +209,18 @@ def status_snapshot(
     params = ProjectionParams(task_limit, task_offset, search, event_offset, event_anchor, prompt_chars)
     with open_store(readonly=True) as store:
         snapshot = project_snapshot(store, mission_id, params=params)
+        from . import bridge_group_store, bridge_setup
+
+        setup_since = bridge_setup.running_since(store.db, mission_id)
+        place = bridge_group_store.waiting_place(store.db, mission_id)
     lifecycle = snapshot.get("lifecycle")
     if isinstance(lifecycle, dict):
         lifecycle["controller_running"] = controller_running(mission_id)
+        if lifecycle["controller_running"]:
+            if setup_since:
+                snapshot["setting_up_since"] = setup_since
+            if place and (snapshot.get("mission") or {}).get("status") == "RUNNING":
+                snapshot["group_place"] = place
     mission = snapshot.get("mission")
     if isinstance(mission, dict):
         from .bridge_policy import effective_settings
@@ -243,6 +252,11 @@ def console_snapshot(
 
         with open_store(readonly=True) as store:
             result["agent_map"] = build_agent_map(store)
+    mission = result["mission"]
+    if mission.get("isolation") == "worktree" and mission.get("status") in FINISHED_MISSION_STATUSES:
+        from .bridge_isolation import is_uncommitted
+
+        result["uncommitted_work"] = is_uncommitted(mission)
     return result
 
 
@@ -372,7 +386,7 @@ def _is_read_only(args: argparse.Namespace) -> bool:
     if command == "proposal":
         return getattr(args, "proposal_action", "") == "list"
     if command == "rotation":
-        return not any(getattr(args, key, None) is not None for key in ("set_list", "routes", "providers"))
+        return not any(getattr(args, key, None) is not None for key in ("set_list", "routes", "providers", "unblock"))
     return False
 
 
@@ -396,6 +410,10 @@ def _resolve_parsed_mission(args: argparse.Namespace, *, optional: bool = False,
                 prefer_station=getattr(args, "command", "") in {"attach", "detach"},
                 reopen_completed=getattr(args, "command", "") == "task" and getattr(args, "task_action", "") == "add",
                 station_command=getattr(args, "command", "") in {"attach", "detach", "finish", "station"},
+                deleting=getattr(args, "command", "") == "mission" and getattr(args, "mission_action", "") == "delete",
+                controlling=getattr(args, "command", "") in {"rotation", "pause", "stop", "cancel"},
+                starting=getattr(args, "command", "") == "start",
+                notify=lambda text: print(text, file=sys.stderr),
             )
             setattr(args, attribute, resolved)
     except MissionNotFound:
@@ -651,8 +669,12 @@ def _apply_operator_effect(store: BridgeStore, mission_id: str, payload: dict[st
             approved = bool(payload.get("approved", False))
             if not approved and not str(payload.get("evidence", "")).strip():
                 raise ValueError(fmt.verify_needs_message(verified.get("ordinal", task_id), mission_id))
+            if approved and any(row["id"] == task_id for row in store.verifier_running_tasks(mission_id)):
+                raise TransitionError(f"task {verified.get('ordinal', task_id)} cannot be approved yet: the verifier is still running · wait for it with: llm-bridge wait {mission_id[:8]}")
             # Without --approve, evidence is recorded and the task keeps awaiting approval.
             result = store.verify_task(task_id, evidence=str(payload.get("evidence", "")), approved=approved, record_only=not approved)
+            if approved and verified.get("verifier_failure"):
+                result["verifier_failure"] = verified["verifier_failure"]  # the receipt says what the operator overrode
         elif action == "task.reject":
             task_id = int(payload["task_id"])
             _require_task(store, mission_id, task_id)
@@ -870,7 +892,7 @@ def _task_result(args: argparse.Namespace, *, preserve_receipt: bool = False) ->
             result = commands.dispatch(commands.CommandRequest("task.show", {"task_id": task_id}, mission_id=args.mission))
         elif args.task_action in {"output", "diff"}:
             task_id = int(_resolve_task(store, args.mission, args.task, args.task_by_id)["id"])
-            result = commands.dispatch(commands.CommandRequest(f"task.{args.task_action}", {"task_id": task_id}, mission_id=args.mission))
+            result = commands.dispatch(commands.CommandRequest(f"task.{args.task_action}", {"task_id": task_id, **({"verifier": True} if getattr(args, "verifier", False) else {})}, mission_id=args.mission))
         else:
             task = _resolve_task(store, args.mission, args.task, args.task_by_id)
             payload: dict[str, Any] = {"task_id": int(task["id"])}
@@ -1043,6 +1065,8 @@ def dispatch_console_command(mission_id: str, command_line: str) -> str | Termin
                 return topic_text(" ".join(words[1:]))
             return topic_text("console")
 
+        if command in {"wait", "mcp", "skill", "group"} and "--help" not in words and "-h" not in words:
+            return f"error: {command} does not run in the console; run llm-bridge {command} in a shell"
         if command == "missions" and len(words) == 1:
             return TerminalAction(mission_id, None, "pick")
         if command == "leave":
@@ -1299,10 +1323,10 @@ def require_launchable_rotation(config: dict[str, Any], providers: Any, routes: 
         raise ValueError(problem)
 
 
-def _read_prompt_args(parser: argparse.ArgumentParser, noun: str = "task", *, required: bool = True) -> None:
+def _read_prompt_args(parser: argparse.ArgumentParser, noun: str = "task", *, required: bool = True, aliases: tuple[str, ...] = ()) -> None:
     group = parser.add_mutually_exclusive_group(required=required)
     group.add_argument("--file", "--prompt-file", dest="prompt_file", metavar="PATH", help=f"read the {noun} prompt from PATH; '-' reads standard input")
-    group.add_argument("--prompt", help=f"the {noun} prompt as literal text; use --file for long prompts")
+    group.add_argument("--prompt", *aliases, help=f"the {noun} prompt as literal text; use --file for long prompts")
 
 
 
@@ -1372,9 +1396,12 @@ def _frozen_tool_config() -> str:
 
     path = toolconfig.config_path()
     try:
-        return path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
     except OSError:
         return ""
+    from .bridge_notify import strip_notify
+
+    return strip_notify(text)  # the webhook URL is a secret and is never stored with a mission
 
 
 
@@ -1531,6 +1558,10 @@ def _mission_delete_command(args: argparse.Namespace) -> int:
     status = str(saved["status"])
     if status not in DELETABLE_MISSION_STATUSES:
         raise TransitionError(mission_delete_refusal(args.mission, status))
+    if saved.get("isolation") == "worktree" and not getattr(args, "yes", False):
+        from .bridge_isolation import removal_preview
+
+        print(removal_preview(saved), file=sys.stderr)
     if not _confirm_delete(args, fmt.short_id(args.mission), fmt.clipped_name(saved.get("name", ""))):
         return EXIT_USAGE
     result = commands.dispatch(commands.CommandRequest("mission.delete", {"confirm": True, "force": bool(getattr(args, "force", False))}, mission_id=args.mission))
@@ -1578,7 +1609,7 @@ def _mission_creation_inputs(args: argparse.Namespace, *, auto_continue: bool) -
     from .bridge_templates import prepare_args
 
     auto_continue = prepare_args(args, auto_continue)
-    prompt = prompt_from(args)
+    prompt = "" if getattr(args, "issue", None) is not None else prompt_from(args)
     _resolve_mode_args(args)
     args.cwd = _validated_cwd(args.cwd)
     args.providers, args.routes = creation_rotation(args.providers, args.routes)
@@ -1609,7 +1640,15 @@ def _mission_creation_inputs(args: argparse.Namespace, *, auto_continue: bool) -
     if verifier:
         config["verifier"] = verifier
     config.update(_orchestration_config(args, config))
-    return prompt, config
+    from . import bridge_setup
+
+    config.update(bridge_setup.config_from(args))
+    from . import bridge_github
+
+    # Read last: every other option is valid before GitHub is asked, and nothing has been saved yet.
+    objective, github = bridge_github.creation_inputs(args)
+    config.update(github)
+    return objective or prompt, config
 
 
 def _publish_requirements(isolated: bool, has_verifier: bool) -> None:
@@ -1642,6 +1681,7 @@ def _orchestration_config(args: argparse.Namespace, config: dict[str, Any] | Non
         out["push_default_branch"] = True
     if out.get("commit", "none") != "none" or out.get("push", "never") != "never" or out.get("push_default_branch"):
         _publish_requirements(getattr(args, "isolate", "none") == "worktree", bool((config.get("verifier") or {}).get("argv")))
+        bridge_publish.check_identity(args.cwd, "--commit per-task")
     limits: dict[str, Any] = {key: getattr(args, name, None) for key, name in (("runs", "budget_runs"), ("wall_seconds", "budget_minutes"), ("provider_changes", "budget_provider_changes"), ("spend", "budget_spend"), ("currency", "budget_currency"))}
     budget: dict[str, Any] = {}
     for key, value in limits.items():
@@ -1657,6 +1697,8 @@ def _create_mission_with_task(store: BridgeStore, args: argparse.Namespace, prom
     """Create the mission and its first task; returns ``{"mission": ..., "task": ...}``."""
     name = args.name or derive_mission_name(prompt, "LLM Bridge mission")
     def create(cwd: str, config: dict[str, Any], **extra: Any) -> dict[str, Any]:
+        if getattr(args, "group_member", None):
+            extra["group"] = args.group_member
         if getattr(args, "template_tasks", None):
             from .bridge_templates import create_template_mission
 
@@ -1671,8 +1713,20 @@ def _create_mission_with_task(store: BridgeStore, args: argparse.Namespace, prom
     from . import bridge_isolation
 
     mission_id = uuid.uuid4().hex
+    with bridge_isolation.creating(default_state_dir(), mission_id) as intent:
+        mission, config = _create_isolated(args, config, name, mission_id, intent, create)
+    if "claude" in str(config.get("providers") or "") and not config.get("trust_folder"):
+        print("note: Claude Code asks once to trust the new worktree folder (Bridge does not edit Claude Code's trust settings); "
+              "choose \"Yes, I trust this folder\", or create the mission with --trust-folder.", file=sys.stderr)
+    return {"mission": mission, "task": store.get_task(int(mission["initial_task_id"]))}
+
+
+def _create_isolated(args: argparse.Namespace, config: dict[str, Any], name: str, mission_id: str, intent: int,
+                     create: Callable[..., dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    from . import bridge_isolation
+
     try:
-        facts = bridge_isolation.prepare(args.cwd, mission_id=mission_id, name=name, state_dir=default_state_dir())
+        facts = bridge_isolation.prepare(args.cwd, mission_id=mission_id, name=name, state_dir=default_state_dir(), intent=intent)
     except bridge_isolation.IsolationError as exc:
         raise TransitionError(str(exc)) from None
     verifier = config.get("verifier")
@@ -1689,10 +1743,7 @@ def _create_mission_with_task(store: BridgeStore, args: argparse.Namespace, prom
     except BaseException:
         bridge_isolation.discard(facts["origin_cwd"], facts["worktree_path"], facts["branch"])
         raise
-    if "claude" in str(config.get("providers") or "") and not config.get("trust_folder"):
-        print("note: Claude Code asks once to trust the new worktree folder (Bridge does not edit Claude Code's trust settings); "
-              "choose \"Yes, I trust this folder\", or create the mission with --trust-folder.", file=sys.stderr)
-    return {"mission": mission, "task": store.get_task(int(mission["initial_task_id"]))}
+    return mission, config
 
 
 def _legacy_prompt_mode(argv: list[str]) -> int:
@@ -1717,6 +1768,10 @@ def _legacy_prompt_mode(argv: list[str]) -> int:
     if args.no_start:
         print(fmt.format_mission_created(result))
         return 0
+    from .bridge_isolation import stays_uncommitted
+
+    if stays_uncommitted(mission):
+        print(fmt.uncommitted_notice(mission), file=sys.stderr)
     return start_mission(mission["id"], headless=args.headless, native_tui=args.native_tui, providers=args.providers, routes=args.routes)
 
 
@@ -2202,12 +2257,20 @@ MANAGED_ALLOWED: frozenset[tuple[str, str]] = frozenset({
     ("status", ""), ("events", ""), ("agents", ""), ("help", ""),
     ("task", "list"), ("task", "show"),
     ("proposal", "create"), ("proposal", "list"),
-    ("mission", "list"), ("missions", ""),
+    ("mission", "list"), ("missions", ""), ("group", "status"),
 })
 
 
 def _managed_session() -> bool:
-    return os.environ.get(MANAGED_ENV) == "1"
+    if os.environ.get(MANAGED_ENV) == "1":
+        return True
+    from .bridge_managed import ancestor_marker
+
+    inherited = ancestor_marker()
+    if inherited is None:
+        return False
+    os.environ.update(inherited)  # the mission scope check and child processes see the same marker
+    return True
 
 
 def _managed_allows(args: argparse.Namespace) -> bool:
@@ -2218,7 +2281,7 @@ def _managed_allows(args: argparse.Namespace) -> bool:
     by habit; it is not a security boundary.
     """
     command = str(args.command)
-    action_attribute = {"task": "task_action", "proposal": "proposal_action", "mission": "mission_action"}.get(command)
+    action_attribute = {"task": "task_action", "proposal": "proposal_action", "mission": "mission_action", "group": "group_action"}.get(command)
     action = str(getattr(args, action_attribute, "") or "") if action_attribute else ""
     if command == "missions" and getattr(args, "pick", False):
         return False
@@ -2454,7 +2517,15 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command == "attach" and args.client:
             return _fail("--client is only used by attach from an active Bridge console", "usage", EXIT_USAGE, False)
         if args.command != "_controller":
-            _resolve_parsed_mission(args, optional=args.command == "doctor")
+            try:
+                _resolve_parsed_mission(args, optional=args.command == "doctor")
+            except MissionNotFound:  # an ID that only a killed `mission create` knows: its branch name ends in it
+                from .bridge_delete import sweep_interrupted
+
+                found = sweep_interrupted(args.mission) if getattr(args, "mission_action", "") == "delete" and len(args.mission or "") >= MIN_MISSION_PREFIX else []
+                if not found:
+                    raise
+                return EXIT_WRONG_STATE if any(reason for _id, reason in found) else 0
             if _managed_session() and _managed_scope_violation(args):
                 reference = getattr(args, "mission", getattr(args, "agent_mission", None))
                 return _fail(f"{MANAGED_SCOPE_REFUSAL}; mission {str(reference or 'all missions')[:8]} is not yours", "refused-in-managed-session", EXIT_USAGE, bool(getattr(args, "json", False)))
@@ -2511,49 +2582,9 @@ def _main(argv: list[str] | None = None) -> int:
             return run_control(args.mission, dispatch=dispatch_console_command, snapshot=console_snapshot,
                                initial_view="Usage" if args.command == "usage" else "Bridge")
         if args.command == "resume":
-            from .bridge_runtime import _LOCK_STARTUP_WAIT_SECONDS
+            from .bridge_resume import run_resume
 
-            with open_store() as store:
-                mission = store.get_mission(args.mission)
-                probe = MissionLock(state_dir() / "locks", args.mission)
-                try:
-                    # A liveness probe (console, `mission list`) holds the lock for a moment; wait it out
-                    # instead of taking a probe for a controller.
-                    probe.acquire(timeout=_LOCK_STARTUP_WAIT_SECONDS)
-                except BlockingIOError:
-                    pass  # a controller already owns the mission; its rotation was checked when it started
-                else:
-                    probe.release()
-                    require_launchable_rotation(mission["config"], mission["config"].get("providers"), mission["config"].get("routes"), explicit=False)
-                result = _apply_operator_command(store, args.mission, {"action": "resume"})
-                config = mission["config"]
-            if result.get("status") == "REJECTED":
-                # A finished mission is not restarted; say why instead of launching a controller.
-                return _fail_rejected(result, "resume rejected", args.json)
-            lock = MissionLock(state_dir() / "locks", args.mission)
-            try:
-                lock.acquire(timeout=_LOCK_STARTUP_WAIT_SECONDS)
-            except BlockingIOError:
-                if not config.get("headless") and config.get("native_tui") and sys.stdin.isatty() and sys.stdout.isatty():
-                    from .bridge_runtime import mission_socket_path
-                    from .terminal import TmuxTerminalBackend
-
-                    handle = TmuxTerminalBackend().open_existing(
-                        mission_socket_path(args.mission),
-                        f"mission-{args.mission}",
-                    )
-                    return TmuxTerminalBackend().attach(handle)
-                _print_result(result, args.json, lambda value: fmt.format_command_receipt("resume", value, args.mission))
-                return 0
-            else:
-                lock.release()
-            return start_mission(
-                args.mission,
-                headless=bool(config.get("headless", False)),
-                native_tui=bool(config.get("native_tui", False)),
-                providers=config.get("providers"),
-                routes=config.get("routes"),
-            )
+            return run_resume(args)
         if args.command in {"start", "resume"}:
             with open_store() as store:
                 mission = store.get_mission(args.mission)
@@ -2652,11 +2683,23 @@ def _main(argv: list[str] | None = None) -> int:
                 from .bridge_templates import export_command
 
                 return export_command(args)
+            if args.mission_action == "pr":
+                from . import bridge_github
+
+                with open_store(readonly=True) as store:
+                    saved = store.get_mission(args.mission)
+                _print_result(bridge_github.pr_report(saved), args.json, bridge_github.format_pr_report)
+                return 0
             with open_store(readonly=args.mission_action == "list") as store:
                 if args.mission_action == "create":
                     prompt, config = _mission_creation_inputs(args, auto_continue=bool(args.auto_continue))
                     _warn_existing_folder_mission(store, args)
                     result = _create_mission_with_task(store, args, prompt, config)
+                elif args.mission_action == "set" and (args.setup is not None or args.setup_timeout is not None):
+                    from . import bridge_setup
+
+                    _print_result(bridge_setup.change(args), bool(args.json), lambda value: value["detail"])
+                    return 0
                 elif args.mission_action == "set":
                     result = commands.dispatch(commands.CommandRequest("mission.settings.patch", {
                         "auto_continue": None if args.auto_continue is None else args.auto_continue == "on",
@@ -2692,6 +2735,22 @@ def _main(argv: list[str] | None = None) -> int:
             result = commands.dispatch(commands.CommandRequest("mission.status", {"full": True}, mission_id=args.mission))
             _print_result(result, args.json, fmt.format_status)
             return 0
+        if args.command == "group":
+            from .bridge_groups import run_group
+
+            return run_group(args)
+        if args.command == "wait":
+            from .bridge_wait import run_wait
+
+            return run_wait(args)
+        if args.command == "mcp":
+            from .bridge_mcp import run_stdio
+
+            return run_stdio(allow_control=args.allow_control, allow_approval=args.allow_approval)
+        if args.command == "skill":
+            from .bridge_skill import run_skill
+
+            return run_skill(args)
         if args.command == "agents":
             from .bridge_agents import format_agent_map
 
@@ -2809,6 +2868,14 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command == "theme":
             _print_theme(args)
             return 0
+        if args.command == "notify":
+            from . import bridge_notify
+
+            if not args.test:
+                return _fail("notify needs --test: llm-bridge notify --test", "usage", EXIT_USAGE, args.json)
+            results = bridge_notify.send_test(bridge_notify.load())
+            _print_result({"channels": results}, args.json, lambda value: bridge_notify.format_test_results(value["channels"]))
+            return 0 if results and all(item["ok"] for item in results) else 1
         if args.command == "doctor" and getattr(args, "capabilities", False):
             from . import bridge_capabilities
 
@@ -2821,7 +2888,7 @@ def _main(argv: list[str] | None = None) -> int:
                 import shutil
 
                 tmux_available = bool(shutil.which("tmux"))
-                from . import bridge_doctor
+                from . import bridge_doctor, bridge_notify
 
                 integrity = store.db.execute("PRAGMA integrity_check").fetchone()[0]
                 verdict = bridge_doctor.readiness(providers, integrity=integrity)
@@ -2833,6 +2900,7 @@ def _main(argv: list[str] | None = None) -> int:
                     "tmux_available": tmux_available,
                     "mission": mission,
                     "providers": providers,
+                    "notifications": bridge_notify.channel_reports(bridge_notify.load()),
                     **verdict,
                     "next_steps": bridge_doctor.next_steps(
                         tmux_available=tmux_available, providers=providers,
@@ -2855,6 +2923,13 @@ def _main(argv: list[str] | None = None) -> int:
             if result.get("status") == "REJECTED":
                 return _fail_rejected(result, "station update rejected", args.json)
             _print_result(result, args.json, lambda value: fmt.format_command_receipt("station", value, args.mission))
+            return 0
+        if args.command == "rotation" and args.unblock is not None:
+            from . import bridge_rotation
+
+            with open_store(readonly=True) as store:
+                was_blocked = bridge_rotation.unblock(store.get_mission(args.mission)["config"], args.unblock)
+            _print_result({"schema_version": 1, "mission_id": args.mission, "unblocked": args.unblock, "was_blocked": was_blocked}, args.json, fmt.format_rotation)
             return 0
         if args.command == "rotation":
             params = {"set": args.set_list, "routes": args.routes, "providers": args.providers}

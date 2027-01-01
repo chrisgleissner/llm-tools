@@ -11,7 +11,9 @@ nothing.
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +68,21 @@ def _remove_station_files(mission_id: str) -> bool:
         return False
 
 
+def sweep_interrupted(prefix: str = "") -> list[tuple[str, str | None]]:
+    """Remove the worktrees and branches of creations that were killed; what is kept is named on stderr."""
+    from . import bridge_isolation
+
+    def exists(mission_id: str) -> bool:
+        with BridgeStore(store_path(), readonly=True) as reader:
+            return reader.db.execute("SELECT 1 FROM missions WHERE id=?", (mission_id,)).fetchone() is not None
+
+    found = bridge_isolation.discard_leftovers(default_state_dir(), prefix, exists)
+    for _mission_id, reason in found:
+        if reason:
+            print(f"note: {reason}", file=sys.stderr)
+    return found
+
+
 def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
     """Delete one mission by its full ID; raises ``TransitionError`` when it is not in a deletable state.
 
@@ -86,9 +103,10 @@ def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
 
         reason = bridge_isolation.unmerged_reason(before)
         if reason:
+            uncommitted = bridge_isolation.is_uncommitted(before)
             raise TransitionError(
                 f"mission {short} has work in its worktree {before['worktree_path']} on branch {before['branch']}: {reason}. "
-                f"Merge it from the repository with: git merge {before['branch']}; discard it with: git worktree remove --force {before['worktree_path']}; "
+                f"{'Commit and merge' if uncommitted else 'Merge'} it with: {bridge_isolation.merge_command(before, uncommitted)}; discard it with: git worktree remove --force {shlex.quote(str(before['worktree_path']))}; "
                 f"or delete the mission and keep the worktree and branch with: llm-bridge mission delete {short} --force")
     lock = MissionLock(state / "locks", mission_id)
     try:
@@ -103,6 +121,11 @@ def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
                 f"mission {short} still has a live provider station, so it cannot be deleted; close it with: llm-bridge stop --mission {short} "
                 "(or llm-bridge gc), then delete the mission"
             )
+        worktree: dict[str, Any] | None = None
+        if before.get("isolation") == "worktree":
+            from . import bridge_isolation
+
+            worktree = bridge_isolation.release(before)  # before the rows: afterwards nothing would remember its path
         with BridgeStore(store_path()) as store:
             result = store.delete_mission(mission_id)
         runtime = state / "runtime" / f"mission-{mission_id}"
@@ -113,11 +136,7 @@ def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
         (state / "locks" / f"mission-{mission_id}.lock").unlink(missing_ok=True)
     finally:
         lock.release()
-    worktree: dict[str, Any] | None = None
-    if before.get("isolation") == "worktree":
-        from . import bridge_isolation
-
-        worktree = bridge_isolation.release(before)
+    sweep_interrupted()
     return {
         "status": "DELETED",
         "mission_id": mission_id,
@@ -136,7 +155,7 @@ def _worktree_note(worktree: dict[str, Any] | None) -> str:
     if worktree is None:
         return ""
     if worktree["removed"]:
-        return f" · removed worktree {worktree['path']} and branch {worktree['branch']}"
+        return f" · removed worktree {worktree['path']} and branch {worktree['branch']}{worktree['with']}"
     return (f" · kept worktree {worktree['path']} on branch {worktree['branch']}: {worktree.get('reason', 'unmerged work')}; "
-            f"merge it from the repository with: git merge {worktree['branch']}; "
-            f"discard it with: git worktree remove --force {worktree['path']}")
+            f"{'commit and ' if worktree['uncommitted'] else ''}merge it with: {worktree['merge_command']}; "
+            f"discard it with: git worktree remove --force {shlex.quote(worktree['path'])}")

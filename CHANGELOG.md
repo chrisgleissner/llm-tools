@@ -10,19 +10,40 @@ Release notes for each tag are also published on the
 
 Changes on `main` since 1.4.0.
 
-- Distributed Bridge: an optional Rust coordinator (`bridge-coordinator`) lets several machines run missions that are managed from one place.
-- Worker service: `llm-bridge worker enroll|status|run|unenroll|install-service` enrols a machine with a coordinator and runs missions on it. Creation, restore, power and root access are separate opt-in enrolment flags that default off.
-- Web console: a browser interface served by the coordinator shows missions, tasks, events and remote terminals, with password login and `reset-password` recovery.
-- Remote CLI: `llm-bridge --target` and `remote` commands drive a coordinator from the command line, including on Windows.
-- Platforms: CI now runs the coordinator and the Python suite on macOS ARM64 and Intel, and the Windows component tests on Windows x86-64 and ARM64. Linux ARM64 and a container image are also built and tested.
-- Raspberry Pi Zero 2 W is a verified coordinator target, with a documented profile, memory and storage-wear measurements, and a container limit test.
-- Backup and restore of coordinator data, with a serving test and recovery documentation.
-- `llm-bridge mission delete` removes a finished mission and replicates the deletion to the coordinator.
-- Authentication for the coordinator and worker connections, with certificate trust instructions.
-- Fixes: native stop status, worker write timeouts, a worker cancel race, coordinator memory writes, a first-run folder-trust hint, a tmux review hint and a console navigation race.
-- Documentation: the Bridge operations guide is rewritten around operator tasks, and install and distributed guides are new.
-- Test suite: parallel runs with pytest-xdist, tmux start and soak flake fixes, soak and fault-injection harnesses, and a specification status register.
-- Release hygiene: website install commands and README platform claims are checked against `pyproject.toml` and the CI job names; Rich is documented as the only runtime dependency.
+### Upgrade notes
+
+The database moves from schema 10 to 11. Bridge writes a backup before it migrates, and 1.4.0 cannot open the migrated database. Stop running missions before you upgrade.
+
+Bridge now prunes old data: diagnostic events after 90 days, operation records of finished missions after 180 days, and the other events, run logs and verifier files of missions that finished more than 365 days ago. Change this under `[bridge.retention]` before the first start if you want to keep them ([Data retention](./docs/llm-bridge/operations.md#data-retention)).
+
+Scripts: exit statuses and `--json` error objects now follow the [command-line conventions](./docs/llm-bridge/operations.md#command-line-conventions).
+
+### New
+
+- Distributed Bridge (optional): a Rust coordinator, a worker service (`llm-bridge worker`), a web console with passkey sign-in, a REST API and a remote CLI (`llm-bridge --target`), with a container image. See [distributed use](./docs/distributed/overview.md).
+- Several agents at once: `llm-bridge group create|start|status|merge|stop|cancel|delete` runs issues or plan sections as missions in their own worktrees, with a limit on simultaneous provider runs; `group merge` combines the finished ones on a new branch and verifies each merge ([groups](./docs/llm-bridge/groups.md)). Members share usage limits, and one run at a time uses a provider with less than 20 % left. `--setup COMMAND` prepares each new worktree.
+- For scripts and agents: `llm-bridge wait`, an MCP server (`llm-bridge mcp`), `llm-bridge skill --install`, and `task output` and `task diff` to read what a run did ([agent interface](./docs/llm-bridge/agent-api.md)).
+- Missions: TOML templates (`mission create --template`, `mission export`), a git worktree per mission (`--isolate worktree`), budgets (`--budget-runs`, `--budget-minutes`, `--budget-provider-changes`, `--budget-spend`) and `mission delete`. The work of an isolated mission stays uncommitted in its worktree unless `--commit per-task` is given; `mission create`, `status`, `wait` and `mission delete` say so and print the command that commits and merges it.
+- Git and GitHub: Bridge can commit and push after a verified task (`--commit`, `--push`), take the objective from an issue (`--issue`), open a pull request (`--pr`) and turn failed checks and reviews into tasks (`--pr-feedback`). It never merges ([GitHub](./docs/llm-bridge/github.md)).
+- Notifications on the desktop, by command or by webhook, off until `[bridge.notify]` is set.
+- Native mode: a usage-limit notice on the provider's screen is detected, and a running provider is told about tasks added or amended during its run (`task_notices = false` turns this off).
+- `llm-bridge backup` and `restore`, `doctor --bundle` (a redacted diagnostic archive), `doctor --capabilities`, and an [uninstall guide](./docs/llm-bridge/uninstall.md).
+
+### Changed
+
+- When a provider reports its usage limit, Bridge reads the usage again and continues with the next ready provider; it blocks the provider until the reset only if the usage confirms the limit. A crash is retried after 60, 180 and 600 seconds, and `status` shows the next try. Repeated failures delay the next launch. A provider that is installed and signed in starts at once even when its usage cannot be read. Commands accept a mission's unique name, and `wait` without one uses the current folder.
+- `status` and the console show `verifier failed (exit N)`, and `task output --verifier` prints the verifier's output. `llm-usage` names providers that are not installed in one line.
+- Text printed by `llm-bridge` and the console was reworded after a usability review; `LLM_BRIDGE_ASCII=1` selects plain ASCII symbols.
+- CI covers macOS and Windows for the parts that support them, and Linux ARM64 ([platforms](./docs/reference.md#platforms)).
+
+### Fixed
+
+- `status`, `group status`, `wait` and notifications no longer report a task as failed while Bridge itself continues it after a failed provider run. Warning, traceback and quoted lines are no longer taken for a provider's question.
+- The stop status of a native provider, the folder-trust and tmux review hints, and a console navigation race.
+
+### Security
+
+- The llm-tools cache and Bridge state files are private to the user, and the `llm-usage` service unit is hardened.
 
 ## [1.4.0] - 2026-11-05
 

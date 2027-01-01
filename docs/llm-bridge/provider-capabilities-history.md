@@ -79,4 +79,4 @@ prompt submissions, not internal requests or retries made by a provider CLI.
 
 The hermetic `tests/test_terminal_attached.py` uses an actual outer PTY and
 production attach method to verify the terminal transport independently of paid
-providers; its latest recorded result belongs in progress.md and the test matrix.
+providers; its latest recorded result belongs in docs/archive/progress.md and the test matrix.

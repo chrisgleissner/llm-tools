@@ -7,10 +7,10 @@ import { expect, uxrStatic } from "./gate";
 const repo = resolve(import.meta.dirname, "../../..");
 const MATRIX: Array<[number, number]> = [[2560, 1440], [1280, 720], [768, 1024], [1024, 768], [430, 932], [360, 640], [320, 568], [740, 360], [568, 320]];
 
-uxrStatic({ t: "T45", uxr: ["UXR-037"], needs: [] }, "playwright.config.ts defines the nine matrix projects next to the four existing ones", async () => {
+uxrStatic({ t: "T45", uxr: ["UXR-037"], needs: [] }, "playwright.config.ts defines the nine matrix projects next to the six browser projects", async () => {
   const projects = config.projects ?? [];
   const names = projects.map((p) => p.name);
-  for (const existing of ["chromium-desktop", "chromium-mobile", "firefox-desktop", "firefox-mobile"]) expect(names, `existing project ${existing}`).toContain(existing);
+  for (const existing of ["chromium-desktop", "chromium-mobile", "firefox-desktop", "firefox-mobile", "webkit-desktop", "webkit-mobile"]) expect(names, `existing project ${existing}`).toContain(existing);
   for (const [w, h] of MATRIX) {
     const project = projects.find((p) => p.name === `matrix-${w}x${h}`);
     expect(project, `matrix project ${w}x${h}`).toBeDefined();
@@ -25,7 +25,7 @@ uxrStatic({ t: "T45", uxr: ["UXR-037"], needs: [] }, "playwright.config.ts defin
   const typing = projects.find((p) => p.name === "typing-flood");
   expect(String(typing?.testMatch), "typing-flood runs the typing spec only").toContain("uxr-typing");
   for (const p of projects.filter((q) => q.name !== "typing-flood")) expect(p.dependencies, `${p.name} waits for typing-flood`).toEqual(["typing-flood"]);
-  expect(projects.length, "typing-flood, lighthouse, four existing projects, nine matrix projects and two click-path projects").toBe(17);
+  expect(projects.length, "typing-flood, lighthouse, six browser projects, nine matrix projects and two click-path projects").toBe(19);
 });
 
 uxrStatic({ t: "T45", uxr: ["UXR-037"], needs: [] }, "the CI workflow runs the matrix projects", async () => {

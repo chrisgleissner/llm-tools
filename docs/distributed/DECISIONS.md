@@ -958,3 +958,16 @@ Second review follow-up. Replayed summaries (`replay: true` on the deferred `eve
 - PRD-013: restore is implemented as a guided console action with step-up (SEC2-008), as the spec requires. The register keeps PRD-013 at [~] until then, even if a diagnostics view merges earlier.
 - DOG-020: the remaining fixed write cost of about 32 KB per accepted batch is deferred to 1.6.0. Batching already bounds SD-card wear (see benchmarks.md). The rowid events-table rewrite is a large schema change with low benefit for one operator.
 - UX-001, UX-005, UX-010: the live persona observations are run once by an agent acting as each persona against the demo environment. The transcripts are kept as evidence instead of being waived.
+
+## D58 Route bundle caps raised for the new pages (2027-01-01)
+
+Approved by the maintainer on 2027-01-01. It replaces the earlier entries D58 and D59.
+
+- Routes `jsRaw`: 114900 to 123200 bytes (measured 123182). Routes `jsGzip`: 47000 to 49700 bytes (measured 49593 with Node's zlib and 49609 with the reference zlib). Each cap is the measured size rounded up, without further reserve.
+- The growth is lazily loaded feature code: the diagnostics view, the alerts, the command palette and the shortcut list.
+- The build minifies esbuild's output a second time with Terser (a pinned development dependency; xterm.js is left as it is). This took the initial JavaScript from 31419 to 30707 bytes compressed.
+- Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000), the terminal caps and the 2.5 s LCP limit, because every visit pays for the initial load.
+
+## D60 ORCH-007 waived: parallel work is groups of isolated missions (2027-01-01)
+
+`ORCH-007` (parallel tasks inside one mission) is waived; this replaces the D42 deferral of that row. Parallel work is provided by isolated missions (`ORCH-001`, `ORCH-002`), and `llm-bridge group` (spec "groups of missions", 2027-01-01, approved with the lead's decisions) runs several of them with one limit on provider runs. Concurrency inside one controller was rejected in that spec: one mission has one current operation, pane, review hold and pending commit, and parallel tasks would need a worktree per task. A group has no process of its own; each controller takes a place inside the `begin_operation` transaction, and the two group tables belong to schema 11.

@@ -33,7 +33,7 @@ name is an error (exit status 2) that lists the available names.
 | `[[tasks]]` | One entry per task, in order. `id` (local to the file), `title`, optional `body` (default: the title), optional `depends_on` (list of ids), optional `acceptance` (list of strings). |
 | `[verifier]` | `command` (split like `--verifier`) or `argv` (list), optional `files` (extra files to hash, relative to the mission folder), optional `timeout_seconds`. |
 | `[rotation]` | `providers` or `routes`, lists of names, checked like `--providers` / `--routes`. |
-| `[policy]` | `teams` (`"on"`/`"off"`), `token_spend`, `mode` (`native`, `background`, `headless`), `trust_folder`, `auto_continue`, `log_max_bytes`, `log_rotations`, `log_retained_runs`, `capacity_refresh_seconds`. |
+| `[policy]` | `teams` (`"on"`/`"off"`), `token_spend`, `mode` (`native`, `background`, `headless`), `commit`, `push`, `trust_folder`, `auto_continue`, `log_max_bytes`, `log_rotations`, `log_retained_runs`, `capacity_refresh_seconds`. |
 
 An unknown key is refused with its name. An unknown dependency id or a dependency
 cycle is refused before anything is saved. The mission folder is never part of a

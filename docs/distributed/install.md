@@ -16,6 +16,8 @@ worker, the audit log, day-to-day checks and troubleshooting are in
 measurements are in `benchmarks.md`. This file covers installation, certificate
 trust, backup of the coordinator, recovery and upgrades.
 
+To remove an installation, see [uninstall.md](uninstall.md).
+
 ## Container deployment (recommended)
 
 The image contains only the static `bridge-coordinator` binary and the web files
@@ -45,8 +47,8 @@ Run it with `container/compose.yaml`. By default it publishes port 8443 on
 `127.0.0.1` only. To reach it from the LAN, create `.env` next to `compose.yaml`:
 
 ```sh
-BRIDGE_PUBLISH_ADDRESS=192.168.1.20        # host LAN address (or 0.0.0.0 for every interface)
-BRIDGE_PUBLIC_NAMES=bridge.home.arpa,192.168.1.20
+BRIDGE_PUBLISH_ADDRESS=192.0.2.20        # host LAN address (or 0.0.0.0 for every interface)
+BRIDGE_PUBLIC_NAMES=bridge.home.arpa,192.0.2.20
 BRIDGE_PORT=8443                           # host port
 ```
 
@@ -202,7 +204,7 @@ details are in `coordinator.md`.
 
 - `127.0.0.1:8443` (default): only the machine itself. Use this behind a local reverse
   proxy or an SSH tunnel.
-- A specific LAN address such as `192.168.1.20:8443`: only that interface.
+- A specific LAN address such as `192.0.2.20:8443`: only that interface.
 - `0.0.0.0:8443` or `[::]:8443`: all interfaces.
 
 A non-loopback bind is refused unless `exposure = "lan"` or `"internet"`
@@ -230,11 +232,11 @@ exposure is not supported until the `exposure = "internet"` preconditions in the
 requirements are implemented.
 
 Firewall examples (documentation only; the installer does not change firewall
-settings). Replace `192.168.1.0/24` with your LAN subnet.
+settings). Replace `192.0.2.0/24` with your LAN subnet.
 
 ```sh
 # ufw
-sudo ufw allow from 192.168.1.0/24 to any port 8443 proto tcp
+sudo ufw allow from 192.0.2.0/24 to any port 8443 proto tcp
 sudo ufw deny 8443/tcp
 ```
 
@@ -245,7 +247,7 @@ table inet filter {
     type filter hook input priority 0; policy drop;
     ct state established,related accept
     iif lo accept
-    ip saddr 192.168.1.0/24 tcp dport 8443 accept
+    ip saddr 192.0.2.0/24 tcp dport 8443 accept
     # ip6 saddr fd00:1234::/64 tcp dport 8443 accept
   }
 }
@@ -736,7 +738,8 @@ Recommended settings:
 ### Verify a published image
 
 Release tags publish a multi-architecture image, sign its digest with the GitHub
-Actions identity, attach build provenance, and upload a CycloneDX SBOM. Replace
+Actions identity, attach build provenance, attest a CycloneDX SBOM to the digest and
+attach the SBOM to the GitHub release. The SBOM describes the amd64 image. Replace
 `OWNER`, `REPO`, `VERSION`, and `sha256:DIGEST` with the release values:
 
 ```sh
@@ -745,12 +748,15 @@ cosign verify "$IMAGE@sha256:DIGEST" \
   --certificate-identity-regexp="https://github.com/OWNER/REPO/.github/workflows/container-release.yml@refs/tags/.*" \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com
 gh attestation verify "oci://$IMAGE:VERSION" --repo OWNER/REPO
-gh run download RUN_ID -n coordinator-container-cyclonedx-VERSION
+cosign verify-attestation "$IMAGE@sha256:DIGEST" --type cyclonedx \
+  --certificate-identity-regexp="https://github.com/OWNER/REPO/.github/workflows/container-release.yml@refs/tags/.*" \
+  --certificate-oidc-issuer=https://token.actions.githubusercontent.com > /dev/null
+gh release download VERSION --repo OWNER/REPO -p container.cdx.json
 ```
 
 The first command checks the signature for the exact digest and the expected release
-workflow identity. The second verifies GitHub's provenance attestation; download the
-SBOM artifact from the same release workflow run.
+workflow identity. The second verifies GitHub's provenance attestation. The third
+verifies the SBOM attestation, and the last downloads the SBOM from the release.
 
 Verification commands for the deployed container:
 

@@ -234,8 +234,9 @@ class CapacityRefreshWorker:
     def stop(self) -> None:
         self._stop.set()
         with self._write_lock:
+            from . import common
+
             try:
-                from . import common
                 from .bridge_power import shared_wake_owners, update_wake_request
 
                 arm = update_wake_request(self.mission_id, None)
@@ -253,8 +254,8 @@ class CapacityRefreshWorker:
                         "result": "retained-prior" if "retained prior" in arm.detail else "armed" if arm.armed else "unavailable",
                         **common.diagnostic_clock_fields(),
                     })
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError, common.WakePlannerBusy):
+                pass  # busy: the own request is already removed, and the holder restores the plan after its cycle
         self.flush_retention_audit()
         # Capacity readers have bounded subprocess/network timeouts but can be
         # slower than a stop request. They are daemonized; the stop flag keeps

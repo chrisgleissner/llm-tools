@@ -120,7 +120,7 @@ export function menu(trigger: MenuTrigger, items: MenuItem[]): HTMLElement {
   const open = (focusLast = false): void => {
     if (pop || sheet) return;
     btn.setAttribute("aria-expanded", "true");
-    if (window.matchMedia(PHONE).matches) {
+    if (matchMedia(PHONE).matches) {
       const list = build(() => close(false));
       sheet = openPanel({ title: trigger.label, id: "menu-sheet", body: list, sheet: true });
       sheet.addEventListener("close", () => {

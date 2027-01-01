@@ -71,7 +71,9 @@ test("deriveState: tasks, workers and providers", () => {
 test("event classes: plumbing is never a milestone and unknown kinds are details", () => {
   for (const kind of ["controller-heartbeat", "capacity-refresh", "operation-process", "task-status-transition"]) expect(eventClass(kind), kind).toBe("plumbing");
   for (const kind of ["mission-created", "task-verified", "verification-failed", "provider-wait", "provider-handoff", "task-awaiting-answer"]) expect(eventClass(kind), kind).toBe("milestone");
-  for (const kind of ["command-applied", "operation-running", "provider-selection", "terminal-opened", "worker-connected", "something-new"]) expect(eventClass(kind), kind).toBe("detail");
+  for (const kind of ["command-applied", "command-queued", "provider-selection", "verifier-done"]) expect(eventClass(kind), kind).toBe("plumbing");
+  for (const kind of ["pull-request-failed", "pull-request-foreign-head"]) expect(eventClass(kind), kind).toBe("milestone");
+  for (const kind of ["operation-running", "terminal-opened", "worker-connected", "something-new"]) expect(eventClass(kind), kind).toBe("detail");
 });
 
 test("raw event data keeps only the allowlisted scalar fields", () => {

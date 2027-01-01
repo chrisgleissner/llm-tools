@@ -809,6 +809,12 @@ def stale_usage_provider(provider: str, source: str, source_mtime: int | None, e
     }
 
 
+def sample_is_too_old(mtime: int | None, env: dict[str, str] | None = None) -> bool:
+    """Whether a stored sample is from before ``LLM_USAGE_SAMPLES_SINCE``, which a reader sets that needs usage from after an event."""
+    since = num((env or os.environ).get("LLM_USAGE_SAMPLES_SINCE"))
+    return since is not None and (mtime is None or mtime < since)
+
+
 def stale_if_local_snapshot(
     provider: str,
     obj: dict[str, Any] | None,
@@ -818,7 +824,7 @@ def stale_if_local_snapshot(
 ) -> dict[str, Any] | None:
     if obj is None:
         return None
-    if local_snapshot_is_stale(source_mtime, env) and provider_snapshot_requires_fresh_source(obj, env):
+    if sample_is_too_old(source_mtime, env) or (local_snapshot_is_stale(source_mtime, env) and provider_snapshot_requires_fresh_source(obj, env)):
         return stale_usage_provider(provider, source, source_mtime, env)
     return obj
 
@@ -842,6 +848,8 @@ def _read_claude_usage_cache(
         if not cache.is_file() or cache.stat().st_size <= 0:
             return None
         mtime = int(cache.stat().st_mtime)
+        if sample_is_too_old(mtime, env):
+            return None
         norm = normalize_claude_obj(json.loads(cache.read_text(encoding="utf-8")), str(cache))
     except (OSError, json.JSONDecodeError):
         return None
@@ -5190,6 +5198,19 @@ def ledger_record_done(path: Path, cycle_id: str, woke_epoch: int, reliable: boo
     _append_ledger(path, record)
 
 
+def seconds_since_resume(env: dict[str, str] | None = None) -> int | None:
+    """Time since any process of this machine last saw it wake from a suspend cycle, or ``None``."""
+    try:
+        lines = suspend_ledger_path(env).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        record = read_json_text(line)
+        if isinstance(record, dict) and record.get("event") == "suspend_done" and record.get("sleep_observed") and isinstance(record.get("woke_epoch"), int):
+            return max(0, now_epoch(env) - record["woke_epoch"])
+    return None
+
+
 def incomplete_suspend_cycles(path: Path) -> list[dict[str, Any]]:
     """Suspend cycles with a start but no matching done -- i.e. a resume that
     never completed (a wedged/hard-reset cycle from a prior boot, or one in
@@ -5433,16 +5454,35 @@ class WakeArm:
     target_epoch: int | None = None
 
 
+class WakePlannerBusy(RuntimeError):
+    """Another process is in its suspend cycle, or changes the wake plan for longer than usual."""
+
+
+WAKE_PLANNER_WAIT_SECONDS = 2.0
+
+
 @contextmanager
-def wake_planner_lock(env: dict[str, str] | None = None) -> Iterator[None]:
-    """Serialize wake-plan owners and the full suspend cycle across processes."""
+def wake_planner_lock(env: dict[str, str] | None = None) -> Iterator[Callable[[], None]]:
+    """Serialize wake-plan owners and the suspend cycle across processes; yields the function that ends it early.
+
+    Raises :class:`WakePlannerBusy` after ``WAKE_PLANNER_WAIT_SECONDS``: a holder can wait for hours when the
+    machine did not go to sleep, and no other controller may hang on that.
+    """
     path = cache_root(env) / "llm-bridge" / "capacity-wakes" / "planner.lock"
     ensure_private_cache_dir(path.parent, env)
     with path.open("a+") as lock:
         os.chmod(path, 0o600)
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        deadline = time.monotonic() + WAKE_PLANNER_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise WakePlannerBusy("another process is using the wake planner") from None
+                time.sleep(0.05)
         try:
-            yield
+            yield lambda: fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
@@ -5600,6 +5640,7 @@ def _suspend_with_wake_locked(
     wake_arm: WakeArm | None = None,
     pre_suspend_check: Callable[[], str] | None = None,
     should_interrupt: Callable[[], bool] | None = None,
+    on_resume: Callable[[], None] = lambda: None,
     env: dict[str, str] | None = None,
 ) -> SuspendOutcome:
     """Suspend the machine now and reliably wake it at ``target_epoch``.
@@ -5730,6 +5771,7 @@ def _suspend_with_wake_locked(
             sleep_observed=True, phase="resume-observed", **wake_source_report(wakeups_before, env),
         )
         trim_ledger(ledger)
+        on_resume()  # the rest of the wait is an awake one
         _log("suspend_woke_early", {"cycle_id": cycle_id, "early_by_seconds": early, "method": arm.method})
 
     try:
@@ -5811,20 +5853,24 @@ def suspend_with_wake(
     should_interrupt: Callable[[], bool] | None = None,
     env: dict[str, str] | None = None,
 ) -> SuspendOutcome:
-    """Run the shared suspend cycle while owning the machine wake planner."""
-    with wake_planner_lock(env):
-        return _suspend_with_wake_locked(
-            target_epoch,
-            who=who,
-            logs=logs,
-            min_lead=min_lead,
-            watchdog=watchdog,
-            cycle_id=cycle_id,
-            wake_arm=wake_arm,
-            pre_suspend_check=pre_suspend_check,
-            should_interrupt=should_interrupt,
-            env=env,
-        )
+    """Run the shared suspend cycle, owning the machine wake planner until the resume is observed."""
+    try:
+        with wake_planner_lock(env) as release:
+            return _suspend_with_wake_locked(
+                target_epoch,
+                who=who,
+                logs=logs,
+                min_lead=min_lead,
+                watchdog=watchdog,
+                cycle_id=cycle_id,
+                wake_arm=wake_arm,
+                pre_suspend_check=pre_suspend_check,
+                should_interrupt=should_interrupt,
+                on_resume=release,
+                env=env,
+            )
+    except WakePlannerBusy as exc:
+        return SuspendOutcome(False, None, int(target_epoch), None, False, "none", "planner-busy", str(exc))
 
 
 # --- Failure backoff -------------------------------------------------------

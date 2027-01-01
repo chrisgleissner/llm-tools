@@ -83,8 +83,8 @@ def test_ascii_header_leaves_out_the_identity_bar_so_it_cannot_read_as_two_separ
 def test_left_clip_keeps_the_last_folder_segment_whole() -> None:
     from llm_tools.bridge_switcher import left_clip
 
-    assert left_clip("/home/chris/dev/llm-tools/repo2", 20) == "…/llm-tools/repo2"
-    assert left_clip("/home/chris/dev/llm-tools/repo2", 20, unicode=False) == ".../llm-tools/repo2"
+    assert left_clip("/home/demo/dev/llm-tools/repo2", 20) == "…/llm-tools/repo2"
+    assert left_clip("/home/demo/dev/llm-tools/repo2", 20, unicode=False) == ".../llm-tools/repo2"
     assert left_clip("/a/b", 20) == "/a/b"
     clipped = left_clip("/a/b/a-very-long-final-segment-name", 14)
     assert clipped.startswith("…") and clipped.endswith("segment-name") and len(clipped) <= 14
@@ -100,11 +100,11 @@ def test_ascii_clip_marks_the_cut_with_three_dots_not_a_tilde() -> None:
 def test_picker_folder_is_cut_from_the_left_in_ascii() -> None:
     from llm_tools import bridge_switcher as sw
 
-    rows = [sw.MissionEntry(mission_id="a" * 32, name="Release 2.0 hardening", status="RUNNING", cwd="/home/chris/projects/release-engineering/porter")]
-    picker = sw.MissionPicker(rows, unicode=False, home="/home/chris")
+    rows = [sw.MissionEntry(mission_id="a" * 32, name="Release 2.0 hardening", status="RUNNING", cwd="/home/demo/projects/release-engineering/porter")]
+    picker = sw.MissionPicker(rows, unicode=False, home="/home/demo")
     text = "\n".join(line for line, _ in picker.lines(24, 60))
     assert "~/p~" not in text and "p~e" not in text and "~" not in text.replace("~/", "")  # no `~` standing for a cut
-    narrow = "\n".join(line for line, _ in sw.MissionPicker(rows, unicode=False, home="/home/chris").lines(24, 40))
+    narrow = "\n".join(line for line, _ in sw.MissionPicker(rows, unicode=False, home="/home/demo").lines(24, 40))
     assert ".../porter" in narrow
 
 

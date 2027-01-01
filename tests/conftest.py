@@ -132,6 +132,8 @@ def _measure_terminal_children(monkeypatch: pytest.MonkeyPatch) -> None:
     """Measure real PTY children that inherit os.environ rather than env()."""
     if _parent_under_coverage():
         monkeypatch.setenv("COVERAGE_PROCESS_START", str(ROOT / "pyproject.toml"))
+        if not os.environ.get("COVERAGE_FILE"):  # the default is the child's working folder, where it reads as uncommitted work
+            monkeypatch.setenv("COVERAGE_FILE", str(ROOT / ".coverage"))
         paths = [str(ROOT), COVERAGE_SITE, os.environ.get("PYTHONPATH", "")]
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join(path for path in paths if path))
 
@@ -309,9 +311,15 @@ PROCFS_ONLY_MODULES = frozenset({
     "test_bridge_end_to_end", "test_bridge_completed_stop", "test_bridge_first_run_start", "test_bridge_native_e2e",
     "test_process_hygiene", "test_distributed_offline", "test_distributed_soak_harness", "test_distributed_chaos",
     "test_bridge_identity_read_race", "test_bridge_int011_int016", "test_bridge_orch_commit_budget",
+    "test_bridge_groups", "test_bridge_group_capacity", "test_bridge_group_events", "test_bridge_group_merge", "test_bridge_setup",
+    "test_bridge_github",  # its missions run a verifier, whose process identity comes from procfs
 })
 # Single tests in otherwise portable modules that read a process start token or /proc/self/cmdline.
 PROCFS_ONLY_TESTS = frozenset({
+    "tests/test_bridge_verifier_failed.py::test_a_failed_verifier_is_named_in_every_command_with_a_command_that_prints_its_output",
+    "tests/test_bridge_verifier_failed.py::test_the_console_names_the_failed_verifier_where_it_asks_for_the_decision",
+    "tests/test_bridge_verifier_failed.py::test_a_new_run_or_a_pass_ends_the_notice",
+    "tests/test_bridge_wait.py::test_approval_during_a_real_verifier_run",
     "tests/test_bridge_status_honesty.py::test_stop_force_with_no_provider_process_succeeds_and_says_so",
     "tests/test_bridge_status_honesty.py::test_start_after_stop_force_runs_the_interrupted_task_again",
     "tests/test_bridge_refresh.py::test_refresh_worker_records_heartbeat_then_delays_quota_refresh",
@@ -685,6 +693,7 @@ def env(tmp_path: Path, _private_runtime_dir: Path) -> dict[str, str]:
     # coverage.
     if _parent_under_coverage():
         extras["COVERAGE_PROCESS_START"] = str(ROOT / "pyproject.toml")
+        extras["COVERAGE_FILE"] = os.environ.get("COVERAGE_FILE") or str(ROOT / ".coverage")
     out.update(extras)
     if COVERAGE_SITE and COVERAGE_SITE not in out.get("PYTHONPATH", ""):
         out["PYTHONPATH"] = os.pathsep.join(p for p in (str(ROOT), COVERAGE_SITE) if p)

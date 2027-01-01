@@ -7,7 +7,7 @@ import math
 from dataclasses import field
 from . import bridge_theme
 from .bridge_glyphs import glyph
-from .bridge_event_text import _capacity_brief, _dict, _text
+from .bridge_event_text import _capacity_brief, _dict, _int_or_none, _text
 from .bridge_draw import _scrub
 from .bridge_console_commands import _MAX_DETAIL_ITEMS, _MAX_DETAIL_TEXT, _MAX_EVENT_ROWS, _MAX_STATION_ROWS, _MAX_TASK_ROWS, _cut_text, _items
 
@@ -93,6 +93,9 @@ def _project_tasks(value: object, limit: int = _MAX_TASK_ROWS) -> list[dict[str,
         for key in ("prompt", "acceptance", "evidence", "pending", "depends_on", "amendments"):
             if key in task:
                 item[key] = _bounded_task_value(task[key], preserve_newlines=key == "prompt")
+        failure = task.get("verifier_failure")
+        if isinstance(failure, dict):
+            item["verifier_failure"] = {"reason": _text(failure.get("reason") or "", 120), "exit_code": _int_or_none(failure.get("exit_code"))}
         output.append(item)
     return output
 
@@ -154,6 +157,14 @@ def _project_capacity(value: object) -> dict[str, object]:
     return result
 
 
+def _retry_projection(value: object) -> dict[str, object]:
+    failed = _dict(value)
+    return {
+        "provider": _text(failed.get("provider"), 40), "route": _text(failed.get("route") or "", 40), "exit_code": _int_or_none(failed.get("exit_code")),
+        "retry_epoch": failed.get("retry_epoch") if isinstance(failed.get("retry_epoch"), (int, float)) else None,
+    }
+
+
 def _bounded_snapshot(data: dict[str, object]) -> dict[str, object]:
     """Retain only the small projection needed for one UI refresh."""
     result: dict[str, object] = {}
@@ -167,6 +178,7 @@ def _bounded_snapshot(data: dict[str, object]) -> dict[str, object]:
     from .bridge_policy import effective_settings
 
     result["mission"]["execution_policy"] = effective_settings(_dict(mission.get("config")))  # type: ignore[index]
+    result["uncommitted_work"] = data.get("uncommitted_work") is True
     result["tasks"] = _project_tasks(data.get("tasks"))
     current_task = _dict(data.get("current_task"))
     if current_task:
@@ -209,6 +221,15 @@ def _bounded_snapshot(data: dict[str, object]) -> dict[str, object]:
             "until_epoch": waiting.get("until_epoch") if isinstance(waiting.get("until_epoch"), (int, float)) else None,
             "detail": _text(waiting.get("detail"), 240),
         }
+        if _dict(waiting.get("failed")):
+            result["waiting"]["failed"] = _retry_projection(waiting["failed"])  # type: ignore[index]  # the dict built above
+    if _dict(data.get("retry_wait")):
+        result["retry_wait"] = _retry_projection(data["retry_wait"])
+    shown = _dict(data.get("limit_notice"))
+    if shown:
+        result["limit_notice"] = {key: _text(shown.get(key) or "", 160) for key in ("provider", "notice", "model")} | {
+            "left_percent": shown["left_percent"] if isinstance(shown.get("left_percent"), (int, float)) else None, "running": shown.get("running") is True,
+        }  # type: ignore[operator]
     result["operations"] = _projected_rows(
         data.get("operations"),
         20,

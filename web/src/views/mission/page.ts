@@ -3,10 +3,10 @@
 // the segmented views; the pieces are in header.ts, tasks.ts, evidence.ts, activity.ts, about.ts and session.ts.
 import * as api from "../../api";
 import type { BridgeEvent } from "../../api";
-import { debounce, emptyState, button, h, patch } from "../../dom";
+import { debounce, emptyState, button, h, patch, hc } from "../../dom";
 import { humanizeEvent } from "../../event-humanizer";
 import { hasDigest, listedNeeds, missionState, onStream, refresh, store, subscribe, worker } from "../../store";
-import { announceNextPage, announceStreamEvent, confirmDialog as confirm, reportOutcome, type ToastAction } from "../../ui";
+import { announce, announceStreamEvent, confirmDialog as confirm, reportOutcome, type ToastAction } from "../../ui";
 import { aboutBlock } from "./about";
 import type { Control } from "./control";
 import { turnsFromEvents } from "./facts";
@@ -112,7 +112,7 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
   // ---- layout
   const head = h("div", { class: "mission-head", "data-l0": "mission.header" });
   const tabButtons = new Map<Tab, HTMLButtonElement>();
-  const tasksCount = h("span", { class: "n num" });
+  const tasksCount = hc("span", "n num");
   const tabsEl = h("div", { class: "seg mission-tabs", role: "tablist", "aria-label": "Mission views" });
   for (const [id, label] of Object.entries(TABS) as Array<[Tab, string]>) {
     const b = h(
@@ -156,13 +156,13 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
   // The Session block and the rotation and settings block are built after the first paint (see `mountExtras`): they are not part of what the page shows first.
   let info: SessionInfo | null = null;
   let control: Control | null = null;
-  const aboutBox = h("div", { class: "mission-about" }, about.el);
+  const aboutBox = hc("div", "mission-about", about.el);
   const panel = (id: Tab, el: HTMLElement) => h("div", { class: `mission-panel panel-${id}`, role: "tabpanel", id: `panel-${id}`, "aria-labelledby": `tab-${id}` }, el);
   const tasksWrap = panel("tasks", tasksP.el);
   const activityWrap = panel("activity", activityP.el);
-  const side = h("div", { class: "mission-side" }, tasksWrap, activityWrap);
+  const side = hc("div", "mission-side", tasksWrap, activityWrap);
   const page = h("div", { class: "mission-page", "data-tab": tab }, head, tabsEl, sessionSlot, side, aboutBox);
-  const wrap = h("div", { class: "mission-wrap" }, page);
+  const wrap = hc("div", "mission-wrap", page);
   // The page is shown once what decides the header's height is known: the attention of the mission (carried by the list entry, else read with the status),
   // so a late "Needs approval" does not push the session pane down after the page was on screen. The wait is bounded.
   let revealed = false;
@@ -173,14 +173,14 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
   const reveal = (): void => {
     if (!revealed) {
       revealed = true;
-      window.clearTimeout(revealTimer);
+      clearTimeout(revealTimer);
       wrap.style.removeProperty("visibility");
     }
     // Focus cannot move into a `visibility: hidden` page, so a pending focus request (`?focus=composer`) is applied once the page is shown and the pane is mounted, whichever comes last.
     if (session && focusWhenMounted) ((focusWhenMounted = false), session.focusComposer());
   };
   wrap.style.visibility = "hidden";
-  const revealTimer = window.setTimeout(reveal, 800);
+  const revealTimer = setTimeout(reveal, 800);
   root.append(wrap);
 
   /** One tab stop in the tablist: the selected tab, or, where the selected one is not shown (the Session tab beside the side column), the first tab that is. */
@@ -211,7 +211,7 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
     const title = name();
     const r = await api.deleteMission(workerName, missionId);
     if (r.outcome !== "applied") return void reportOutcome(r, "", "delete the mission");
-    announceNextPage(`Deleted mission "${title}".`, "applied");
+    announce(`Deleted mission "${title}".`, "applied");
     history.pushState(null, "", "/missions");
     window.dispatchEvent(new PopStateEvent("popstate"));
   }
@@ -295,11 +295,16 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
     if (sig === headSignature) return;
     headSignature = sig;
     const active = document.activeElement as HTMLElement | null;
-    const focused = active && head.contains(active) ? (active.getAttribute("data-action") ?? (active.getAttribute("aria-haspopup") === "menu" ? "menu" : "")) : null;
+    const focused = active && head.contains(active) ? (active.getAttribute("data-action") ?? (active.getAttribute("aria-haspopup") === "menu" ? "menu" : active.tagName === "H1" ? "h1" : null)) : null;
     head.setAttribute("data-entity", `mission:${workerName}/${missionId}`);
     patch(head, buildHeader(m, handlers)); // in place: an open "More mission actions" menu stays
     document.title = `${/^\(\d+\)\s/.exec(document.title)?.[0] ?? ""}${m.name} - LLM Bridge`;
-    if (focused !== null) {
+    // The route change focuses the heading: a redraw keeps it there, so that the next Tab still reaches the first action.
+    if (focused === "h1") {
+      const heading = head.querySelector<HTMLElement>("h1");
+      if (heading) heading.tabIndex = -1;
+      heading?.focus({ preventScroll: true });
+    } else if (focused !== null) {
       const find = (selector: string) => head.querySelector<HTMLElement>(selector);
       const menuTrigger = '[aria-haspopup="menu"]';
       (find(focused === "menu" ? menuTrigger : `[data-action="${focused}"]`) ?? find(`[data-action="${focused === "pause" ? "resume" : "pause"}"]`) ?? find(menuTrigger))?.focus({ preventScroll: true });
@@ -321,7 +326,7 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
             icon: "terminal",
             title: "No session yet",
             text: "The live session appears here once the mission starts. Start it to watch the provider work and to type to it.",
-            action: h("div", { class: "actions" }, button("Start mission", handlers.start, { kind: "primary", reason: blocked() })),
+            action: hc("div", "actions", button("Start mission", handlers.start, { kind: "primary", reason: blocked() })),
           }),
         );
       }
@@ -387,7 +392,7 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
     control.sync();
   }
   const offDetails = onDetails(renderInfo);
-  const infoClock = window.setInterval(() => {
+  const infoClock = setInterval(() => {
     if (document.visibilityState !== "visible" || disposed) return;
     const e = entry();
     if (e && status() === "RUNNING" && online()) void loadLines([e], () => disposed);
@@ -641,8 +646,8 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
     disposed = true;
     resizeObserver?.disconnect();
     offDetails();
-    window.clearInterval(infoClock);
-    window.clearTimeout(revealTimer);
+    clearInterval(infoClock);
+    clearTimeout(revealTimer);
     document.removeEventListener(SHORTCUT_EVENT, onShortcut);
     offStream();
     offStore();

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import common
-from .bridge_store import BridgeStore, store_path
+from .bridge_store import BridgeStore, controller_running, store_path
 
 _WAKE_UNIT = "llm-bridge-capacity-wake"
 _RECOVERABLE_REASONS = frozenset({"rate-limited", "budget-exhausted"})
@@ -210,8 +211,10 @@ def update_wake_request(
     env = dict(os.environ if env is None else env)
     root = _root(env)
     now = common.now_epoch(env)
+    request = _request_path(root, mission_id)
+    if target_epoch is None:
+        request.unlink(missing_ok=True)  # also while another controller holds the planner: a stop must not leave it behind
     with common.wake_planner_lock(env):
-        request = _request_path(root, mission_id)
         if target_epoch is None or target_epoch <= now:
             request.unlink(missing_ok=True)
         else:
@@ -328,8 +331,26 @@ def _os_sleep_blocker() -> str | None:
     return ""
 
 
-def suspend_block_reason(store: BridgeStore, env: dict[str, str] | None = None) -> str:
-    """Explain why host sleep would overlap owned work or an OS sleep blocker."""
+def other_waits(store: BridgeStore, mission_id: str) -> dict[str, int | None]:
+    """Every other mission that a live controller can work on, with the end of its capacity wait.
+
+    ``None``: it does not only wait (it selects or launches now, ends, or waits without a known end). A mission
+    without a runnable task waits for its operator and is left out.
+    """
+    waits: dict[str, int | None] = {}
+    for row in store.db.execute("SELECT id,status FROM missions WHERE status IN ('RUNNING','STOPPING') AND id<>?", (mission_id,)).fetchall():
+        other = str(row["id"])
+        if not controller_running(other) or (row["status"] == "RUNNING" and not store.runnable_task_ids(other, limit=1)):
+            continue
+        event = store.db.execute(
+            "SELECT kind,data_json FROM events WHERE mission_id=? AND kind IN ('provider-wait','provider-selection') ORDER BY id DESC LIMIT 1", (other,)).fetchone()
+        target = json.loads(event["data_json"]).get("target_epoch") if event is not None and event["kind"] == "provider-wait" else None
+        waits[other] = target if row["status"] == "RUNNING" and isinstance(target, int) and target > common.now_epoch() else None
+    return waits
+
+
+def suspend_block_reason(store: BridgeStore, env: dict[str, str] | None = None, *, mission_id: str = "") -> str:
+    """Explain why host sleep would overlap owned work, another controller that does not only wait, or an OS sleep blocker."""
     env = dict(os.environ if env is None else env)
     marks = ",".join("?" for _ in _ACTIVE_OPERATIONS)
     active = store.db.execute(
@@ -357,6 +378,9 @@ def suspend_block_reason(store: BridgeStore, env: dict[str, str] | None = None) 
             return f"managed {process['kind']} process {process['id']} has no verifiable process identity"
         if process_pid is not None and process_start and _process_start_token(int(process_pid)) == process_start:
             return f"managed {process['kind']} process {process['id']} is still running"
+    for other, target in other_waits(store, mission_id).items() if mission_id else ():
+        if target is None:
+            return f"mission {other[:8]} does not only wait for capacity"
     blocker = _os_sleep_blocker()
     if blocker is None:
         return "cannot verify OS sleep inhibitors"
@@ -392,13 +416,16 @@ def suspend_until_credits(
             message = "No known future credit reset is available for the selected capacity."
             store.record_runtime_event(mission_id, "suspend-refused", {"reason": "no-known-reset", "observation": observation})
             return {"ok": False, "status": "refused", "message": message, "reason": "no-known-reset"}
-        unsafe = _safe_to_suspend(store, env)
+        unsafe = _safe_to_suspend(store, env, mission_id=mission_id)
         if unsafe:
             store.record_runtime_event(mission_id, "suspend-refused", {"reason": "unsafe-operation", "detail": unsafe, "target_epoch": target, "cycle_id": cycle_id})
             return {"ok": False, "status": "refused", "message": f"Cannot suspend safely: {unsafe}.", "reason": "unsafe-operation", "target_epoch": target}
     simulated = env.get("LLM_SCHEDULER_NO_ACTUAL_SUSPEND", "0") == "1"
-    arm = common.WakeArm(False, "simulated", False) if simulated else update_wake_request(mission_id, target, env=env)
-    planned_target = target if simulated else shared_wake_target(env)
+    try:
+        arm = common.WakeArm(False, "simulated", False) if simulated else update_wake_request(mission_id, target, env=env)
+        planned_target = target if simulated else shared_wake_target(env)
+    except common.WakePlannerBusy:
+        return {"ok": False, "status": "refused", "message": "Another mission is in its suspend cycle.", "reason": "planner-busy", "target_epoch": target}
     with BridgeStore(path) as store:
         store.record_runtime_event(mission_id, "suspend-intent", {
             "cycle_id": cycle_id,
@@ -457,7 +484,7 @@ def suspend_until_credits(
 
     def final_safety_check() -> str:
         with BridgeStore(path, readonly=True) as store:
-            return _safe_to_suspend(store, env)
+            return _safe_to_suspend(store, env, mission_id=mission_id)
 
     outcome = common.suspend_with_wake(
         planned_target,
@@ -467,7 +494,8 @@ def suspend_until_credits(
         pre_suspend_check=None if simulated else final_safety_check,
         env=env,
     )
-    reconcile_shared_wake(env)
+    with contextlib.suppress(common.WakePlannerBusy):
+        reconcile_shared_wake(env)
     result = {
         "ok": bool(outcome.suspended and outcome.reliable),
         "status": "suspended" if outcome.suspended else "unverified" if outcome.sleep_observed is None else "failed",
@@ -498,11 +526,8 @@ def suspend_until_credits(
         store.record_runtime_event(mission_id, "suspend-outcome", result)
         if outcome.suspended:
             after = _refresh(store.get_mission(mission_id))
-            update_wake_request(
-                mission_id,
-                recovery_target(after, now=common.now_epoch(env)),
-                env=env,
-            )
+            with contextlib.suppress(common.WakePlannerBusy):
+                update_wake_request(mission_id, recovery_target(after, now=common.now_epoch(env)), env=env)
             store.record_runtime_event(mission_id, "suspend-work-resumed", {
                 "cycle_id": cycle_id,
                 "woke_epoch": outcome.woke_epoch,

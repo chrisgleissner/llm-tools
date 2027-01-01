@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import subprocess
 import sys
 import time
@@ -19,12 +20,13 @@ from typing import Any
 
 import pytest
 
-from llm_tools import bridge_budget, bridge_isolation, bridge_publish, bridge_runtime
+from llm_tools import bridge_budget, bridge_isolation, bridge_publish, bridge_runtime, bridge_wait
 from llm_tools.bridge import main
 from llm_tools.bridge_commands import CommandFailure, CommandRequest, dispatch, execute
+from llm_tools.bridge_event_text import _humanize_event
 from llm_tools.bridge_refresh import CapacityRefreshWorker
 from llm_tools.bridge_runtime import BridgeMissionHooks, run_configured_verifier
-from llm_tools.bridge_store import BridgeStore
+from llm_tools.bridge_store import BridgeStore, store_path
 from tests.conftest import wait_for
 
 PASSING = {"argv": [sys.executable, "-c", "import json; print(json.dumps({'passed': True, 'summary': 'all checks passed'}))"], "timeout_seconds": 20}
@@ -267,6 +269,20 @@ def test_commit_without_a_verifier_is_refused(tmp_path, state, repo, capsys) -> 
     other = json.loads(capsys.readouterr().out)["mission"]["id"]
     assert main(["mission", "set", "--mission", other, "--commit", "per-task"]) != 0
     assert "need a verifier" in capsys.readouterr().err
+
+
+def test_commit_without_a_git_identity_is_refused_at_creation(tmp_path, state, repo, capsys, monkeypatch) -> None:
+    for name in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", name], check=False)
+    subprocess.run(["git", "-C", str(repo), "config", "user.useConfigOnly", "true"], check=True)
+    for name in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"):
+        monkeypatch.setenv(name, os.devnull)
+    for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.delenv(name, raising=False)
+    create = ["mission", "create", "--prompt", "x", "--cwd", str(repo), "--isolate", "worktree", "--verifier", "true"]
+    assert main([*create, "--commit", "per-task"]) != 0
+    assert "git config --global user.name" in capsys.readouterr().err
+    assert main([*create, "--json"]) == 0  # without commits no identity is needed
 
 
 def test_task_prompt_states_the_policy(tmp_path, repo) -> None:

@@ -1,10 +1,10 @@
 // Command palette (spec 7.1): a modal combobox over missions, provider sessions and actions. Loaded by dynamic import on first use.
 // Ctrl/Cmd+K opens it, typing filters, the first result is preselected and Enter runs it.
 import * as api from "./api";
-import { h } from "./dom";
+import { h, hc } from "./dom";
 import { missionState, store } from "./store";
 import { compactAge } from "./state";
-import { openPanel } from "./ui";
+import { announce, openPanel } from "./ui";
 
 export interface PaletteAction {
   title: string;
@@ -15,11 +15,33 @@ export interface PaletteAction {
 
 export interface PaletteContext {
   go(path: string): void;
-  actions(): PaletteAction[];
+  signOut(): void;
+  nav: ReadonlyArray<{ path: string; label: string; key: string }>;
+  theme(): void;
+  density(): void;
+  help(): void;
+  /** Set only while the browser can still be asked for notification permission. */
+  ask: (() => void) | undefined;
+}
+
+function appActions(ctx: PaletteContext): PaletteAction[] {
+  const to = (path: string) => () => ctx.go(path);
+  const out: PaletteAction[] = ctx.nav.map((n) => ({ title: `Go to ${n.label}`, hint: `g ${n.key}`, run: to(n.path) }));
+  out.push(
+    { title: "Go to Diagnostics", run: to("/diagnostics") },
+    { title: "Go to Account", run: to("/account") },
+    { title: "Toggle theme", hint: "t", run: ctx.theme },
+    { title: "Toggle density", run: ctx.density },
+    { title: "Change the worker offline alert time", run: () => void import("./alerts").then((m) => m.cycleOfflineAlert()) },
+    { title: "Keyboard shortcuts", hint: "?", run: ctx.help },
+  );
+  if (ctx.ask) out.push({ title: "Turn on browser notifications", run: ctx.ask });
+  out.push({ title: "Sign out", run: ctx.signOut });
+  return out;
 }
 
 interface Entry {
-  kind: "Action" | "Mission" | "Session";
+  kind: "Action" | "Mission" | "Worker" | "Session";
   title: string;
   detail: string;
   /** Extra searchable text (id, folder, provider). */
@@ -45,6 +67,34 @@ const STYLE = `dialog.palette{padding:var(--sp-3);inline-size:min(calc(100vw - 2
 
 const path = (worker: string, id: string): string => `/missions/${encodeURIComponent(worker)}/${encodeURIComponent(id)}`;
 
+/**
+ * The actions of the open page, each with a key as well. Only when the page has exactly one such button: on a list the palette cannot know which
+ * row is meant (select a row and press the key). An entry keeps the action name, not the button: the page may be redrawn between the moment the
+ * palette lists the entry and the moment it runs, so `run` looks the button up again and clicks it only when exactly one enabled, attached button
+ * is still there. It is the button's own click, so the confirmation that the button asks for (Approve, Reject) is shown as it is for a mouse click.
+ */
+const PAGE_ACTIONS = [["approve", "Approve", "a"], ["reject", "Reject", "r"], ["pause", "Pause the open mission", "p"]] as const;
+const GONE = "That action is no longer available.";
+const liveButtons = (action: string): HTMLElement[] => [...(document.getElementById("main")?.querySelectorAll<HTMLElement>(`[data-action="${action}"]:not(:disabled)`) ?? [])].filter((b) => b.isConnected);
+const composerField = (): HTMLElement | null => document.getElementById("main")?.querySelector<HTMLElement>("[data-composer] textarea, [data-composer] input:not(:disabled)") ?? null;
+function pageActions(): PaletteAction[] {
+  const out: PaletteAction[] = [];
+  for (const [action, title, hint] of PAGE_ACTIONS) {
+    if (liveButtons(action).length !== 1) continue;
+    out.push({
+      title,
+      hint,
+      run: () => {
+        const now = liveButtons(action);
+        if (now.length === 1) now[0]?.click();
+        else announce(GONE, "info");
+      },
+    });
+  }
+  if (composerField()) out.push({ title: "Write to the provider", hint: "c", run: () => { const f = composerField(); if (f) f.focus(); else announce(GONE, "info"); } });
+  return out;
+}
+
 export function openPalette(ctx: PaletteContext, initial = ""): void {
   document.getElementById("palette")?.remove();
   if (!document.getElementById("palette-css")) document.head.append(h("style", { id: "palette-css" }, STYLE));
@@ -61,7 +111,7 @@ export function openPalette(ctx: PaletteContext, initial = ""): void {
 
   const render = (): void => {
     const q = input.value.trim();
-    const actions: Entry[] = ctx.actions().map((a) => ({ kind: "Action", title: a.title, detail: a.hint ?? "", more: "", run: a.run }));
+    const actions: Entry[] = [...pageActions(), ...appActions(ctx)].map((a) => ({ kind: "Action", title: a.title, detail: a.hint ?? "", more: "", run: a.run }));
     const missions: Entry[] = store.missions.map((m) => ({
       kind: "Mission",
       title: m.mission.name,
@@ -69,14 +119,16 @@ export function openPalette(ctx: PaletteContext, initial = ""): void {
       more: `${m.worker} ${m.mission.id} ${m.mission.folder}`,
       run: () => ctx.go(path(m.worker, m.mission.id)),
     }));
+    // A worker has no page of its own: the entry opens the Workers page, where its row is.
+    const workers: Entry[] = store.workers.map((w) => ({ kind: "Worker", title: w.name, detail: `${w.state}${w.host_name ? ` - ${w.host_name}` : ""}`, more: `${w.host_name ?? ""} ${w.id ?? ""} worker`, run: () => ctx.go("/workers") }));
     shown = (q
-      ? [...actions, ...missions, ...sessions].map((e) => ({ e, s: score(q, e.title, e.more) })).filter((r) => r.s >= 0).sort((a, b) => a.s - b.s).map((r) => r.e)
-      : [...actions, ...missions.slice(0, 5)]
+      ? [...actions, ...missions, ...workers, ...sessions].map((e) => ({ e, s: score(q, e.title, e.more) })).filter((r) => r.s >= 0).sort((a, b) => a.s - b.s).map((r) => r.e)
+      : [...actions, ...missions.slice(0, 5), ...workers.slice(0, 3)]
     ).slice(0, 12);
     if (!moved || at >= shown.length) at = 0;
     list.replaceChildren(
       ...shown.map((e, i) => {
-        const o = h("div", { id: `palette-o${i}`, role: "option", class: "palette-option", "aria-selected": String(i === at) }, h("span", { class: "kind" }, e.kind), h("span", { class: "title" }, e.title), e.detail ? h("span", { class: "muted detail" }, e.detail) : null);
+        const o = h("div", { id: `palette-o${i}`, role: "option", class: "palette-option", "aria-selected": String(i === at) }, hc("span", "kind", e.kind), hc("span", "title", e.title), e.detail ? hc("span", "muted detail", e.detail) : null);
         o.addEventListener("click", () => run(e));
         o.addEventListener("pointermove", () => select(i, false));
         return o;
@@ -125,7 +177,7 @@ export function openPalette(ctx: PaletteContext, initial = ""): void {
   // Provider sessions come from the online workers; they join the results when they arrive.
   for (const w of store.workers.filter((x) => x.state === "online").slice(0, 4)) {
     void api
-      .command(w.name, "session.list", null, {})
+      .workerResource(w.name, "sessions")
       .then((row) => {
         const rows = (row.result?.result?.["sessions"] as Array<Record<string, string | number | null>> | undefined) ?? [];
         for (const s of rows) {
@@ -146,20 +198,35 @@ interface Shortcut {
   keys: string[];
   /** Ctrl or Cmd plus the key. */
   mod?: boolean;
-  group: string;
-  label: string;
+  label?: string;
 }
 
 /** The `?` dialog: one section per group of the shell's keyboard map. */
+/** The wording of the keys that are not "g then a page", by their first key: it lives here so that the first load does not carry it. */
+const LABELS: Record<string, string> = {
+  j: "Next row",
+  k: "Previous row",
+  Enter: "Open the selected row",
+  a: "Approve (selected row, or the page)",
+  r: "Reject (selected row, or the page)",
+  p: "Pause the open mission",
+  c: "Focus the composer",
+  "/": "Search this page, or the palette",
+  t: "Change the theme",
+  "?": "Show this list",
+  Ctrl: "Command palette",
+};
+const group = (key = ""): string => (key === "g" ? "Go to" : ["/", "t", "?", "Ctrl"].includes(key) ? "Anywhere" : "Lists and items");
+
 export function shortcutHelp(keymap: Shortcut[]): void {
-  const groups = [...new Set(keymap.map((b) => b.group))];
+  const groups = [...new Set(keymap.map((b) => group(b.keys[0])))];
   const kbd = (key: string): HTMLElement => h("kbd", {}, key);
   const keys = (b: Shortcut): Array<Node | string | false> => (b.mod ? [kbd("Ctrl"), " or ", kbd("Cmd"), " + ", kbd("K")] : b.keys.flatMap((k, i) => [i > 0 && " then ", kbd(k)]));
   const body = h(
     "div",
     {},
-    h("p", { class: "muted" }, "Shortcuts work when no text field or terminal has focus. Escape closes a dialog or menu."),
-    ...groups.flatMap((g) => [h("h3", {}, g), h("dl", { class: "shortcuts" }, ...keymap.filter((b) => b.group === g).flatMap((b) => [h("dt", {}, ...keys(b)), h("dd", {}, b.label)]))]),
+    hc("p", "muted", "Shortcuts work when no text field or terminal has focus. Escape closes a dialog or menu."),
+    ...groups.flatMap((g) => [h("h3", {}, g), hc("dl", "shortcuts", ...keymap.filter((b) => group(b.keys[0]) === g).flatMap((b) => [h("dt", {}, ...keys(b)), h("dd", {}, b.label ?? LABELS[b.keys[0] ?? ""] ?? "")]))]),
   );
   openPanel({ title: "Keyboard shortcuts", id: "shortcut-help", body });
 }

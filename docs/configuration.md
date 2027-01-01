@@ -18,7 +18,7 @@ Config file, capacity scopes, routes, provider setup and appearance. Back to the
 
 You do not need every provider CLI installed.
 
-* `llm-usage` reports unavailable providers as `unavailable` and still shows the rest.
+* `llm-usage` reports unavailable providers as `unavailable` and still shows the rest. On a terminal it leaves out providers that are not installed and names them in one line.
 * `llm-scheduler` only needs the provider selected with `--provider`.
 * `ralph-robin` skips unavailable providers and rotates across the usable ones. Its default rotation is `claude,codex,opencode`; use `--providers` to change it.
 
@@ -101,6 +101,26 @@ A complete template with every supported key (all commented out) ships at [confi
 **`model` / `allow_fallback`.** With `model` set, the tools call the provider with `--model NAME` and only run while that model has capacity. `allow_fallback = false` (default) treats the provider as unavailable once the model's limit is used up and moves to the next provider; `allow_fallback = true` keeps the provider but drops the model pin so its CLI picks another model. `--model NAME` on the command line overrides the file for a single run.
 
 **`capacity_provider`.** Ties one provider's gating to another provider's usage windows (a single hop). The borrowing provider's own CLI is still launched — only the capacity reading is delegated. The motivating case is a CLI configured to run a different provider's model, such as OpenCode pointed at the MiniMax API, where OpenCode's own balance says nothing about whether a run will succeed. With `capacity_provider = "minimax"`, `ralph-robin` only routes to OpenCode while MiniMax has capacity, even-burns on MiniMax's remaining, and suspends until MiniMax's reset. Route mode's `delegate` policy is the successor to this setting (see below).
+
+## Notifications
+
+`llm-bridge` reads an optional `[bridge.notify]` table. Without it, or without an enabled channel,
+nothing is sent. What is sent and when is described in
+[Notifications](./llm-bridge/operations.md#notifications).
+
+```toml
+[bridge.notify]
+on = ["needs-you", "blocked", "finished", "failed"]   # default; also "limit"
+desktop = true                                        # notify-send (Linux) or osascript (macOS)
+command = ["/usr/local/bin/my-notifier"]              # argv, no shell; one JSON object on stdin
+webhook_url = "https://ntfy.sh/your-topic"
+webhook_format = "ntfy"                               # json (default), slack or ntfy
+```
+
+`webhook_url` must be `https`; `http` is accepted only for `localhost`, `127.0.0.1` and `::1`.
+Redirects are not followed. The URL is a secret: it is left out of the config copy saved with a
+mission, events, `doctor` output and the diagnostic bundle. The controller reads this table from
+your config file when it starts, not from the mission's saved copy.
 
 ## Route Mode
 

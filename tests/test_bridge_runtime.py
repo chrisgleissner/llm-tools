@@ -479,6 +479,8 @@ def test_owned_process_group_refuses_to_claim_success_after_bounded_kill_timeout
     monkeypatch.setattr(bridge_runtime, "_process_start_token", lambda process_pid: "owned-token")
     monkeypatch.setattr(bridge_runtime.os, "getpgid", lambda process_pid: pid)
     monkeypatch.setattr(bridge_runtime, "_owned_process_tree", lambda *_args: dict(record))
+    # The machine may really have a process 12345, so the polling variant must not read /proc either.
+    monkeypatch.setattr(bridge_runtime, "_current_owned_tree", lambda *_args: dict(record))
     monkeypatch.setattr(bridge_runtime, "_signal_owned_process_tree", lambda *_args: None)
     monkeypatch.setattr(bridge_runtime, "_live_process_group_members", lambda _pgid: [pid])
     monkeypatch.setattr(bridge_runtime, "_owned_process_records_alive", lambda _records: True)
@@ -1046,6 +1048,10 @@ def test_detached_launch_reports_an_already_owned_controller_without_spawning(tm
     try:
         assert launch_controller(mission["id"], headless=True) == 2
         assert "already has a controller" in capsys.readouterr().err
+        monkeypatch.setenv("LLM_BRIDGE_SURFACE", "console")
+        assert launch_controller(mission["id"], headless=True) == 2
+        shown = capsys.readouterr().err
+        assert "is already running · /status" in shown and "llm-bridge" not in shown
         assert store.get_mission(mission["id"])["status"] == "CREATED"
     finally:
         lock.release()
@@ -2742,7 +2748,7 @@ def test_before_launch_treats_concurrent_mission_stop_as_rejected_launch(tmp_pat
     hook.bind(store)
     original_begin = store.begin_operation
 
-    def stop_then_begin(task_id, *, iteration, station):
+    def stop_then_begin(task_id, *, iteration, station, **holders):
         store.set_mission_status(mission["id"], "STOPPING")
         return original_begin(task_id, iteration=iteration, station=station)
 

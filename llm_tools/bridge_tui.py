@@ -32,6 +32,7 @@ from .bridge_states import ENDED_MISSION_STATUSES, FINISHED_MISSION_STATUSES
 from . import bridge_hangup, bridge_mouse, bridge_redraw, bridge_theme
 from .bridge_projection import ProjectionParams
 from .bridge_glyphs import glyph, localize
+from .bridge_format import awaits_review
 from . import terminal
 from .terminal import TerminalAction
 from .bridge_actions import Action, actions_for
@@ -1632,7 +1633,7 @@ class _ConsoleState(_ViewRows):
         """Actions for the current mission and task state, most relevant first, narrowed by the filter."""
         verifying = tuple(
             str(task_number(task)) for task in _items(self.snapshot.get("tasks"))
-            if str(task.get("status", "")).upper() == "VERIFYING"
+            if awaits_review(task, self.snapshot)
         )
         pending = _dict(self.snapshot.get("proposal_counts")).get("PENDING")
         status = str(_mission(self.snapshot).get("status") or "").upper()
