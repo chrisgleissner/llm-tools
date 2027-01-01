@@ -49,6 +49,8 @@ branch = true
 parallel = true
 
 [tool.coverage.report]
+# Child processes of some tests run copies of the package from temporary folders; only the repository counts.
+include = ["llm_tools/*"]
 fail_under = 85
 show_missing = true
 exclude_lines = [
