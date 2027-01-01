@@ -47,8 +47,8 @@ Run it with `container/compose.yaml`. By default it publishes port 8443 on
 `127.0.0.1` only. To reach it from the LAN, create `.env` next to `compose.yaml`:
 
 ```sh
-BRIDGE_PUBLISH_ADDRESS=192.168.1.20        # host LAN address (or 0.0.0.0 for every interface)
-BRIDGE_PUBLIC_NAMES=bridge.home.arpa,192.168.1.20
+BRIDGE_PUBLISH_ADDRESS=192.0.2.20        # host LAN address (or 0.0.0.0 for every interface)
+BRIDGE_PUBLIC_NAMES=bridge.home.arpa,192.0.2.20
 BRIDGE_PORT=8443                           # host port
 ```
 
@@ -204,7 +204,7 @@ details are in `coordinator.md`.
 
 - `127.0.0.1:8443` (default): only the machine itself. Use this behind a local reverse
   proxy or an SSH tunnel.
-- A specific LAN address such as `192.168.1.20:8443`: only that interface.
+- A specific LAN address such as `192.0.2.20:8443`: only that interface.
 - `0.0.0.0:8443` or `[::]:8443`: all interfaces.
 
 A non-loopback bind is refused unless `exposure = "lan"` or `"internet"`
@@ -232,11 +232,11 @@ exposure is not supported until the `exposure = "internet"` preconditions in the
 requirements are implemented.
 
 Firewall examples (documentation only; the installer does not change firewall
-settings). Replace `192.168.1.0/24` with your LAN subnet.
+settings). Replace `192.0.2.0/24` with your LAN subnet.
 
 ```sh
 # ufw
-sudo ufw allow from 192.168.1.0/24 to any port 8443 proto tcp
+sudo ufw allow from 192.0.2.0/24 to any port 8443 proto tcp
 sudo ufw deny 8443/tcp
 ```
 
@@ -247,7 +247,7 @@ table inet filter {
     type filter hook input priority 0; policy drop;
     ct state established,related accept
     iif lo accept
-    ip saddr 192.168.1.0/24 tcp dport 8443 accept
+    ip saddr 192.0.2.0/24 tcp dport 8443 accept
     # ip6 saddr fd00:1234::/64 tcp dport 8443 accept
   }
 }

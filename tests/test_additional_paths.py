@@ -1440,7 +1440,7 @@ def test_common_extra_branches(env: dict[str, str], fake_bin: Path, tmp_path: Pa
     assert common.output_is_retryable(42, "") is True
     # A model describing the SYSTEM UNDER TEST is not a provider rate limit: these
     # bare words must NOT trip a retry (the bug that re-ran/killed the loop).
-    assert common.output_is_retryable(0, "the c64u device was overloaded and dropped out") is False
+    assert common.output_is_retryable(0, "the device was overloaded and dropped out") is False
     assert common.output_is_retryable(0, "the REST endpoint was temporarily unavailable; try again later") is False
     assert common.output_is_retryable(0, "no rate-limit issues were observed this loop") is False
     # Genuine provider/transport signatures still retry.

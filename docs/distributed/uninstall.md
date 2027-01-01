@@ -135,7 +135,7 @@ If you added the port 8443 rules from [Network placement](install.md#network-pla
 remove them. With ufw (use the source range you allowed):
 
 ```sh
-sudo ufw delete allow from 192.168.1.0/24 to any port 8443 proto tcp
+sudo ufw delete allow from 192.0.2.0/24 to any port 8443 proto tcp
 sudo ufw delete deny 8443/tcp
 ```
 

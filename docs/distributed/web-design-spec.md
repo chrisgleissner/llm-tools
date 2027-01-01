@@ -19,7 +19,7 @@ The bundle budget (D17) is at its cap. The plan fits by moving `login`, `reset`,
 
 ## 2. State of the current console (measured, 2026-11-07)
 
-Method: the built `web/dist` served by a real coordinator (`127.0.0.1`, throwaway data dir) with the deterministic API of `web/e2e/mock.ts`. Screenshots at 1440x900 and Pixel 4, light and dark, are in `/home/chris/llm-tools-infra/redesign-shots/before/` (101 files; not in the repository). Two reduced references are committed under `docs/distributed/web-design-spec/`. Scripts are in `/home/chris/llm-tools-infra/redesign-tools/`.
+Method: the built `web/dist` served by a real coordinator (`127.0.0.1`, throwaway data dir) with the deterministic API of `web/e2e/mock.ts`. Screenshots at 1440x900 and Pixel 4, light and dark, were kept outside the repository (101 files). Two reduced references are committed under `docs/distributed/web-design-spec/`. The capture scripts are not in the repository.
 
 | Measure | 1440x900 | Pixel 4 (353x745) |
 |---|---|---|
