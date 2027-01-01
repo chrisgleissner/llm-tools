@@ -2839,7 +2839,12 @@ def _launch_controller_locked(
             handle = _open_existing(backend, runtime, mission_id)
             if handle is not None:
                 return backend.attach(handle)
-        print(f"mission {mission_id[:8]} already has a controller; use: llm-bridge attach --mission {mission_id[:8]} or llm-bridge status --mission {mission_id[:8]}", file=sys.stderr)
+        from .bridge_wording import current_surface
+
+        if current_surface() == "console":
+            print(f"mission {mission_id[:8]} is already running · /status shows what it waits for", file=sys.stderr)
+        else:
+            print(f"mission {mission_id[:8]} already has a controller; use: llm-bridge attach --mission {mission_id[:8]} or llm-bridge status --mission {mission_id[:8]}", file=sys.stderr)
         return 2
     lock.release()
 

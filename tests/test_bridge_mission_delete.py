@@ -70,8 +70,8 @@ def test_a_never_started_or_finished_mission_is_deleted(tmp_path, state, capsys,
     assert status in DELETABLE_MISSION_STATUSES
 
 
-@pytest.mark.parametrize("status", ["RUNNING", "PAUSED", "STOPPING"])
-def test_a_running_paused_or_stopping_mission_is_refused_with_status_4_and_what_to_do(tmp_path, state, capsys, status) -> None:
+@pytest.mark.parametrize("status", ["RUNNING", "PAUSED"])
+def test_a_running_or_paused_mission_is_refused_with_status_4_and_what_to_do(tmp_path, state, capsys, status) -> None:
     mission_id = _create(tmp_path, capsys)
     _set_status(state, mission_id, status)
     err = _run(capsys, "mission", "delete", mission_id, "--yes", code=4)
@@ -461,3 +461,11 @@ def test_the_events_message_validates_deleted_missions() -> None:
         with pytest.raises(ProtocolError) as raised:
             decode(encoded(bad))
         assert raised.value.code == "invalid-message"
+
+
+def test_a_stopping_mission_is_refused_and_not_told_to_stop_again(tmp_path, state, capsys) -> None:
+    mission_id = _create(tmp_path, capsys)
+    _set_status(state, mission_id, "STOPPING")
+    err = _run(capsys, "mission", "delete", mission_id, "--yes", code=4)
+    assert "still stopping" in err and "retry shortly" in err and "llm-bridge stop" not in err
+    assert _exists(state, mission_id)

@@ -791,8 +791,11 @@ class Launcher:
             self.installed = detect_installed()
         return self.installed
 
-    def provider_note(self) -> str:
-        """`(kilo not installed; claude disabled in config)`, or empty when everything is offered."""
+    def provider_note(self, room: int | None = None) -> str:
+        """`(kilo not installed; claude disabled in config)`, or empty when everything is offered.
+
+        In fewer than ``room`` columns the names become counts, so the note is never cut in the middle.
+        """
         installed = self.installed_providers()
         missing = [name for name in PROVIDER_ORDER if name not in installed and name not in self.disabled]
         parts = []
@@ -800,7 +803,12 @@ class Launcher:
             parts.append(f"{', '.join(missing)} not installed")
         if self.disabled:
             parts.append(f"{', '.join(self.disabled)} disabled in config")
-        return f"({'; '.join(parts)})" if parts else ""
+        note = f"({'; '.join(parts)})" if parts else ""
+        if room is not None and cell_width(note) > room:
+            counts = [f"{len(names)} {words}" for names, words in ((missing, "not installed"), (self.disabled, "disabled")) if names]
+            note = f"({'; '.join(counts)})"
+            return note if cell_width(note) <= room else ""
+        return note
 
     def selection(self) -> list[str]:
         return [item.strip() for item in self.providers.split(",") if item.strip()]
@@ -1337,7 +1345,10 @@ def controller_note(mission: dict[str, Any], controller: str | None, review: int
 
 def field_hint(state: Launcher, width: int = 200) -> str:
     """Hint for the focused form field (shown above the footer)."""
-    return localize(_field_hint(state, width))
+    hint, sep = localize(_field_hint(state, width)), f" {glyph('sep')} "
+    while cell_width(hint) >= width and sep in hint:
+        hint = hint.rpartition(sep)[0]  # drop whole parts from the end rather than cut one
+    return hint
 
 
 def _field_hint(state: Launcher, width: int) -> str:
@@ -1360,7 +1371,8 @@ def _field_hint(state: Launcher, width: int) -> str:
     if state.focus == 3:
         full = "Space/←/→ switch: Native shows the provider terminal; Background, an activity log in a station; Headless, no station"
         short = "Space/←/→ switch · Native: provider terminal · Background: activity log · Headless: no station"
-        return full if cell_width(localize(full)) < width else short
+        brief = "Space switches · Native: terminal · Background: log · Headless: no station"
+        return next((text for text in (full, short) if cell_width(localize(text)) < width), brief)
     if state.focus == 4:
         return "Enter to save · no provider is started"
     first = [name for name in state.selection() if name not in state.exhausted][:1]
@@ -1446,7 +1458,7 @@ def _draw_checklist(put: Callable[..., int], state: Launcher, layout: FormLayout
     first, last = (layout.items[0][0], layout.items[-1][0]) if layout.items else (0, -1)
     if layout.total > len(layout.items):
         x += put(y, x, f"  \u00b7 {first + 1}-{last + 1} of {layout.total}", "dim" if not focused else role, room=width)
-    note = state.provider_note()
+    note = state.provider_note(width - x - 2)
     if note:
         put(y, x + 2, note, "muted" if not focused else role, room=width)
     cursor = min(state.provider_cursor, max(0, len(choices) - 1))
@@ -1684,7 +1696,7 @@ def _draw(window: curses.window, state: Launcher) -> None:
                 attr = curses.A_UNDERLINE if focused and slot == cursor else 0
                 put(y, start, item, role, room=width, attr=attr)
                 used = start + cell_width(item)
-            note = state.provider_note()
+            note = state.provider_note(width - used - 2)
             if not installed:
                 put(y, used + 1, "no provider CLI found on PATH", "warn", room=width)
             elif note:
@@ -2212,6 +2224,11 @@ def _run_launcher(dispatch: Callable[[list[str]], int], probe: bridge_redraw.Sto
             if _mission_status(mission_id) in ENDED_MISSION_STATUSES:
                 return 0  # a finished mission has nothing to control; attach already printed its one-line summary
             dispatch(["control", "--mission", mission_id])
+            if _mission_status(mission_id) in ENDED_MISSION_STATUSES:
+                # Leaving the controls uncovers the line the earlier detach printed ("it keeps running").
+                from .terminal import detach_notice, fit_line
+
+                print(fit_line(detach_notice(f"mission-{mission_id}")), flush=True)
             return 0
         break
     return dispatch(["control", "--mission", mission_id])

@@ -99,6 +99,8 @@ def mission_transition_message(mission_id: str, old: str, new: str, *, verb: str
 def mission_delete_refusal(mission_id: str, status: str) -> str:
     """The message for `mission delete` on a mission that is running, paused or stopping."""
     short = str(mission_id)[:8]
+    if status == "STOPPING":
+        return f"mission {short} is still stopping, so it cannot be deleted yet; retry shortly, or wait for it with: llm-bridge wait {short} --for stopped"
     return (f"mission {short} is {status.lower()}, so it cannot be deleted; stop it with: llm-bridge stop --mission {short} "
             f"(or end it with: llm-bridge cancel --mission {short}), then delete it")
 

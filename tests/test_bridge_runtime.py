@@ -1048,6 +1048,10 @@ def test_detached_launch_reports_an_already_owned_controller_without_spawning(tm
     try:
         assert launch_controller(mission["id"], headless=True) == 2
         assert "already has a controller" in capsys.readouterr().err
+        monkeypatch.setenv("LLM_BRIDGE_SURFACE", "console")
+        assert launch_controller(mission["id"], headless=True) == 2
+        shown = capsys.readouterr().err
+        assert "is already running · /status" in shown and "llm-bridge" not in shown
         assert store.get_mission(mission["id"])["status"] == "CREATED"
     finally:
         lock.release()

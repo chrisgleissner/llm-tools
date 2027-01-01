@@ -177,6 +177,8 @@ def test_home_screen_hides_disabled_providers_and_says_so(tmp_path, monkeypatch)
     assert state.provider_note() == "(copilot, opencode, minimax not installed; claude, kilo disabled in config)"
     state.disabled = ()
     assert state.provider_note() == "(claude, copilot, kilo, opencode, minimax not installed)"
+    assert state.provider_note(room=40) == "(5 not installed)"  # counts instead of a cut list of names
+    assert state.provider_note(room=10) == ""
     state.disabled = ("claude",)
     state.providers = "claude"
     state.directory = str(tmp_path)
