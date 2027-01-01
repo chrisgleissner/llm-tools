@@ -1593,7 +1593,7 @@ def run_storyboard(world: DemoWorld, human: Human, size: tuple[int, int]) -> Non
     h.wait_for("Y", timeout=15)
     h.pause(1.6)
     h.key("y", after=0.2)
-    h.wait_for("Applied", timeout=30)
+    h.wait_for("1 completed", timeout=30)
     h.pause(2.4)
     h.key("F2", after=3.6)  # task 1 is now completed, task 2 is running
 

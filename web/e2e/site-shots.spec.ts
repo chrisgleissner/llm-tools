@@ -27,10 +27,7 @@ for (const theme of ["dark", "light"] as const) {
     }
     await shot("web-overview");
     await page.goto(MISSION_PATH);
-    await expect(page.locator("#tasks-table tbody tr")).toHaveCount(6);
-    await page.locator("#mission-tasks").scrollIntoViewIfNeeded();
-    await page.evaluate(() => document.getElementById("mission-tasks")?.scrollIntoView({ block: "start" }));
-    await page.evaluate(() => window.scrollBy(0, -70));
+    await expect(page.locator('[data-action="approve"]').first()).toBeVisible();
     await shot("web-approval");
     await page.locator("#terminal-control").click();
     await expect(page.locator("#terminal-status")).toHaveAttribute("data-state", "live");
