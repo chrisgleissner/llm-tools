@@ -197,6 +197,9 @@ is refused (`--headless and --native cannot be combined`).
   providers you list are what runs.
 - `llm-bridge rotation --set LIST` is the one documented way to change a
   rotation of a saved mission. `--routes` and `--providers` still work.
+- `llm-bridge rotation --unblock NAME` ends the block that a usage limit or a
+  failure put on a provider or route. `status` shows each block in a `Blocked`
+  row with the reason, the time left and this command.
 
 `mission create` and `start --providers/--routes` check every rotation entry
 with the check `rotation --set` uses.
@@ -238,12 +241,13 @@ listed under [Local state and config](#local-state-and-config).
 ### Resolving `--mission`
 
 - `--mission` (short `-m`) accepts a full mission ID, a unique prefix of 3 or
-  more characters, or the mission's name when only one mission has it. The name
-  must match exactly.
+  more characters, or the mission's exact name. When several missions have the name, it
+  means the one that is not completed or cancelled. `mission delete` refuses such
+  a name, and a name that reads like an ID prefix, and asks for the ID.
 - When it is omitted, Bridge uses the one unfinished mission whose folder is the
-  current folder or a parent of it. A live mission wins over stopped or failed
-  ones. A mission created with `--isolate worktree` is also found from the folder
-  it was created from, unless an unfinished mission works in that folder itself.
+  current folder or a parent of it. For a mission created with
+  `--isolate worktree`, the folder it was created from counts as well. A live
+  mission wins over stopped or failed ones.
 - With no match, or several, the error lists candidates.
 - CLI commands print human-readable text. Add `--json` (short `-j`) for the
   stable machine-readable form.
@@ -1240,8 +1244,8 @@ failed or paused, or the mission has no tasks) records one
 
 While a provider's capacity cannot be determined (not signed in, no usage data),
 the task stays READY and no operation is open. One case does not wait: when you start
-a mission and the first provider is installed and signed in, but its usage cannot be
-read, it starts at once. The event `claude starts now, its usage is unknown` records
+a mission, no provider is known to be usable, and the usage of an installed and
+signed-in one cannot be read, the first such provider in the rotation starts at once. The event `claude starts now, its usage is unknown` records
 that. Later launches of the same run wait as follows.
 
 - `status` shows `Waiting for capacity data · claude has no usage data, launches
@@ -1284,18 +1288,31 @@ count.
 
 1. Bridge records a `provider-usage-limit` event.
 2. It stops the provider.
-3. It marks that provider rate-limited until the reset time (local time, the next
-   day when the time has passed). With no reset time it uses the local-block
-   backoff, 300 seconds by default.
+3. It reads the provider's usage again, because the text alone is no proof, and
+   decides about a block:
+   - A window with 5% or less left confirms the limit. The provider is blocked
+     until that window resets.
+   - Clear capacity left contradicts it. There is no block, and the run counts as
+     a failure.
+   - When the usage cannot be read, the provider is blocked for
+     `LLM_TOOLS_LOCAL_BLOCK_BACKOFF` seconds (300 by default), or until the time
+     the notice states if that is earlier. Each repeat doubles the block, up to an
+     hour, and the run counts as a failure.
 4. It continues the task with the next ready provider in the rotation.
+
+A time of day in a notice that passed up to 10 minutes ago means now; an earlier
+one means the next day. Runs that count as a failure use up the limit for
+consecutive failures, so a provider that always exits this way does not run
+forever.
 
 With no other ready provider the mission waits, and `status` shows `Waiting for
 capacity` with the reset time.
 
 A provider that prints the notice and then exits with a failure (as a headless
 `claude --print` run does) gets the same treatment in every mode, without a
-retry first. Here the notice must be among the last six lines of the output, and
-only punctuation or a reset time may follow the limit phrase.
+retry first. Here the notice must be among the last six lines of the output. In both
+cases only a reset time or the provider's own advice may follow the limit phrase,
+and table rows, quotes and list items do not count.
 
 ### A provider that exits with a failure
 

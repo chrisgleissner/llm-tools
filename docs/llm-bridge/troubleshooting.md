@@ -61,7 +61,10 @@ What to do:
 1. Look at the numbers: `llm-bridge usage`, or `llm-usage --watch 60`.
 2. To work sooner, add a provider that has capacity:
    `llm-bridge rotation --set claude,codex`.
-3. To stop waiting, `llm-bridge pause` holds the mission and `llm-bridge resume`
+3. `status` shows a `Blocked` row when Bridge holds a provider back after a usage
+   limit or a failure. End the block with the command in that row:
+   `llm-bridge rotation --unblock claude`.
+4. To stop waiting, `llm-bridge pause` holds the mission and `llm-bridge resume`
    continues it later.
 
 ### Task blocked on a question

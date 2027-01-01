@@ -265,3 +265,26 @@ def test_status_shows_a_block_and_rotation_ends_it(world, capsys) -> None:
     assert "claude was not blocked" in capsys.readouterr().out
     assert main(["rotation", "--mission", mission_id, "--unblock", "kilo"]) != 0
     assert "'kilo' is not in this mission's rotation (claude, codex)" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("usage", "stated", "expected"), [
+    ({"available": True, "five_hour": {"remaining": 4, "resets_at": 9000}}, 60, ("confirmed", 9000)),
+    ({"available": True, "five_hour": {"remaining": 0, "resets_at": 9000}, "week": {"remaining": 2, "resets_at": 99000}}, None, ("confirmed", 99000)),
+    ({"available": True, "five_hour": {"remaining": 6, "resets_at": 9000}}, 60, ("contradicted", None)),
+    ({"available": True, "five_hour": {"remaining": 3}, "week": {"remaining": 60}}, None, ("unknown", 300)),  # no real reset is known
+    (UNREADABLE, 60, ("unknown", 60)),
+    (UNREADABLE, 9000, ("unknown", 300)),
+    (UNREADABLE, None, ("unknown", 300)),
+])
+def test_the_usage_decides_about_the_block(world, usage: dict[str, Any], stated: int | None, expected: tuple[str, int | None]) -> None:
+    from llm_tools.bridge_limit_notice import UsageLimitNotice
+    from llm_tools.scheduler import SchedulerConfig, judge_usage_limit
+
+    now = int(time.time())
+    world.patch.setenv("LLM_USAGE_NOW_EPOCH", str(now))
+    for window in ("five_hour", "week"):
+        if "resets_at" in usage.get(window, {}):
+            usage = {**usage, window: {**usage[window], "resets_at": now + usage[window]["resets_at"]}}
+    world.usage(claude=usage)
+    limit = judge_usage_limit(SchedulerConfig(provider="claude"), UsageLimitNotice("claude", "x", None, None if stated is None else now + stated))
+    assert (limit.usage, limit.blocked_until - now if limit.blocked_until else None) == expected

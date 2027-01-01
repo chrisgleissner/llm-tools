@@ -92,7 +92,7 @@ class ReachedLimit:
     notice: Any  # bridge_limit_notice.UsageLimitNotice
     usage: str  # "confirmed", "contradicted" or "unknown"
     blocked_until: int  # 0 when there is no block
-    backoff: int
+    backoff: int  # 0 when the usage data gave the end of the block
 
     @property
     def confirmed(self) -> bool:
@@ -1983,6 +1983,7 @@ def judge_usage_limit(cfg: SchedulerConfig, notice: Any) -> ReachedLimit:
         decision = _route_or_provider_decision(cfg)[1]
     except Exception:  # noqa: BLE001 - a failed usage read must not hide the limit
         decision = {}
+    near = max(NEAR_LIMIT_PERCENT, common.num(cfg.min_remaining) or 0.0)
     left: list[float] = []
     resets: list[int] = []
     if decision.get("usable") is True or decision.get("reason") == "rate-limited":  # otherwise the numbers are old or missing
@@ -1991,13 +1992,13 @@ def judge_usage_limit(cfg: SchedulerConfig, notice: Any) -> ReachedLimit:
             if remaining is None or (isinstance(reset, int) and reset <= now):
                 continue
             left.append(remaining)
-            if remaining <= max(NEAR_LIMIT_PERCENT, common.num(cfg.min_remaining) or 0.0):
-                resets.append(reset if isinstance(reset, int) else 0)
+            if remaining <= near and isinstance(reset, int):
+                resets.append(reset)
+    if resets:
+        return ReachedLimit(notice, "confirmed", max(resets), 0)
     stated = notice.reset_epoch
     backoff = routes.next_backoff_seconds(cfg.route_id or cfg.provider)
-    if resets:
-        return ReachedLimit(notice, "confirmed", max(resets) or stated or now + backoff, backoff)
-    if left:
+    if left and min(left) > near:
         return ReachedLimit(notice, "contradicted", 0, backoff)
     return ReachedLimit(notice, "unknown", now + backoff if stated is None else min(stated, now + backoff), backoff)
 
