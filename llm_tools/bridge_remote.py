@@ -150,8 +150,9 @@ class Client:
         if status not in {200, 202}:
             raise RemoteError(_api_error(status, body))
         if not isinstance(body, dict) or body.get("state") != "done" or not isinstance(body.get("result"), dict):
+            command_id = body.get("request_id", request.request_id) if isinstance(body, dict) else request.request_id
             raise RemoteError(
-                f"target {target!r} did not answer within {wait:.0f}s; request {request.request_id} stays queued and is "
+                f"target {target!r} did not answer within {wait:.0f}s; request {command_id} stays queued and is "
                 "delivered when the worker reconnects",
                 exit_code=EXIT_UNAVAILABLE,
             )
@@ -161,7 +162,7 @@ class Client:
         """Use the resource route when one exists; return ``None`` for legacy-only operations."""
         mission = request.mission_id
         op = request.operation
-        if mission is None and op not in {"mission.create", "worker.restore", "mission.agents", "worker.doctor", "worker.audit", "worker.gc"}:
+        if mission is None and op not in {"mission.list", "mission.create", "worker.restore", "mission.agents", "worker.doctor", "worker.audit", "worker.gc", "session.list", "usage.snapshot"}:
             return None
         base = f"/api/v1/missions/{urllib.parse.quote(mission, safe='')}" if mission is not None else ""
         params = dict(request.params)
@@ -170,6 +171,9 @@ class Client:
         wait_ms = int(wait * 1000)
         if op == "mission.create":
             status, body = self.call("POST", "/api/v1/missions", {**params, "worker": target, "wait_ms": wait_ms}, timeout=wait + 15, headers=headers)
+        elif op == "mission.list":
+            query = urllib.parse.urlencode({"include_config": "true" if params.get("include_config") else "false", "wait_ms": wait_ms})
+            status, body = self.call("GET", f"/api/v1/workers/{urllib.parse.quote(target, safe='')}/missions?{query}", timeout=wait + 15)
         elif op == "worker.restore":
             status, body = self.call("POST", f"/api/v1/workers/{urllib.parse.quote(target, safe='')}/restore", {**params, "wait_ms": wait_ms}, timeout=wait + 15, headers=headers)
         elif op in {"mission.settings.get", "mission.rotation.get", "mission.rotation.put"}:
@@ -253,6 +257,15 @@ class Client:
                 return None  # the events resource pages by cursor only; these filters go through the typed command route
             query = urllib.parse.urlencode({"worker": target, "after": params.get("after", 0), "limit": params.get("limit", 50), "wait_ms": wait_ms})
             status, body = self.call("GET", f"{base}/events?{query}", timeout=wait + 15)
+        elif op == "session.list" and mission is None:
+            query_values = {"limit": params.get("limit", 100), "offset": params.get("offset", 0), "wait_ms": wait_ms}
+            status, body = self.call("GET", f"/api/v1/workers/{urllib.parse.quote(target, safe='')}/sessions?{urllib.parse.urlencode(query_values)}", timeout=wait + 15)
+        elif op == "usage.snapshot":
+            query = urllib.parse.urlencode({"wait_ms": wait_ms})
+            status, body = self.call("GET", f"/api/v1/workers/{urllib.parse.quote(target, safe='')}/usage?{query}", timeout=wait + 15)
+        elif op == "mission.station":
+            query = urllib.parse.urlencode({"worker": target, "wait_ms": wait_ms})
+            status, body = self.call("GET", f"{base}/station?{query}", timeout=wait + 15)
         elif op == "session.list":
             query = urllib.parse.urlencode({"worker": target, "limit": params.get("limit", 100), "wait_ms": wait_ms})
             status, body = self.call("GET", f"{base}/operations?{query}", timeout=wait + 15)
@@ -398,12 +411,17 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
                 unsupported_options.append("--" + flag.replace("_", "-"))
         if getattr(args, "push_default_branch", False):
             unsupported_options.append("--push-default-branch")
+        for flag in ("issue", "issue_repo", "pr", "pr_feedback", "pr_feedback_limit", "pr_poll_seconds"):
+            if getattr(args, flag, None) is not None:
+                unsupported_options.append("--" + flag.replace("_", "-"))
         if args.verifier_command is not None:
             unsupported_options.append("--verifier")
         if getattr(args, "verifier_after_dashes", None):
             unsupported_options.append("-- COMMAND")
         if args.command_template:
             unsupported_options.append("--command-template")
+        if getattr(args, "setup", None) is not None or getattr(args, "setup_timeout", None) is not None:
+            unsupported_options.append("--setup")
         if args.verifier_argv:
             unsupported_options.append("--verifier-arg")
         if args.verifier_files:
@@ -429,6 +447,8 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
         request = make("mission.delete", {"confirm": True})
         return request, lambda value: str(value.get("detail") or f"Deleted mission {fmt.short_id(request.mission_id or '')}")
     if command == "mission" and args.mission_action == "set":
+        if args.setup is not None or args.setup_timeout is not None:
+            raise ValueError("--setup runs on this computer only and cannot be set through --target")
         params = {
             "auto_continue": None if args.auto_continue is None else args.auto_continue == "on",
             "teams": None if args.teams is None else args.teams == "on",
@@ -449,6 +469,8 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
                   "suspend_when_rate_limited": None, "colour": str(args.value)}
         return make("mission.settings.patch", params), lambda value: fmt.format_mission_colour(value)
     if command == "rotation":
+        if args.unblock is not None:
+            raise ValueError("rotation --unblock works only on the machine that runs the mission")
         params = {"set": args.set_list, "routes": args.routes, "providers": args.providers}
         operation = "mission.rotation.put" if any(value is not None for value in params.values()) else "mission.rotation.get"
         return make(operation, params), lambda value: fmt.format_rotation(value)
@@ -515,6 +537,8 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
         params = {"kind": args.kind, "task": getattr(args, "task", None),
                   "task_id": getattr(args, "task_by_id", None), "route": args.route, "prompt": _read_text(args)}
         return make("mission.steer", params), lambda value: fmt.format_command_receipt("steer", value, request.mission_id or "")
+    if command == "mission" and args.mission_action == "pr":
+        raise ValueError("mission pr --target is unavailable: the worker's gh sign-in reads the pull request; run it on the worker")
     if command == "mission" and args.mission_action == "export":
         raise ValueError("mission export --target is unavailable: a template holds prompts and the coordinator has no file artifact route; run it on the worker")
     if command == "backup":
@@ -531,7 +555,7 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
         if action in {"output", "diff"}:
             if getattr(args, "follow", False):
                 raise ValueError("task output --follow is not available remotely; the worker returns the end of the log")
-            return make(f"task.{action}", _task_selector(args)), _evidence_text
+            return make(f"task.{action}", {**_task_selector(args), **({"verifier": True} if getattr(args, "verifier", False) else {})}), _evidence_text
         if action == "add":
             try:
                 depends_on = [int(value.strip()) for value in args.depends_on.split(",") if value.strip()]

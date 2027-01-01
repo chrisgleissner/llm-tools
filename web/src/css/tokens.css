@@ -40,8 +40,6 @@
 
   /* motion */
   --dur-1: 120ms;
-  --dur-2: 180ms;
-  --dur-3: 240ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 
   /* elevation: lists and cards are flat (e0); menus and dialogs float */
@@ -166,5 +164,5 @@
   :root[data-density="compact"] { --row-h: 3.5rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }
+  :root { --dur-1: 0ms; }
 }

@@ -1,0 +1,44 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        This issue is public. Before you paste anything, remove tokens, passwords, e-mail addresses,
+        host names, IP addresses, home paths, prompts and task text. Report a suspected
+        vulnerability privately through the Security tab instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran and the keys you pressed.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `llm-bridge --version`, and the operating system.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `llm-bridge doctor`
+      description: Read it first; it contains folder paths. Replace your user name.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Logs or other details
+      description: >-
+        `llm-bridge doctor --bundle` writes a redacted diagnostic archive. Read it before you attach it.

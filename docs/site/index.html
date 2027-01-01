@@ -214,6 +214,7 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
           <li><b>It chooses by headroom.</b> By default it prefers the provider with the most room left against its weekly or monthly plan, so use is spread out and none runs dry first. You choose which providers are in the rotation (<code>--providers claude,codex</code>).</li>
           <li><b>It never suspends without a wake alarm.</b> If it cannot arm one, it waits with the machine awake. It also stops your desktop's idle timer from suspending the machine mid-run.</li>
           <li><b>Test the wake path first.</b> <code>llm-sleep-soak</code> suspends and wakes your machine repeatedly through the same code and reports late wakes and resume errors. It really suspends the machine.</li>
+          <li><b>A usage limit hands over at once.</b> When a provider prints its limit notice and exits, the next usable provider takes over. A crash is retried after 60, 180 and 600 seconds.</li>
           <li><b>Need a prompt to start exactly at a reset?</b> <code>llm-scheduler</code> waits for the real reset time and then launches it.</li>
         </ul>
     <div class="out-cmd">
@@ -313,7 +314,7 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
       <article class="step" role="tabpanel" id="panel-review" aria-labelledby="tab-review">
         <div class="step-text">
           <h3>A finished task waits for you.</h3>
-          <p>When the provider exits cleanly, the task moves to <code>VERIFYING</code> and appears under <em>Needs you</em>. Approve it, or send it back with a reason; the reason goes into the next attempt's prompt. The next paid run waits until you decide. A verifier command that you configure can check the task first.</p>
+          <p>When the provider exits cleanly, the task moves to <code>VERIFYING</code> and appears under <em>Needs you</em>. Approve it, or send it back with a reason; the reason goes into the next attempt's prompt. The next paid run waits until you decide. A verifier command that you configure can check the task first; if it fails, Bridge shows <code>verifier failed</code> and you can still approve.</p>
           <p class="step-keys"><span><kbd class="slash">/approve</kbd> accept</span><span><kbd class="slash">/reject 2 needs tests</kbd> send back</span><span><kbd class="slash">/continue</kbd> start the next task now</span></p>
         </div>
         <figure class="win-fig pan">
@@ -370,7 +371,7 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
       <div class="tabs" data-tabs>
         <div class="tabbar">
           <div class="tablist" role="tablist" aria-label="Web console views">
-            <button type="button" role="tab" id="tab-con-overview" aria-controls="panel-con-overview" aria-selected="true">Overview</button>
+            <button type="button" role="tab" id="tab-con-overview" aria-controls="panel-con-overview" aria-selected="true">Inbox</button>
             <button type="button" role="tab" id="tab-con-approval" aria-controls="panel-con-approval" aria-selected="false" tabindex="-1">Approve</button>
             <button type="button" role="tab" id="tab-con-terminal" aria-controls="panel-con-terminal" aria-selected="false" tabindex="-1">Terminal</button>
           </div>
@@ -378,21 +379,21 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
       <figure class="win-fig" role="tabpanel" id="panel-con-overview" aria-labelledby="tab-con-overview">
           <div class="win only-dark">
             <div class="win-bar" aria-hidden="true"><i></i><i></i><i></i><span class="win-title">LLM Bridge web console</span></div>
-            <div class="win-body"><picture><source type="image/webp" srcset="assets/web-overview-dark-1x.webp 1000w, assets/web-overview-dark-2x.webp 2000w" sizes="(min-width: 861px) 720px, 100vw"><img src="assets/web-overview-dark-1x.png" srcset="assets/web-overview-dark-1x.png 1000w, assets/web-overview-dark-2x.png 2000w" sizes="(min-width: 861px) 720px, 100vw" width="1000" height="618" loading="lazy" decoding="async" alt="Web console overview in the dark theme: four counters for workers online, missions running, tasks awaiting approval and failed tasks, a list of items that need attention, and recent activity. Sample data."></picture></div>
+            <div class="win-body"><picture><source type="image/webp" srcset="assets/web-overview-dark-1x.webp 1000w, assets/web-overview-dark-2x.webp 2000w" sizes="(min-width: 861px) 720px, 100vw"><img src="assets/web-overview-dark-1x.png" srcset="assets/web-overview-dark-1x.png 1000w, assets/web-overview-dark-2x.png 2000w" sizes="(min-width: 861px) 720px, 100vw" width="1000" height="618" loading="lazy" decoding="async" alt="Web console inbox in the dark theme: the missions that need you, one failed and one awaiting approval with Approve and Reject buttons, and the remaining provider quota. Sample data."></picture></div>
           </div>
           <div class="win only-light">
             <div class="win-bar" aria-hidden="true"><i></i><i></i><i></i><span class="win-title">LLM Bridge web console</span></div>
-            <div class="win-body"><picture><source type="image/webp" srcset="assets/web-overview-light-1x.webp 1000w, assets/web-overview-light-2x.webp 2000w" sizes="(min-width: 861px) 720px, 100vw"><img src="assets/web-overview-light-1x.png" srcset="assets/web-overview-light-1x.png 1000w, assets/web-overview-light-2x.png 2000w" sizes="(min-width: 861px) 720px, 100vw" width="1000" height="618" loading="lazy" decoding="async" alt="Web console overview in the light theme: four counters for workers online, missions running, tasks awaiting approval and failed tasks, a list of items that need attention, and recent activity. Sample data."></picture></div>
+            <div class="win-body"><picture><source type="image/webp" srcset="assets/web-overview-light-1x.webp 1000w, assets/web-overview-light-2x.webp 2000w" sizes="(min-width: 861px) 720px, 100vw"><img src="assets/web-overview-light-1x.png" srcset="assets/web-overview-light-1x.png 1000w, assets/web-overview-light-2x.png 2000w" sizes="(min-width: 861px) 720px, 100vw" width="1000" height="618" loading="lazy" decoding="async" alt="Web console inbox in the light theme: the missions that need you, one failed and one awaiting approval with Approve and Reject buttons, and the remaining provider quota. Sample data."></picture></div>
           </div>
       </figure>
       <figure class="win-fig" role="tabpanel" id="panel-con-approval" aria-labelledby="tab-con-approval">
           <div class="win only-dark">
             <div class="win-bar" aria-hidden="true"><i></i><i></i><i></i><span class="win-title">LLM Bridge web console</span></div>
-            <div class="win-body"><picture><source type="image/webp" srcset="assets/web-approval-dark-1x.webp 1000w, assets/web-approval-dark-2x.webp 2000w" sizes="(min-width: 861px) 720px, 100vw"><img src="assets/web-approval-dark-1x.png" srcset="assets/web-approval-dark-1x.png 1000w, assets/web-approval-dark-2x.png 2000w" sizes="(min-width: 861px) 720px, 100vw" width="1000" height="618" loading="lazy" decoding="async" alt="Web console mission page in the dark theme: a task list in which one task is verifying and has Approve, Reject and Cancel buttons, with search, status filters and sorting. Sample data."></picture></div>
+            <div class="win-body"><picture><source type="image/webp" srcset="assets/web-approval-dark-1x.webp 1000w, assets/web-approval-dark-2x.webp 2000w" sizes="(min-width: 861px) 720px, 100vw"><img src="assets/web-approval-dark-1x.png" srcset="assets/web-approval-dark-1x.png 1000w, assets/web-approval-dark-2x.png 2000w" sizes="(min-width: 861px) 720px, 100vw" width="1000" height="618" loading="lazy" decoding="async" alt="Web console mission page in the dark theme: a task that awaits review with Approve and Reject buttons, the provider session and the task list. Sample data."></picture></div>
           </div>
           <div class="win only-light">
             <div class="win-bar" aria-hidden="true"><i></i><i></i><i></i><span class="win-title">LLM Bridge web console</span></div>
-            <div class="win-body"><picture><source type="image/webp" srcset="assets/web-approval-light-1x.webp 1000w, assets/web-approval-light-2x.webp 2000w" sizes="(min-width: 861px) 720px, 100vw"><img src="assets/web-approval-light-1x.png" srcset="assets/web-approval-light-1x.png 1000w, assets/web-approval-light-2x.png 2000w" sizes="(min-width: 861px) 720px, 100vw" width="1000" height="618" loading="lazy" decoding="async" alt="Web console mission page in the light theme: a task list in which one task is verifying and has Approve, Reject and Cancel buttons, with search, status filters and sorting. Sample data."></picture></div>
+            <div class="win-body"><picture><source type="image/webp" srcset="assets/web-approval-light-1x.webp 1000w, assets/web-approval-light-2x.webp 2000w" sizes="(min-width: 861px) 720px, 100vw"><img src="assets/web-approval-light-1x.png" srcset="assets/web-approval-light-1x.png 1000w, assets/web-approval-light-2x.png 2000w" sizes="(min-width: 861px) 720px, 100vw" width="1000" height="618" loading="lazy" decoding="async" alt="Web console mission page in the light theme: a task that awaits review with Approve and Reject buttons, the provider session and the task list. Sample data."></picture></div>
           </div>
       </figure>
       <figure class="win-fig" role="tabpanel" id="panel-con-terminal" aria-labelledby="tab-con-terminal">
@@ -407,8 +408,8 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
       </figure>
       </div>
       <figure class="phone-fig">
-          <div class="phone only-dark"><picture><source type="image/webp" srcset="assets/web-phone-dark-1x.webp 353w, assets/web-phone-dark-2x.webp 706w" sizes="240px"><img src="assets/web-phone-dark-1x.png" srcset="assets/web-phone-dark-1x.png 353w, assets/web-phone-dark-2x.png 706w" sizes="240px" width="353" height="745" loading="lazy" decoding="async" alt="The web console on a Pixel 4 phone in the dark theme: the overview with counters and the attention list, and a bottom navigation bar. Sample data."></picture></div>
-          <div class="phone only-light"><picture><source type="image/webp" srcset="assets/web-phone-light-1x.webp 353w, assets/web-phone-light-2x.webp 706w" sizes="240px"><img src="assets/web-phone-light-1x.png" srcset="assets/web-phone-light-1x.png 353w, assets/web-phone-light-2x.png 706w" sizes="240px" width="353" height="745" loading="lazy" decoding="async" alt="The web console on a Pixel 4 phone in the light theme: the overview with counters and the attention list, and a bottom navigation bar. Sample data."></picture></div>
+          <div class="phone only-dark"><picture><source type="image/webp" srcset="assets/web-phone-dark-1x.webp 353w, assets/web-phone-dark-2x.webp 706w" sizes="240px"><img src="assets/web-phone-dark-1x.png" srcset="assets/web-phone-dark-1x.png 353w, assets/web-phone-dark-2x.png 706w" sizes="240px" width="353" height="745" loading="lazy" decoding="async" alt="The web console on a Pixel 4 phone in the dark theme: the inbox with the missions that need you and a bottom navigation bar. Sample data."></picture></div>
+          <div class="phone only-light"><picture><source type="image/webp" srcset="assets/web-phone-light-1x.webp 353w, assets/web-phone-light-2x.webp 706w" sizes="240px"><img src="assets/web-phone-light-1x.png" srcset="assets/web-phone-light-1x.png 353w, assets/web-phone-light-2x.png 706w" sizes="240px" width="353" height="745" loading="lazy" decoding="async" alt="The web console on a Pixel 4 phone in the light theme: the inbox with the missions that need you and a bottom navigation bar. Sample data."></picture></div>
         <figcaption class="fine">The same console on a phone. Screenshots show sample data.</figcaption>
       </figure>
     </div>
@@ -671,6 +672,10 @@ Copilot    monthly   <span class="c-ok"> 62% ██████░░░░</spa
         <li><a href="https://github.com/chrisgleissner/llm-tools#readme">README</a></li>
         <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/operations.md">Bridge operations</a></li>
         <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/distributed/api.md">Coordinator API</a></li>
+        <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/troubleshooting.md">Troubleshooting</a></li>
+        <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/distributed/troubleshooting.md">Coordinator troubleshooting</a></li>
+        <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/uninstall.md">Uninstall and move</a></li>
+        <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/distributed/uninstall.md">Coordinator uninstall</a></li>
         <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/docs/llm-bridge/colour-guide.md">Colour guide</a></li>
         <li><a href="https://github.com/chrisgleissner/llm-tools/releases">Releases</a></li>
         <li><a href="https://github.com/chrisgleissner/llm-tools/blob/main/LICENSE">Apache-2.0 licence</a></li>

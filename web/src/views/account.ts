@@ -1,5 +1,5 @@
 import * as api from "../api";
-import { absTime, button, copyButton, field, h, isoTime, relFromMs } from "../dom";
+import { absTime, button, copyButton, field, h, isoTime, relFromMs, hc } from "../dom";
 import { apiMsg, btn, facts } from "../kit-b";
 import { detectPasskeySupport, supportsPasskeysOnHost } from "../passkeys";
 import { menu } from "../menu";
@@ -26,7 +26,7 @@ const SCOPE_HELP: Record<string, string> = {
 
 /** One panel of the account page, named by its heading. */
 const block = (labelledBy: string, ...children: Array<Node | string>): HTMLElement => h("section", { class: "panel account-block", "aria-labelledby": labelledBy }, ...children);
-const hint = (text: string): HTMLElement => h("p", { class: "hint" }, text);
+const hint = (text: string): HTMLElement => hc("p", "hint", text);
 const when = (iso: string): string => new Date(iso).toLocaleString();
 
 /** The dialog that creates a token. It closes itself and hands the secret to `onCreated`, which shows it once. */
@@ -55,15 +55,15 @@ function createTokenDialog(onCreated: (created: api.ApiTokenCreated) => void): v
       name.wrap,
       h("fieldset", { "aria-describedby": "token-scope-error" }, h("legend", {}, "Permissions"), hint("Grant the least access the tool needs."), ...scopeInputs.map((x) => x.label)),
       scopeError,
-      h("div", { class: "field" }, h("label", { for: "api-token-expiry" }, "Expires after"), expiry),
+      hc("div", "field", h("label", { for: "api-token-expiry" }, "Expires after"), expiry),
       allowedNetworks.wrap,
       hint("Leave blank to allow requests from any address. Separate CIDR ranges with commas."),
-      h("div", { class: "field" }, h("label", { for: allowedWorkers.id }, "Restrict to workers (optional)"), allowedWorkers),
+      hc("div", "field", h("label", { for: allowedWorkers.id }, "Restrict to workers (optional)"), allowedWorkers),
       hint("Leave no workers selected to allow every worker. Worker-bound tokens cannot use global diagnostics, audit, token, or low-level command endpoints."),
       hint("The secret appears once. Save it in your password manager; it cannot be shown again."),
       failure,
     ),
-    h("div", { class: "actions end" }, btn("Cancel", close), create),
+    hc("div", "actions end", btn("Cancel", close), create),
   );
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -118,7 +118,7 @@ function tokenManagement(): HTMLElement {
         return h(
             "li",
             { "data-token": token.name },
-            h("div", { class: "token-main" }, h("strong", { class: "nowrap" }, token.name), h("span", { class: "token-scopes" }, token.scopes.join(", ")), h("span", { class: "token-actions" }, menu({ label: `Actions for token ${token.name}`, kind: "ghost" }, [{ label: "Revoke token", danger: true, onSelect: () => void revoke() }]))),
+            hc("div", "token-main", hc("strong", "nowrap", token.name), hc("span", "token-scopes", token.scopes.join(", ")), hc("span", "token-actions", menu({ label: `Actions for token ${token.name}`, kind: "ghost" }, [{ label: "Revoke token", danger: true, onSelect: () => void revoke() }]))),
             h(
               "div",
               { class: "token-meta muted small" },
@@ -131,14 +131,14 @@ function tokenManagement(): HTMLElement {
             ),
           );
       }));
-      if (!result.tokens.length) rows.append(h("li", { class: "muted token-none" }, "No API tokens yet."));
+      if (!result.tokens.length) rows.append(hc("li", "muted token-none", "No API tokens yet."));
     } catch (err) {
       rows.replaceChildren(h("li", { class: "form-error", role: "alert" }, apiMsg(err, "Could not load API tokens.")));
     }
   };
   const showSecret = (created: api.ApiTokenCreated): void => {
     const copy = copyButton(created.secret, "token");
-    const body = h("div", { class: "token-secret", "aria-live": "polite" }, h("p", {}, `Copy this secret for ${created.token.name}. It will not be shown again.`), h("div", { class: "secret" }, h("code", {}, created.secret), copy), h("div", { class: "actions end" }, btn("Done", () => dlg.close(), "btn primary")));
+    const body = h("div", { class: "token-secret", "aria-live": "polite" }, h("p", {}, `Copy this secret for ${created.token.name}. It will not be shown again.`), hc("div", "secret", h("code", {}, created.secret), copy), hc("div", "actions end", btn("Done", () => dlg.close(), "btn primary")));
     const dlg = onceDialog({ id: "token-secret", title: "Token created", body, warning: "This secret is shown once. If you close this window without saving it, revoke the token and create a new one." });
     copy.focus();
     status.textContent = `Token ${created.token.name} created.`;
@@ -146,7 +146,7 @@ function tokenManagement(): HTMLElement {
   };
   const create = button("Create token", () => createTokenDialog(showSecret), { kind: "primary", icon: "plus" });
   void refresh();
-  return block("api-tokens-title", h("div", { class: "block-head" }, h("h2", { id: "api-tokens-title" }, "API tokens"), create), h("p", { class: "muted" }, "Use tokens for scripts and tools. Grant only the permissions they need."), rows, status);
+  return block("api-tokens-title", hc("div", "block-head", h("h2", { id: "api-tokens-title" }, "API tokens"), create), hc("p", "muted", "Use tokens for scripts and tools. Grant only the permissions they need."), rows, status);
 }
 
 function passkeyReenrollment(): HTMLElement {
@@ -155,7 +155,7 @@ function passkeyReenrollment(): HTMLElement {
   const status = h("p", { role: "status", "aria-live": "polite" });
   const submit = h("button", { class: "btn danger", type: "submit" }, "Reset passkeys for this address");
   const form = h("form", { novalidate: true },
-    h("p", { class: "muted" }, "To change the trusted address, open this page at the new HTTPS address. All existing passkeys will be removed and must be registered again; your password remains available."),
+    hc("p", "muted", "To change the trusted address, open this page at the new HTTPS address. All existing passkeys will be removed and must be registered again; your password remains available."),
     current.wrap,
     h("label", { class: "check", for: confirm.id }, confirm, h("span", {}, "I understand this removes every registered passkey.")),
     status,
@@ -185,12 +185,12 @@ function passkeyReenrollment(): HTMLElement {
 function passkeyList(): HTMLElement {
   const rows = h("ul", { class: "token-list", "aria-label": "Registered passkeys" });
   const status = h("p", { role: "status", "aria-live": "polite" }, "Loading passkeys…");
-  const section = block("passkey-list-title", h("h2", { id: "passkey-list-title" }, "Passkeys"), h("p", { class: "muted" }, "Registered sign-in devices. Provider names are best-effort AAGUID labels; some passkeys do not identify a provider. Synced means the passkey provider backs it up across devices."), status, rows);
+  const section = block("passkey-list-title", h("h2", { id: "passkey-list-title" }, "Passkeys"), hc("p", "muted", "Registered sign-in devices. Provider names are best-effort AAGUID labels; some passkeys do not identify a provider. Synced means the passkey provider backs it up across devices."), status, rows);
   void api.get<{ passkeys: Array<{ id: string; name: string; provider_aaguid: string | null; created_at: string; last_used: string | null; synced: boolean }> }>("/api/v1/auth/passkeys")
     .then(({ passkeys }) => {
       status.textContent = "";
       if (!passkeys.length) {
-        rows.replaceChildren(h("li", { class: "muted" }, "No passkeys registered."));
+        rows.replaceChildren(hc("li", "muted", "No passkeys registered."));
         return;
       }
       rows.replaceChildren(...passkeys.map((passkey) => h("li", {},
@@ -221,7 +221,7 @@ export function account(root: HTMLElement, opts: AccountOpts): () => void {
       ["Signs out", exp && `${relFromMs(exp.getTime())} (${absTime(exp).slice(11)}) at the latest`],
       ["Idle limit", s && `${minutes(s.idle_timeout_secs)} without activity`],
     ]),
-    h("div", { class: "actions" }, btn("Sign out", opts.signOut, "btn", { id: "account-signout" })),
+    hc("div", "actions", btn("Sign out", opts.signOut, "btn", { id: "account-signout" })),
   );
   const answers = answerLine({
     what: `Signed in as ${me?.username ?? "this account"}${s ? (s.remember ? " on a remembered device" : " for this browser session") : ""}.`,
@@ -235,7 +235,7 @@ export function account(root: HTMLElement, opts: AccountOpts): () => void {
       passkeyGuidance.hidden = false;
       passkeyGuidance.replaceChildren(
         h("h2", {}, "Passkeys"),
-        h("p", { class: "muted" }, "Passkeys need a trusted address such as Tailscale."),
+        hc("p", "muted", "Passkeys need a trusted address such as Tailscale."),
         h("a", { class: "btn", href: installDocs("enable-passkeys-optional"), target: "_blank", rel: "noopener" }, "Enable passkeys (optional)"),
       );
     }
@@ -243,7 +243,7 @@ export function account(root: HTMLElement, opts: AccountOpts): () => void {
   root.append(
     h("h1", {}, "Account"),
     answers.el,
-    h("div", { class: "account-col" }, session, form, tokenManagement(), ...(me?.passkey_canonical_origin ? [passkeyList(), passkeyReenrollment()] : []), passkeyGuidance),
+    hc("div", "account-col", session, form, tokenManagement(), ...(me?.passkey_canonical_origin ? [passkeyList(), passkeyReenrollment()] : []), passkeyGuidance),
   );
   return () => {};
 }

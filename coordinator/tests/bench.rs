@@ -387,14 +387,20 @@ async fn bench_coordinator_flood_memory_stays_below_64_mib() {
         let body = json!({"target": "w1", "request": request(&id, "mission.list"), "wait_ms": 0});
         let (status, response) = api.post("/api/v1/commands", body).await;
         assert!(status == 202 || status == 200, "{status}: {response}");
+        // The coordinator gives each command its own id; the result has to carry that one.
         let command = worker.recv_type("command").await;
+        let command_id = command["payload"]["request_id"].as_str().expect("command id").to_owned();
+        assert_eq!(
+            response["request_id"],
+            command_id.as_str(),
+            "the worker got another command than the one submitted"
+        );
         worker
             .send(
                 "command.result",
-                json!({"schema_version": 1, "request_id": id, "operation": "mission.list", "outcome": "ok", "result": {"padding": result_body}, "error": null}),
+                json!({"schema_version": 1, "request_id": command_id, "operation": "mission.list", "outcome": "ok", "result": {"padding": result_body}, "error": null}),
             )
             .await;
-        assert_eq!(command["payload"]["request_id"], id);
     }
     worker.send("ping", json!({})).await;
     worker.recv_type("pong").await;

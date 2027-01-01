@@ -1,5 +1,5 @@
 import * as api from "../api";
-import { field, h, type Field } from "../dom";
+import { field, h, type Field, hc } from "../dom";
 import { icon, type IconName } from "../icons";
 import { DEFAULT_POLICY, byteLength, requiredRules, strength } from "../password";
 import { announce } from "../ui";
@@ -74,8 +74,8 @@ export function checkbox(id: string, text: string, name?: string): [HTMLInputEle
 }
 
 const userField = (label: string, hint = ""): Field => field("username", label, "text", { autocomplete: "username", required: true, autocapitalize: "none", spellcheck: "false" }, hint);
-const head = (name: IconName, title: string): HTMLElement => h("div", { class: "auth-head" }, icon(name, 32), h("h1", {}, title));
-const aside = (summary: string, id: string | undefined, ...hint: Array<Node | string>): HTMLElement => h("details", { class: "aside" }, h("summary", {}, summary), h("p", { class: "hint", id }, ...hint));
+const head = (name: IconName, title: string): HTMLElement => hc("div", "auth-head", icon(name, 32), h("h1", {}, title));
+const aside = (summary: string, id: string | undefined, ...hint: Array<Node | string>): HTMLElement => hc("details", "aside", h("summary", {}, summary), h("p", { class: "hint", id }, ...hint));
 
 /** Wire a "show / hide" toggle to a password input. */
 export function revealable(f: Field, what = "password"): void {
@@ -96,7 +96,7 @@ export function revealable(f: Field, what = "password"): void {
     },
     icon("eye", 20),
   );
-  f.wrap.insertBefore(h("div", { class: "input-row" }, f.input, btn), f.wrap.querySelector(".hint"));
+  f.wrap.insertBefore(hc("div", "input-row", f.input, btn), f.wrap.querySelector(".hint"));
 }
 
 function capsWarning(f: Field): void {
@@ -151,7 +151,7 @@ function signInView(root: HTMLElement, opts: LoginOpts): void {
     "form",
     { class: "card auth-card", id: "login-form", novalidate: true },
     head("shield", label),
-    h("p", { class: "muted" }, "LLM Bridge coordinator"),
+    hc("p", "muted", "LLM Bridge coordinator"),
     noticeEl(opts.notice),
     user.wrap,
     pass.wrap,
@@ -159,12 +159,12 @@ function signInView(root: HTMLElement, opts: LoginOpts): void {
     aside("What does remembering do?", "remember-hint", rememberHint),
     error,
     progress,
-    h("div", { class: "actions login-actions" }, passkey, submit),
+    hc("div", "actions login-actions", passkey, submit),
     canonical ? h("p", { class: "hint", id: "passkey-canonical-link" }, "Passkeys are available at ", h("a", { href: canonical }, "the canonical coordinator address")) : null,
     h(
       "div",
       { id: "forgot-password-hint" },
-      h("p", { class: "hint" }, "Forgot the password? See ", h("a", { href: RESET_DOCS_URL, target: "_blank", rel: "noopener noreferrer" }, "Locked out or forgot the password"), "."),
+      hc("p", "hint", "Forgot the password? See ", h("a", { href: RESET_DOCS_URL, target: "_blank", rel: "noopener noreferrer" }, "Locked out or forgot the password"), "."),
       aside("Reset it from the host", undefined, "Over SSH on the coordinator host run ", h("code", {}, "llm-bridge-coordinator reset-password"), "."),
     ),
   );
@@ -182,7 +182,7 @@ function signInView(root: HTMLElement, opts: LoginOpts): void {
   const tick = (): void => {
     const left = Math.ceil((blockedUntil - Date.now()) / 1000);
     if (left <= 0) {
-      window.clearInterval(timer);
+      clearInterval(timer);
       error.textContent = "";
       error.setAttribute("role", "alert");
       submit.disabled = false;
@@ -257,8 +257,8 @@ function signInView(root: HTMLElement, opts: LoginOpts): void {
         announcedAt = 0;
         error.setAttribute("role", "status");
         tick();
-        window.clearInterval(timer);
-        timer = window.setInterval(tick, 1000);
+        clearInterval(timer);
+        timer = setInterval(tick, 1000);
         announce("Sign-in is temporarily blocked.", "error");
         return;
       }
@@ -339,7 +339,7 @@ function setupView(root: HTMLElement, opts: LoginOpts): void {
     user.wrap,
     ...np.nodes,
     error,
-    h("div", { class: "actions" }, submit),
+    hc("div", "actions", submit),
   );
   user.input.addEventListener("input", np.repaint);
   form.addEventListener("submit", async (e) => {
@@ -401,7 +401,7 @@ export function newPasswordFields(policy: api.PasswordPolicy, username: () => st
   const repaint = (): void => {
     const pw = pass.input.value;
     const n = byteLength(pw);
-    rules.replaceChildren(...requiredRules(pw, policy).map((r) => h("li", { class: r.met ? "met" : "", "data-rule": r.id }, icon(r.met ? "checkCircle" : "info", 16), h("span", {}, r.text), h("span", { class: "sr-only" }, ` (${r.met ? "met" : "not met"})`))));
+    rules.replaceChildren(...requiredRules(pw, policy).map((r) => h("li", { class: r.met ? "met" : "", "data-rule": r.id }, icon(r.met ? "checkCircle" : "info", 16), h("span", {}, r.text), hc("span", "sr-only", ` (${r.met ? "met" : "not met"})`))));
     const s = strength(pw, username(), policy);
     meter.dataset["level"] = String(s.level);
     meterText.textContent = pw ? `Strength: ${s.label}${n < policy.min_length ? ` (${n} of ${policy.min_length} characters)` : ""}` : "";

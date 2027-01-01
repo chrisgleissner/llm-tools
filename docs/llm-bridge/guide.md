@@ -81,11 +81,19 @@ Three facts explain most of Bridge's behaviour:
    several missions can work on one repository at the same time. Bridge
    creates the worktree under its state directory on a new branch
    `bridge/<name>-<id>` from the current commit. The folder must be in a git
-   repository with a clean working tree. `llm-bridge status` shows the branch;
-   bring the work back from the repository with `git merge bridge/<name>-<id>`.
+   repository with a clean working tree. `llm-bridge status` shows the branch and
+   the command that brings the work back. With a verifier, Bridge commits each
+   task after the verifier passes (`--commit none` turns that off), so the command
+   is a `git merge`. This default needs a git `user.name` and `user.email`;
+   without them nothing is committed and `mission create` says so. When such a
+   commit fails, for example in a hook, the mission goes on and `status` says what
+   is not committed and why. With an explicit `--commit per-task` a failed commit
+   holds the mission. For work that is still uncommitted the printed command
+   commits first.
    `llm-bridge mission delete` removes the worktree and branch when the worktree
    has no uncommitted changes and no git-ignored files (such as `.env` or a local
-   database), and its HEAD and the mission branch are merged into the branch the
+   database; dependency and cache folders such as `node_modules` and `__pycache__`
+   do not count, see [groups.md](groups.md)), and its HEAD and the mission branch are merged into the branch the
    mission was created from. Otherwise it refuses (exit 4) and names the
    worktree, the branch, up to five ignored files and the merge and discard
    commands; `--force` deletes the mission and keeps the worktree and branch.
@@ -110,6 +118,8 @@ Without a terminal on hand, `--mode background` (the command-line default) runs
 the provider under a controller, and `--mode headless` needs no tmux at all.
 On a terminal, `llm-bridge` with no command opens the home screen, where `N`
 creates a mission.
+
+The new-mission form has no model setting, so the provider uses its own default. To try a particular Claude model, start Bridge as `ANTHROPIC_MODEL=<model> llm-bridge`.
 
 ## 2. Watch and steer a mission
 
@@ -243,6 +253,8 @@ See [troubleshooting](troubleshooting.md#task-blocked-on-a-question) and
 4. Close the idle stations of finished missions: `llm-bridge gc`.
 5. If something is wrong and you need help, `llm-bridge doctor --bundle` writes
    a redacted diagnostic archive for a bug report.
+
+Over SSH: missions belong to your user, not your login. If the connection drops, the Bridge screen exits with status 129 and the mission keeps running.
 
 ## Other computers
 

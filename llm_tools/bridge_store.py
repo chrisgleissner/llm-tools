@@ -17,9 +17,11 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Iterator
 
+from . import bridge_group_store
+from . import bridge_verifier_result
 from .bridge_states import (
     ACTIVE_OPERATION_STATUSES, ENDED_MISSION_STATUSES, FINISHED_MISSION_STATUSES, FINISHED_TASK_STATUSES,
     AUTONOMY_ABORT_EXIT_CODE, DELETABLE_MISSION_STATUSES, HALTED_MISSION_STATUSES, MISSION_STATES, MISSION_TRANSITIONS, OPERATOR_DECLINED_EXIT_CODE, REOPENED_MISSION_STATUS, TASK_STATES, TASK_TRANSITIONS,
@@ -98,6 +100,8 @@ def mission_transition_message(mission_id: str, old: str, new: str, *, verb: str
 def mission_delete_refusal(mission_id: str, status: str) -> str:
     """The message for `mission delete` on a mission that is running, paused or stopping."""
     short = str(mission_id)[:8]
+    if status == "STOPPING":
+        return f"mission {short} is still stopping, so it cannot be deleted yet; retry shortly, or wait for it with: llm-bridge wait {short} --for stopped"
     return (f"mission {short} is {status.lower()}, so it cannot be deleted; stop it with: llm-bridge stop --mission {short} "
             f"(or end it with: llm-bridge cancel --mission {short}), then delete it")
 
@@ -730,9 +734,13 @@ class BridgeStore:
             "SELECT id,name,status,updated_at FROM missions WHERE substr(id,1,?)=?", (len(prefix), prefix)
         ).fetchall()
 
+    def missions_named(self, name: str) -> list[sqlite3.Row]:
+        """Missions (id, name, status, updated_at) with exactly this name."""
+        return self.db.execute("SELECT id,name,status,updated_at FROM missions WHERE name=?", (name,)).fetchall()
+
     def missions_newest_first(self) -> list[sqlite3.Row]:
-        """Every mission (id, name, status, cwd, updated_at), most recently updated first."""
-        return self.db.execute("SELECT id,name,status,cwd,updated_at FROM missions ORDER BY updated_at DESC,id").fetchall()
+        """Every mission (id, name, status, cwd, origin_cwd, updated_at), most recently updated first."""
+        return self.db.execute("SELECT id,name,status,cwd,origin_cwd,updated_at FROM missions ORDER BY updated_at DESC,id").fetchall()
 
     def _mission_row(self, mission_id: str) -> sqlite3.Row:
         row = self.db.execute("SELECT * FROM missions WHERE id=?", (mission_id,)).fetchone()
@@ -780,6 +788,7 @@ class BridgeStore:
             found = dependencies[int(task["id"])]
             task["depends_on"] = [dep for dep, _ in found]
             task["depends_on_ordinals"] = sorted(ordinal for _, ordinal in found)
+        bridge_verifier_result.attach(self.db, tasks)
         return tasks
 
     def _next_ordinal(self, mission_id: str) -> int:
@@ -811,6 +820,7 @@ class BridgeStore:
         initial_acceptance: list[str] | tuple[str, ...] = (),
         config: dict[str, Any] | None = None,
         isolation: dict[str, Any] | None = None,
+        group: tuple[str, int] | None = None,
     ) -> dict[str, Any]:
         """Create a mission; ``cwd`` is its effective working directory.
 
@@ -852,6 +862,8 @@ class BridgeStore:
                     )
                     task_id = int(cur.lastrowid)  # type: ignore[arg-type]  # lastrowid is set after INSERT
                     self._event(mid, "task-added", {"title": task_title, "priority": 0}, task_id=task_id)
+                if group is not None:
+                    bridge_group_store.add_member(self, group[0], mid, group[1])
         except sqlite3.IntegrityError as exc:
             if "one_active_mission_per_worktree" in str(exc) or "missions.cwd" in str(exc):
                 raise TransitionError(f"an active mission already owns worktree: {canonical_cwd}") from exc
@@ -930,7 +942,9 @@ class BridgeStore:
         order: int | None = None,
         depends_on: list[int] | tuple[int, ...] = (),
         acceptance: list[str] | tuple[str, ...] = (),
+        config_values: dict[str, Any] | None = None,
     ) -> int:
+        """Add a task; ``config_values`` are saved in the same transaction (pull request feedback marks what it used)."""
         if not prompt:
             raise ValueError("task prompt must be non-empty")
         now = utc_now()
@@ -947,6 +961,8 @@ class BridgeStore:
             for dep in depends_on:
                 self._add_dependency_locked(mission_id, task_id, int(dep))
             self._event(mission_id, "task-added", {"title": title or derive_title(prompt), "priority": int(priority)}, task_id=task_id)
+            if config_values:
+                self.set_mission_config_values(mission_id, config_values, event_kind="pull-request-updated")
             if mission["status"] == "COMPLETED":
                 # A finished mission takes follow-up work: it goes back to the
                 # not-started state, which `start` continues from.  This is the one
@@ -1302,7 +1318,7 @@ class BridgeStore:
                 self._apply_pending_amendment(task, pending, {"revision": task["revision"]})
             return self.get_task(task_id)
 
-    def begin_operation(self, task_id: int, *, iteration: int, station: str) -> str:
+    def begin_operation(self, task_id: int, *, iteration: int, station: str, gone: Collection[str] = (), absent: Collection[str] = (), rivals: Collection[str] = ()) -> str:
         if iteration < 1 or not station:
             raise ValueError("iteration must be positive and station must be non-empty")
         with self._transaction():
@@ -1319,19 +1335,23 @@ class BridgeStore:
                 raise TransitionError(f"task already has unresolved operation {existing_op[0]}")
             if not self._dependencies_complete(task_id):
                 raise TransitionError("task dependency is incomplete")
-            pending = json.loads(task["pending_json"])
-            if pending:
-                self._apply_pending_amendment(task, pending, {"revision": task["revision"]})
-                task = self._task_row(task_id)
-            op_id = uuid.uuid4().hex
-            now = utc_now()
-            self.db.execute("UPDATE tasks SET status='RUNNING',updated_at=? WHERE id=?", (now, task_id))
-            self.db.execute(
-                "INSERT INTO operations(id,mission_id,task_id,iteration,station,status,created_at,updated_at) VALUES(?,?,?,?,?,'PREPARED',?,?)",
-                (op_id, task["mission_id"], task_id, iteration, station, now, now),
-            )
-            self._event(task["mission_id"], "operation-prepared", {"iteration": iteration, "station": station}, task_id=task_id, operation_id=op_id)
-            return op_id
+            if bridge_group_store.take_place(self.db, str(task["mission_id"]), gone, absent):
+                if rivals and not bridge_group_store.used_stations(self.db, str(task["mission_id"]), gone).isdisjoint(rivals):
+                    raise bridge_group_store.ProviderBusy(f"{station} is low and another mission uses it")
+                pending = json.loads(task["pending_json"])
+                if pending:
+                    self._apply_pending_amendment(task, pending, {"revision": task["revision"]})
+                    task = self._task_row(task_id)
+                op_id = uuid.uuid4().hex
+                now = utc_now()
+                self.db.execute("UPDATE tasks SET status='RUNNING',updated_at=? WHERE id=?", (now, task_id))
+                self.db.execute(
+                    "INSERT INTO operations(id,mission_id,task_id,iteration,station,status,created_at,updated_at) VALUES(?,?,?,?,?,'PREPARED',?,?)",
+                    (op_id, task["mission_id"], task_id, iteration, station, now, now),
+                )
+                self._event(task["mission_id"], "operation-prepared", {"iteration": iteration, "station": station}, task_id=task_id, operation_id=op_id)
+                return op_id
+        raise bridge_group_store.GroupFull("every place of the mission group is taken")
 
     def mark_operation_running(self, operation_id: str, *, pane_id: str = "", process_pid: int | None = None, process_start: str = "", route_id: str = "", model: str = "") -> None:
         with self._transaction():
@@ -1460,7 +1480,8 @@ class BridgeStore:
             raise KeyError(f"unknown operation: {operation_id}")
         return dict(row)
 
-    def finish_operation(self, operation_id: str, *, exit_code: int, logs_path: str | None = None) -> dict[str, Any]:
+    def finish_operation(self, operation_id: str, *, exit_code: int, logs_path: str | None = None, cause: str = "") -> dict[str, Any]:
+        """Record how a provider run ended. ``cause`` (``usage-limit``) says why when the exit status alone does not."""
         with self._transaction():
             op = self.db.execute("SELECT * FROM operations WHERE id=?", (operation_id,)).fetchone()
             if op is None:
@@ -1497,7 +1518,7 @@ class BridgeStore:
             now = utc_now()
             self.db.execute("UPDATE operations SET status='EXITED',exit_code=?,logs_path=?,updated_at=? WHERE id=?", (int(exit_code), logs_path, now, operation_id))
             self.db.execute("UPDATE tasks SET status=?,updated_at=? WHERE id=?", (status, now, task["id"]))
-            self._event(op["mission_id"], "operation-exited", {"exit_code": int(exit_code), "task_status": status, "logs_path": logs_path, "provider_started": exit_code not in (143, 78)}, task_id=task["id"], operation_id=operation_id)
+            self._event(op["mission_id"], "operation-exited", {"exit_code": int(exit_code), "task_status": status, "logs_path": logs_path, "provider_started": exit_code not in (143, 78), **({"cause": cause} if cause else {})}, task_id=task["id"], operation_id=operation_id)
         return self.get_task(int(op["task_id"]))
 
     def reconcile_interrupted_operations(self, mission_id: str, *, cause: str = "") -> int:
@@ -1605,7 +1626,7 @@ class BridgeStore:
             return None
         return dict(data)
 
-    def continue_task_after_provider_failure(self, operation_id: str, *, max_failures: int, max_autonomy_aborts: int = 0) -> dict[str, Any] | None:
+    def continue_task_after_provider_failure(self, operation_id: str, *, max_failures: int, max_autonomy_aborts: int = 0, cause: str = "") -> dict[str, Any] | None:
         """Requeue known provider failures at a safe boundary, within a budget.
 
         ``max_autonomy_aborts`` is how many runs per task that the scheduler's
@@ -1620,6 +1641,11 @@ class BridgeStore:
         """
         if max_failures < 1:
             raise ValueError("max_failures must be positive")
+        # A run that ended at a confirmed usage limit is no failure of the provider; after any limit notice it is no stop by the watchdog.
+        def without(field: str, value: str) -> str:
+            return ("NOT EXISTS (SELECT 1 FROM events e WHERE e.mission_id=o.mission_id AND e.kind='provider-result-diagnosed' "
+                    f"AND json_extract(e.data_json,'$.operation_id')=o.id AND json_extract(e.data_json,'$.failure.{field}')='{value}')")
+
         with self._transaction():
             op = self.db.execute("SELECT * FROM operations WHERE id=?", (operation_id,)).fetchone()
             if op is None:
@@ -1635,7 +1661,8 @@ class BridgeStore:
                 return None
             if op["exit_code"] == AUTONOMY_ABORT_EXIT_CODE:
                 aborts = int(self.db.execute(
-                    "SELECT COUNT(*) FROM operations WHERE task_id=? AND status='EXITED' AND exit_code=?",
+                    "SELECT COUNT(*) FROM operations o WHERE o.task_id=? AND o.status='EXITED' AND o.exit_code=? "
+                    f"AND {without('cause', 'provider-quota')}",
                     (task["id"], AUTONOMY_ABORT_EXIT_CODE),
                 ).fetchone()[0])
                 if aborts > max_autonomy_aborts:
@@ -1655,8 +1682,7 @@ class BridgeStore:
             # eventually leave the task BLOCKED with nothing for the loop to run.
             failures = int(self.db.execute(
                 "SELECT COUNT(*) FROM operations o WHERE o.task_id=? AND o.status='EXITED' AND o.exit_code<>0 AND o.exit_code<>? "
-                "AND NOT EXISTS (SELECT 1 FROM events e WHERE e.mission_id=o.mission_id AND e.kind='provider-result-diagnosed' "
-                "AND json_extract(e.data_json,'$.operation_id')=o.id AND json_extract(e.data_json,'$.failure.class')='capacity')",
+                f"AND {without('class', 'capacity')}",
                 (task["id"], OPERATOR_DECLINED_EXIT_CODE),
             ).fetchone()[0])
             if failures > max_failures:
@@ -1676,6 +1702,7 @@ class BridgeStore:
                 "max_failures": max_failures,
                 "from": old,
                 "to": "READY",
+                **({"cause": cause} if cause else {}),
             }, task_id=task["id"], operation_id=operation_id)
         return self.get_task(int(op["task_id"]))
 
@@ -1891,6 +1918,36 @@ class BridgeStore:
         else:
             how, text = status.lower(), f"task {ordinal} is {status.lower()}"
         self._event(mission_id, "review-hold-released", {"task_ordinal": ordinal, "marker": marker, "how": how, "summary": f"hold released · {text}"}, task_id=task_id)
+
+    def verifier_running_tasks(self, mission_id: str, *, earlier_owner: Mapping[str, Any] | None = None) -> list[sqlite3.Row]:
+        """``id`` and ``ordinal`` of VERIFYING tasks whose verifier a live controller has yet to finish.
+
+        The controller writes ``verifier-due``, with its own identity, before a run can reach VERIFYING,
+        and ``verifier-done`` when its verifier returns. A due event counts only while that controller
+        holds the mission lock, so neither a crash nor a restart keeps the operator from deciding.
+        ``earlier_owner`` is the holder seen before a read transaction began: one that has exited
+        since is still the verifying controller in that older view.
+        """
+        rows = self.db.execute(
+            "SELECT t.id,t.ordinal,json_extract(e.data_json,'$.controller.pid') AS pid,"
+            "json_extract(e.data_json,'$.controller.process_start') AS process_start "
+            "FROM tasks t JOIN events e ON e.id="
+            "(SELECT MAX(d.id) FROM events d WHERE d.mission_id=t.mission_id AND d.kind='verifier-due' AND json_extract(d.data_json,'$.task_id')=t.id) "
+            "WHERE t.mission_id=? AND t.status='VERIFYING' AND NOT EXISTS "
+            "(SELECT 1 FROM events f WHERE f.mission_id=t.mission_id AND f.kind='verifier-done' AND json_extract(f.data_json,'$.task_id')=t.id AND f.id>e.id)",
+            (mission_id,),
+        ).fetchall()
+        if not rows:
+            return []
+        owners = [self.controller_owner(mission_id), earlier_owner or {}]
+        return [row for row in rows if row["pid"] is not None and any((row["pid"], row["process_start"]) == (owner.get("pid"), owner.get("process_start")) for owner in owners if owner)]
+
+    def controller_owner(self, mission_id: str) -> dict[str, Any]:
+        """The identity of the controller that holds the mission lock now, or ``{}``."""
+        try:
+            return MissionLock.read_owner(default_state_dir() / "locks", mission_id)
+        except (OSError, ValueError):
+            return {}
 
     def record_verification_attempt(self, task_id: int, result: dict[str, Any]) -> None:
         with self._transaction():
@@ -2265,6 +2322,7 @@ class BridgeStore:
             log_paths = [str(row[0]) for row in self.db.execute(
                 "SELECT logs_path FROM operations WHERE mission_id=? AND logs_path IS NOT NULL", (mission_id,))]
             self.db.execute(self._TOMBSTONE_TABLE)
+            bridge_group_store.forget(self.db, mission_id)
             self.db.execute("DELETE FROM missions WHERE id=?", (mission_id,))  # the foreign keys cascade to every dependent table
             self.db.execute("DELETE FROM mission_task_counts WHERE mission_id=?", (mission_id,))  # has no foreign key
             now = utc_now()
@@ -2528,7 +2586,8 @@ class BridgeStore:
                 self.set_mission_status(mission_id, "PAUSED")
         return self.get_mission(mission_id)
 
-    def set_mission_config_values(self, mission_id: str, values: dict[str, Any], *, event_kind: str) -> dict[str, Any]:
+    def set_mission_config_values(self, mission_id: str, values: dict[str, Any], *, event_kind: str,
+                                  event_data: dict[str, Any] | None = None) -> dict[str, Any]:
         """Atomically persist a related set of controller configuration values."""
         if not values or any(not key or key in {"id", "cwd", "objective"} for key in values):
             raise ValueError("invalid mutable mission config values")
@@ -2542,11 +2601,15 @@ class BridgeStore:
                     "UPDATE missions SET config_json=?,updated_at=? WHERE id=?",
                     (self._json(config), utc_now(), mission_id),
                 )
-                self._event(mission_id, event_kind, {"values": changed})
+                if event_kind:
+                    self._event(mission_id, event_kind, event_data or {"values": changed})
         return self.get_mission(mission_id)
 
     def record_pruned_operation_log(self, mission_id: str, path: str, *, size_bytes: int, sha256: str) -> int:
-        """Detach an expired raw log reference while preserving its digest."""
+        """Detach an expired raw log reference while preserving its digest.
+
+        ``updated_at`` stays the time the operation ended, because the retention rule for operation rows measures age from it.
+        """
         with self._transaction():
             self._mission_row(mission_id)
             rows = self.db.execute(
@@ -2554,7 +2617,7 @@ class BridgeStore:
                 (mission_id, path),
             ).fetchall()
             for row in rows:
-                self.db.execute("UPDATE operations SET logs_path=NULL,updated_at=? WHERE id=?", (utc_now(), row["id"]))
+                self.db.execute("UPDATE operations SET logs_path=NULL WHERE id=?", (row["id"],))
                 self._event(mission_id, "operation-log-pruned", {
                     "operation_id": str(row["id"]),
                     "path": path,
@@ -2578,7 +2641,9 @@ class BridgeStore:
         return [dict(row) for row in rows]
 
     def prepare_managed_process(self, mission_id: str, task_id: int, *, kind: str) -> str:
-        if kind != "verifier":
+        # The setup command of a new worktree runs before the task's first operation.
+        allowed = {"verifier": ("VERIFYING",), "setup": ("QUEUED", "READY", "RUNNING")}.get(kind)
+        if allowed is None:
             raise ValueError("unsupported managed process kind")
         process_id = uuid.uuid4().hex
         with self._transaction():
@@ -2586,8 +2651,8 @@ class BridgeStore:
             task = self._task_row(task_id)
             if task["mission_id"] != mission_id:
                 raise TransitionError("managed process task belongs to another mission")
-            if mission["status"] != "RUNNING" or task["status"] != "VERIFYING":
-                raise TransitionError("verifier process requires a running mission and verifying task")
+            if mission["status"] != "RUNNING" or task["status"] not in allowed:
+                raise TransitionError(f"{kind} process requires a running mission and a task in {' or '.join(allowed)}")
             now = utc_now()
             self.db.execute(
                 "INSERT INTO managed_processes(id,mission_id,task_id,kind,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",

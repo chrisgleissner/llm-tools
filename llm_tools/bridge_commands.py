@@ -227,7 +227,9 @@ def _mission_list(store: BridgeStore | None, request: CommandRequest, params: di
     for item in missions:
         item["controller_running"] = cli.controller_running(str(item["id"]))
     # "total" is the count before any display limit, so local and remote JSON have the same shape (CLIUX-015).
-    result: dict[str, Any] = {"missions": missions, "total": len(missions)}
+    from .bridge_groups import with_group
+
+    result: dict[str, Any] = with_group({"missions": missions, "total": len(missions)})
     return result if params["include_config"] else cli.strip_frozen_config(result)
 
 
@@ -244,6 +246,15 @@ def _mission_status(store: BridgeStore | None, request: CommandRequest, params: 
     # Read only the head of each prompt: bound_status drops it or keeps at most prompt_chars of it.
     snapshot = _cli().status_snapshot(request.mission_id, prompt_chars=max(1, prompt_chars))
     return bound_status(dict(snapshot), task_limit=params["task_limit"], prompt_chars=prompt_chars, event_limit=params["event_limit"])
+
+
+def _mission_station(store: BridgeStore | None, request: CommandRequest, params: dict[str, Any]) -> dict[str, Any]:
+    """Return only the station projection from the authoritative bounded mission status."""
+    status = _mission_status(store, request, {"task_limit": 0, "prompt_chars": 0, "event_limit": 0, "full": False})
+    return {
+        "mission_id": request.mission_id,
+        **{key: status.get(key) for key in ("stations", "station_config", "station_mode", "station_observation", "station_context")},
+    }
 
 
 def _mission_steer(store: BridgeStore | None, request: CommandRequest, params: dict[str, Any]) -> dict[str, Any]:
@@ -513,6 +524,10 @@ def _task_output(store: BridgeStore | None, request: CommandRequest, params: dic
     from . import bridge_review
 
     assert store is not None and request.mission_id is not None
+    if params["verifier"]:
+        from . import bridge_verifier_result
+
+        return bridge_verifier_result.output(store.db, _review_task(store, request, params))
     return bridge_review.task_output(store, request.mission_id, _review_task(store, request, params))
 
 
@@ -798,6 +813,7 @@ OPERATIONS: dict[str, OperationSpec] = {
         OperationSpec("mission.status", "Show one mission's bounded status projection", False, True,
                       {"task_limit": Param(int, default=5), "prompt_chars": Param(int, default=0),
                        "event_limit": Param(int, default=0), "full": Param(bool, default=False)}, _mission_status),
+        OperationSpec("mission.station", "Show one mission's bounded provider station state", False, True, _NO_PARAMS, _mission_station),
         OperationSpec("mission.settings.get", "Read a mission's saved execution settings", False, True, _NO_PARAMS, _mission_settings_get),
         OperationSpec("mission.settings.patch", "Update mission execution settings", True, True,
                       {"auto_continue": Param(bool), "teams": Param(bool), "token_spend": Param(str),
@@ -862,7 +878,7 @@ OPERATIONS: dict[str, OperationSpec] = {
             _task_list,
         ),
         OperationSpec("task.show", "Show one task", False, True, _TASK_SELECTOR, _task_show),
-        OperationSpec("task.output", "End of the retained provider log of a task's last run", False, True, _TASK_SELECTOR, _task_output),
+        OperationSpec("task.output", "End of the retained provider log of a task's last run, or with ``verifier`` of its last verifier run", False, True, {**_TASK_SELECTOR, "verifier": Param(bool, default=False)}, _task_output),
         OperationSpec("task.diff", "Workspace change since the start of a task's last run", False, True, _TASK_SELECTOR, _task_diff),
         OperationSpec(
             "task.add",

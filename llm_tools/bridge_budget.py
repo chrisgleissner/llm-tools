@@ -83,7 +83,13 @@ def usage(store: Any, mission_id: str, budget: dict[str, Any], *, now: float | N
     if "provider_changes" in budget:
         used["provider_changes"] = sum(1 for before, after in zip(rows, rows[1:]) if before["station"] != after["station"])
     if "wall_seconds" in budget:
-        used["wall_seconds"] = int(max(0.0, (time.time() if now is None else now) - _epoch(rows[0]["created_at"]))) if rows else 0
+        at = time.time() if now is None else now
+        config = store.get_mission(mission_id).get("config") or {}
+        # Time in which the controller only watched a pull request (bridge_github) is not mission work.
+        watched = int(config.get("pr_watched_seconds") or 0)
+        if config.get("pr_watch_since"):
+            watched += max(0, int(at) - int(config["pr_watch_since"]))
+        used["wall_seconds"] = int(max(0.0, at - _epoch(rows[0]["created_at"]) - watched)) if rows else 0
     if "spend" in budget:
         total = 0.0
         for row in store.db.execute("SELECT data_json FROM events WHERE mission_id=? AND kind='provider-spend'", (mission_id,)):

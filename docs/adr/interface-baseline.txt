@@ -1,8 +1,16 @@
+argument llm-bridge group cancel group
+argument llm-bridge group create extra
+argument llm-bridge group delete group
+argument llm-bridge group merge group
+argument llm-bridge group start group
+argument llm-bridge group status group
+argument llm-bridge group stop group
 argument llm-bridge help topic
 argument llm-bridge mission color value
 argument llm-bridge mission colour value
 argument llm-bridge mission delete mission_ref
 argument llm-bridge mission export mission_ref
+argument llm-bridge mission pr mission_ref
 argument llm-bridge proposal accept task_number
 argument llm-bridge proposal reject task_number
 argument llm-bridge station name
@@ -22,6 +30,7 @@ argument llm-bridge task retry task_number
 argument llm-bridge task show task_number
 argument llm-bridge task verify task_number
 argument llm-bridge view path
+argument llm-bridge wait mission_refs
 column amendments.applied_at
 column amendments.changes_json
 column amendments.created_at
@@ -125,7 +134,16 @@ command llm-bridge doctor
 command llm-bridge events
 command llm-bridge finish
 command llm-bridge gc
+command llm-bridge group
+command llm-bridge group cancel
+command llm-bridge group create
+command llm-bridge group delete
+command llm-bridge group merge
+command llm-bridge group start
+command llm-bridge group status
+command llm-bridge group stop
 command llm-bridge help
+command llm-bridge mcp
 command llm-bridge mission
 command llm-bridge mission color
 command llm-bridge mission colour
@@ -133,9 +151,11 @@ command llm-bridge mission create
 command llm-bridge mission delete
 command llm-bridge mission export
 command llm-bridge mission list
+command llm-bridge mission pr
 command llm-bridge mission set
 command llm-bridge mission settings
 command llm-bridge missions
+command llm-bridge notify
 command llm-bridge pause
 command llm-bridge proposal
 command llm-bridge proposal accept
@@ -150,6 +170,7 @@ command llm-bridge restore
 command llm-bridge resume
 command llm-bridge rotation
 command llm-bridge screen
+command llm-bridge skill
 command llm-bridge start
 command llm-bridge station
 command llm-bridge status
@@ -176,6 +197,7 @@ command llm-bridge task verify
 command llm-bridge theme
 command llm-bridge usage
 command llm-bridge view
+command llm-bridge wait
 command llm-bridge worker
 command llm-bridge worker audit
 command llm-bridge worker enroll
@@ -223,10 +245,12 @@ event mission-held
 event mission-hold-released
 event mission-policy-changed
 event mission-reopened
+event mission-setup-changed
 event mission-status
 event mission-suspend-when-rate-limited
 event mission-waiting-for-operator
 event native-session-restoration
+event notification-failed
 event operation-aborted-before-launch
 event operation-exited
 event operation-log-pruned
@@ -242,11 +266,22 @@ event provider-handoff-exhausted
 event provider-handoff-selected
 event provider-orphaned
 event provider-result-diagnosed
+event provider-retry-wait
 event provider-selection
 event provider-spend
 event provider-switched
 event provider-usage-limit
+event provider-usage-unknown
 event provider-wait
+event pull-request-check-failed
+event pull-request-checked
+event pull-request-closed
+event pull-request-created
+event pull-request-failed
+event pull-request-feedback-ignored
+event pull-request-feedback-task
+event pull-request-foreign-head
+event pull-request-updated
 event push-failed
 event repository-checkpoint
 event review-hold
@@ -254,6 +289,8 @@ event review-hold-released
 event rotation-applied
 event rotation-changed
 event rotation-rejected
+event setup-failed
+event setup-finished
 event spend-baseline
 event station-handoff
 event station-observation
@@ -298,7 +335,10 @@ event task-reordered
 event task-status
 event task-status-transition
 event task-verified
+event unknown-limit-time
 event verification-failed
+event verifier-done
+event verifier-due
 message command
 message command mission_id
 message command operation
@@ -432,6 +472,7 @@ operation mission.start headless
 operation mission.start native_tui
 operation mission.start providers
 operation mission.start routes
+operation mission.station
 operation mission.status
 operation mission.status event_limit
 operation mission.status full
@@ -509,6 +550,7 @@ operation task.list prompt_chars
 operation task.output
 operation task.output task_id
 operation task.output task_number
+operation task.output verifier
 operation task.pause
 operation task.pause expected_revision
 operation task.pause task_id
@@ -617,6 +659,68 @@ option llm-bridge finish -j
 option llm-bridge finish -m
 option llm-bridge gc --json
 option llm-bridge gc -j
+option llm-bridge group cancel --json
+option llm-bridge group cancel --yes
+option llm-bridge group cancel -j
+option llm-bridge group create --acceptance
+option llm-bridge group create --at-once
+option llm-bridge group create --auto-continue
+option llm-bridge group create --budget-currency
+option llm-bridge group create --budget-minutes
+option llm-bridge group create --budget-provider-changes
+option llm-bridge group create --budget-runs
+option llm-bridge group create --budget-spend
+option llm-bridge group create --capacity-refresh-seconds
+option llm-bridge group create --command-template
+option llm-bridge group create --commit
+option llm-bridge group create --cwd
+option llm-bridge group create --file
+option llm-bridge group create --headless
+option llm-bridge group create --include-config
+option llm-bridge group create --isolate
+option llm-bridge group create --issue
+option llm-bridge group create --issue-repo
+option llm-bridge group create --json
+option llm-bridge group create --log-max-bytes
+option llm-bridge group create --log-retained-runs
+option llm-bridge group create --log-rotations
+option llm-bridge group create --mode
+option llm-bridge group create --name
+option llm-bridge group create --native
+option llm-bridge group create --new
+option llm-bridge group create --pr
+option llm-bridge group create --pr-feedback
+option llm-bridge group create --pr-feedback-limit
+option llm-bridge group create --pr-poll-seconds
+option llm-bridge group create --providers
+option llm-bridge group create --push
+option llm-bridge group create --push-default-branch
+option llm-bridge group create --routes
+option llm-bridge group create --setup
+option llm-bridge group create --setup-timeout
+option llm-bridge group create --teams
+option llm-bridge group create --token-spend
+option llm-bridge group create --trust-folder
+option llm-bridge group create --verifier
+option llm-bridge group create --verifier-arg
+option llm-bridge group create --verifier-file
+option llm-bridge group create --verifier-name
+option llm-bridge group create --verifier-timeout
+option llm-bridge group create -j
+option llm-bridge group delete --json
+option llm-bridge group delete --yes
+option llm-bridge group delete -j
+option llm-bridge group merge --approve-verifier
+option llm-bridge group merge --json
+option llm-bridge group merge -j
+option llm-bridge group start --json
+option llm-bridge group start -j
+option llm-bridge group status --json
+option llm-bridge group status -j
+option llm-bridge group stop --json
+option llm-bridge group stop -j
+option llm-bridge mcp --allow-approval
+option llm-bridge mcp --allow-control
 option llm-bridge mission color --json
 option llm-bridge mission color --mission
 option llm-bridge mission color -j
@@ -640,6 +744,8 @@ option llm-bridge mission create --file
 option llm-bridge mission create --headless
 option llm-bridge mission create --include-config
 option llm-bridge mission create --isolate
+option llm-bridge mission create --issue
+option llm-bridge mission create --issue-repo
 option llm-bridge mission create --json
 option llm-bridge mission create --log-max-bytes
 option llm-bridge mission create --log-retained-runs
@@ -648,12 +754,19 @@ option llm-bridge mission create --mode
 option llm-bridge mission create --name
 option llm-bridge mission create --native
 option llm-bridge mission create --new
+option llm-bridge mission create --objective
+option llm-bridge mission create --pr
+option llm-bridge mission create --pr-feedback
+option llm-bridge mission create --pr-feedback-limit
+option llm-bridge mission create --pr-poll-seconds
 option llm-bridge mission create --prompt
 option llm-bridge mission create --prompt-file
 option llm-bridge mission create --providers
 option llm-bridge mission create --push
 option llm-bridge mission create --push-default-branch
 option llm-bridge mission create --routes
+option llm-bridge mission create --setup
+option llm-bridge mission create --setup-timeout
 option llm-bridge mission create --teams
 option llm-bridge mission create --template
 option llm-bridge mission create --token-spend
@@ -680,6 +793,10 @@ option llm-bridge mission list --include-config
 option llm-bridge mission list --json
 option llm-bridge mission list --limit
 option llm-bridge mission list -j
+option llm-bridge mission pr --json
+option llm-bridge mission pr --mission
+option llm-bridge mission pr -j
+option llm-bridge mission pr -m
 option llm-bridge mission set --auto-continue
 option llm-bridge mission set --budget-currency
 option llm-bridge mission set --budget-minutes
@@ -690,6 +807,8 @@ option llm-bridge mission set --commit
 option llm-bridge mission set --json
 option llm-bridge mission set --mission
 option llm-bridge mission set --push
+option llm-bridge mission set --setup
+option llm-bridge mission set --setup-timeout
 option llm-bridge mission set --suspend-when-rate-limited
 option llm-bridge mission set --teams
 option llm-bridge mission set --token-spend
@@ -705,6 +824,9 @@ option llm-bridge missions --json
 option llm-bridge missions --limit
 option llm-bridge missions --pick
 option llm-bridge missions -j
+option llm-bridge notify --json
+option llm-bridge notify --test
+option llm-bridge notify -j
 option llm-bridge pause --after-task
 option llm-bridge pause --json
 option llm-bridge pause --mission
@@ -759,12 +881,15 @@ option llm-bridge rotation --mission
 option llm-bridge rotation --providers
 option llm-bridge rotation --routes
 option llm-bridge rotation --set
+option llm-bridge rotation --unblock
 option llm-bridge rotation -j
 option llm-bridge rotation -m
 option llm-bridge screen --json
 option llm-bridge screen --mission
 option llm-bridge screen -j
 option llm-bridge screen -m
+option llm-bridge skill --force
+option llm-bridge skill --install
 option llm-bridge start --headless
 option llm-bridge start --json
 option llm-bridge start --mission
@@ -870,6 +995,7 @@ option llm-bridge task output --json
 option llm-bridge task output --mission
 option llm-bridge task output --task
 option llm-bridge task output --task-id
+option llm-bridge task output --verifier
 option llm-bridge task output -j
 option llm-bridge task output -m
 option llm-bridge task output -t
@@ -946,6 +1072,12 @@ option llm-bridge usage --mission
 option llm-bridge usage -m
 option llm-bridge view --file
 option llm-bridge view --follow
+option llm-bridge wait --any
+option llm-bridge wait --for
+option llm-bridge wait --group
+option llm-bridge wait --json
+option llm-bridge wait --timeout
+option llm-bridge wait -j
 option llm-bridge worker audit --json
 option llm-bridge worker audit --limit
 option llm-bridge worker audit -j
@@ -1161,6 +1293,7 @@ route GET /api/v1/missions/{id}/operations
 route GET /api/v1/missions/{id}/proposals
 route GET /api/v1/missions/{id}/rotation
 route GET /api/v1/missions/{id}/settings
+route GET /api/v1/missions/{id}/station
 route GET /api/v1/missions/{id}/tasks
 route GET /api/v1/missions/{id}/tasks/{n}
 route GET /api/v1/openapi.json
@@ -1175,6 +1308,9 @@ route GET /api/v1/workers/{name}
 route GET /api/v1/workers/{name}/agents
 route GET /api/v1/workers/{name}/audit
 route GET /api/v1/workers/{name}/doctor
+route GET /api/v1/workers/{name}/missions
+route GET /api/v1/workers/{name}/sessions
+route GET /api/v1/workers/{name}/usage
 route GET /healthz
 route PATCH /api/v1/missions/{id}/settings
 route PATCH /api/v1/missions/{id}/tasks/{n}
@@ -1203,6 +1339,7 @@ route POST /api/v1/workers
 route POST /api/v1/workers/{name}/gc
 route POST /api/v1/workers/{name}/restore
 route PUT /api/v1/missions/{id}/rotation
+setting bridge.notify
 setting bridge.retention
 setting bridge.retention.events_days
 setting bridge.retention.finished_missions_days
@@ -1283,11 +1420,13 @@ table task_dependencies
 table tasks
 template policy.auto_continue
 template policy.capacity_refresh_seconds
+template policy.commit
 template policy.isolate
 template policy.log_max_bytes
 template policy.log_retained_runs
 template policy.log_rotations
 template policy.mode
+template policy.push
 template policy.teams
 template policy.token_spend
 template policy.trust_folder

@@ -137,6 +137,8 @@ def _print_task_evidence(args: argparse.Namespace, result: dict[str, Any]) -> in
         sys.stdout.write(str(result["text"]))
         return 0
     interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    if args.follow and args.verifier:
+        raise ValueError("--follow reads the provider log; omit it with --verifier")
     if args.follow and not interactive:
         raise ValueError("--follow needs an interactive terminal; omit it to print the log")
     path = Path(str(result["path"]))

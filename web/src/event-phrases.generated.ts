@@ -17,6 +17,7 @@ mission-budget-changed	Budget changed
 mission-colour	Mission colour back to automatic
 mission-commit-policy-changed	Commit policy 
 mission-hold-released	Hold released
+mission-setup-changed	Setup command changed
 mission-status	Mission changed
 mission-suspend-when-rate-limited	Capacity-wait suspend off
 mission-waiting-for-operator	Waiting for you · no task can run
@@ -33,10 +34,12 @@ provider-handoff-exhausted	Task out of handoffs (? failures, limit ?)
 provider-handoff-selected	Handing off to ?
 provider-orphaned	Provider process ? could not be stopped
 provider-result-diagnosed	Provider result recorded
+provider-retry-wait	Provider exited with status ? · next try after 0s
 provider-selection	Selected
 provider-spend	Spend
 provider-switched	Switched provider ? → ?
 provider-usage-limit	Provider usage limit reached, reset time unknown
+provider-usage-unknown	Provider starts now, its usage is unknown (it could not be read)
 provider-wait	Waiting for capacity
 push-failed	Push failed · mission held
 repository-checkpoint	Repository checkpoint saved
@@ -44,6 +47,8 @@ review-hold	Holding the next task for your review
 rotation-applied	Rotation applied: default
 rotation-changed	Rotation changed to default
 rotation-rejected	Rotation change rejected
+setup-failed	Worktree setup failed
+setup-finished	Worktree setup finished
 spend-baseline	Spend baseline recorded
 station-handoff	Switched provider ? → ?
 station-observation	Provider screen observed
@@ -68,5 +73,6 @@ task-ready	Task updated
 task-rejected	Task sent back
 task-status	Task updated
 task-status-transition	Task  → 
+unknown-limit-time	time at a usage limit that usage data cannot confirm updated
 verification-failed	Task verification failed`.split("\n").map((line) => line.split("\t") as [string, string]),
 );

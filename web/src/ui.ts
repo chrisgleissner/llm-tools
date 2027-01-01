@@ -3,6 +3,10 @@ import { h, hooks } from "./dom";
 import { eventClass } from "./event-class";
 import { icon, type IconName } from "./icons";
 
+// These two are only imported so that they land in this module's chunk: a chunk of its own is compressed on its own and adds its imports and exports.
+import "./menu";
+import "./store";
+
 let liveRegion: HTMLElement | null = null;
 let toastBox: HTMLElement | null = null;
 
@@ -27,26 +31,23 @@ export function reportOutcome(r: { outcome: string; message: string }, did: stri
   return ok;
 }
 
-const nextRoute: Array<[string, ToastKind, string]> = [];
-
-/** Toast for the page that is about to replace this one: every route change mounts a fresh toast box, so it is shown once that page is up. */
-export function announceNextPage(message: string, kind: ToastKind = "info", detail = ""): void {
-  nextRoute.push([message, kind, detail]);
-}
+// One observer for the life of the document: observing the same element again replaces the options and adds nothing.
+const watcher = new MutationObserver(lift);
 
 export function mountFeedback(root: HTMLElement): void {
-  liveRegion = h("div", { id: "live-status", class: "sr-only", role: "status", "aria-live": "polite", "aria-atomic": "true" });
-  toastBox = h("div", { id: "toasts", class: "toasts", role: "status", "aria-label": "Notifications", "aria-atomic": "false" });
-  queue.length = 0;
+  // The same elements on every page, so a toast that stays until dismissed does so over a change of page.
+  liveRegion ??= h("div", { id: "live-status", class: "sr-only", role: "status", "aria-live": "polite", "aria-atomic": "true" });
+  toastBox ??= h("div", { id: "toasts", class: "toasts", role: "status", "aria-label": "Notifications", "aria-atomic": "false" });
   root.append(liveRegion, toastBox);
-  for (const [message, kind, detail] of nextRoute.splice(0)) announce(message, kind, detail);
+  // A toast that stayed over a change of page moves above the new page's bars once they are drawn.
+  watcher.observe(root, { childList: true, subtree: true });
 }
 
 /** Speak a message to screen readers without showing anything (copy confirmations, routine changes). */
 export function say(message: string): void {
   if (!liveRegion) return;
   liveRegion.textContent = "";
-  window.setTimeout(() => liveRegion && (liveRegion.textContent = message), 30);
+  setTimeout(() => liveRegion && (liveRegion.textContent = message), 30);
 }
 
 // Copy confirmations are inline on the button; they never toast.
@@ -78,7 +79,7 @@ export interface ToastOptions {
 const queue: ToastSpec[] = [];
 const SUCCESS_MS = 4000;
 const UNDO_MS = 8000;
-const isPhone = () => window.matchMedia("(max-width: 47.99rem)").matches;
+const isPhone = () => matchMedia("(max-width: 47.99rem)").matches;
 const maxVisible = () => (isPhone() ? 1 : 2);
 const sticky = (spec: ToastSpec) => spec.kind === "error" || spec.kind === "failed" || spec.kind === "uncertain" || spec.kind === "rejected" || (spec.action !== undefined && spec.ms === undefined);
 
@@ -95,9 +96,9 @@ function showToast(spec: ToastSpec): void {
     h("div", { class: "toast-text" }, spec.message, spec.detail ? h("div", { class: "muted small" }, spec.detail) : null, actions),
     close,
   );
-  let timer = 0;
+  let timer: ReturnType<typeof setTimeout> | 0 = 0;
   const dismiss = () => {
-    window.clearTimeout(timer);
+    clearTimeout(timer);
     el.remove();
     pump();
   };
@@ -105,10 +106,10 @@ function showToast(spec: ToastSpec): void {
   if (!sticky(spec)) {
     // Success and information toasts last 4 s (an Undo toast 8 s) and wait while the pointer or keyboard focus is on them.
     const arm = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(dismiss, spec.ms ?? SUCCESS_MS);
+      clearTimeout(timer);
+      timer = setTimeout(dismiss, spec.ms ?? SUCCESS_MS);
     };
-    const hold = () => window.clearTimeout(timer);
+    const hold = () => clearTimeout(timer);
     el.addEventListener("mouseenter", hold);
     el.addEventListener("mouseleave", arm);
     el.addEventListener("focusin", hold);
@@ -120,17 +121,18 @@ function showToast(spec: ToastSpec): void {
 
 /** On a phone the toast sits just above the lowest fixed bar (composer, action dock or navigation), so it never covers the header or those controls. */
 function lift(): void {
+  if (!toastBox!.firstChild || !isPhone()) return;
   const half = window.innerHeight / 2;
   const tops = [...document.querySelectorAll<HTMLElement>("[data-composer], .mission-head .head-actions, .main-nav")].filter((e) => e.offsetWidth > 0).map((e) => e.getBoundingClientRect().top).filter((t) => t > half);
-  toastBox?.style.setProperty("--toast-floor", `${Math.round(window.innerHeight - Math.min(window.innerHeight, ...tops)) + 8}px`);
+  toastBox!.style.setProperty("--toast-floor", `${Math.round(window.innerHeight - Math.min(window.innerHeight, ...tops)) + 8}px`);
 }
 
 function pump(): void {
   if (!toastBox) return;
-  if (isPhone()) lift();
   while (queue.length > 0 && toastBox.querySelectorAll(".toast").length < maxVisible()) showToast(queue.shift() as ToastSpec);
   toastBox.querySelector(".toast-more")?.remove();
   if (queue.length > 0) toastBox.append(h("div", { class: "toast-more" }, `+${queue.length} more`));
+  lift();
 }
 
 /**

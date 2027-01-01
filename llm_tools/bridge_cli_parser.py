@@ -158,7 +158,7 @@ def _console_parser_class() -> type[argparse.ArgumentParser]:
 
 
 def _add_mission_arg(parser: argparse.ArgumentParser, default_mission: str | None, *, required: bool = False, inferred: bool = True) -> None:
-    help_text = f"mission ID or a unique prefix of {MIN_MISSION_PREFIX}+ characters"
+    help_text = f"mission ID, unique prefix of {MIN_MISSION_PREFIX}+ characters or unique name"
     if inferred:
         help_text += "; omit it inside a mission's folder to use that mission"
     parser.add_argument("--mission", "-m", metavar="ID", required=required and default_mission is None, default=default_mission, help=help_text)
@@ -213,7 +213,7 @@ def _spend_value(text: str) -> float:
 
 def _add_orchestration_args(parser: argparse.ArgumentParser, *, create: bool) -> None:
     """Commit, push and budget options shared by ``mission create`` and ``mission set``."""
-    parser.add_argument("--commit", choices=("none", "per-task"), default=None, help="per-task: Bridge commits the working directory after the verifier passes for each task (the provider is told not to commit); none: Bridge never commits (default)")
+    parser.add_argument("--commit", choices=("none", "per-task"), default=None, help="per-task: Bridge commits the working directory after the verifier passes for each task (the provider is told not to commit); none: Bridge never commits. Default: per-task with --isolate worktree and a verifier, else none")
     parser.add_argument("--push", choices=("never", "per-task", "per-mission"), default=None, help="when Bridge pushes its commits to the branch's configured upstream or push remote: never (default), after each task, or after the last task. Needs --commit per-task. Bridge never force-pushes and refuses a branch with no configured remote")
     if create:
         parser.add_argument("--push-default-branch", action="store_true", help="allow Bridge to push to the repository's default branch (refused without this flag)")
@@ -222,6 +222,16 @@ def _add_orchestration_args(parser: argparse.ArgumentParser, *, create: bool) ->
     parser.add_argument("--budget-provider-changes", metavar="N|none", type=_limit_value, default=None, help="hold the mission after N changes of provider or route")
     parser.add_argument("--budget-spend", metavar="AMOUNT|none", type=_spend_value, default=None, help="hold the mission after this much spend, counted only for providers that report a cost in --budget-currency")
     parser.add_argument("--budget-currency", metavar="CODE", default=None, help="currency of --budget-spend, for example USD")
+
+
+def _add_github_args(parser: argparse.ArgumentParser) -> None:
+    """Issue intake, pull request and feedback options of ``mission create``."""
+    parser.add_argument("--issue", metavar="REF", default=None, help="take the objective from a GitHub issue: a number, OWNER/REPO#N or an issue URL, read once with gh; --prompt/--file text is kept and placed first; see help github")
+    parser.add_argument("--issue-repo", metavar="OWNER/REPO", default=None, help="allow --issue to name a repository that is not a GitHub remote of --cwd")
+    parser.add_argument("--pr", choices=("off", "draft", "ready"), default=None, help="open a pull request after the last task has passed and the branch is pushed (default: off); needs --push")
+    parser.add_argument("--pr-feedback", metavar="LIST", default=None, help="turn pull request feedback into tasks: checks, reviews, both (comma-separated) or off (default); the mission stays running until the pull request is merged or closed")
+    parser.add_argument("--pr-feedback-limit", metavar="N", type=_db_int, default=None, help="hold the mission when new feedback arrives after N feedback tasks (default: 3)")
+    parser.add_argument("--pr-poll-seconds", metavar="SECONDS", type=_db_int, default=None, help="seconds between looks at the pull request (default: 300, at least 60)")
 
 
 def _add_mission_create_args(create: argparse.ArgumentParser, *, legacy: bool = False) -> None:
@@ -242,8 +252,12 @@ def _add_mission_create_args(create: argparse.ArgumentParser, *, legacy: bool = 
     create.add_argument("--isolate", choices=("none", "worktree"), default="none", help=(
         "none (default): the providers work in --cwd itself. worktree: create a git worktree under the Bridge state directory on a new branch "
         "bridge/<name>-<id> from the current commit and run the mission there, so several missions can work on one repository at once; "
-        "needs a git repository with a clean working tree; merge the branch back with git merge bridge/<name>-<id>"))
+        "needs a git repository with a clean working tree; llm-bridge status prints the command that merges the work back"))
     _add_orchestration_args(create, create=True)
+    create.add_argument("--setup", metavar="COMMAND", default=None, help=(
+        "with --isolate worktree: a command that prepares the new worktree, for example 'npm ci', split into words like a shell would (not run "
+        "through a shell); it runs once before the first provider run, and a failure holds the mission"))
+    create.add_argument("--setup-timeout", metavar="SECONDS", type=float, default=None, help="seconds before the --setup command counts as failed (default: 600)")
     create.add_argument("--acceptance", metavar="TEXT", action="append", default=[], help="acceptance criterion for the first task; repeat for several")
     create.add_argument("--teams", choices=("on", "off"), default=None, help="provider-native team guidance (default: on; global default: [bridge].teams)")
     create.add_argument("--token-spend", choices=("low", "medium", "high"), default=None, help="token spend preference (default: medium; global default: [bridge].token_spend)")
@@ -342,8 +356,9 @@ def _build_parser(
     mission_sub = mission.add_subparsers(dest="mission_action", required=True)
     create = mission_sub.add_parser("create", help="create a mission and its first task")
     # --template supplies the objective, so the prompt is checked after parsing (see _parse_arguments).
-    _read_prompt_args(create, "mission objective and first task", required=False)
+    _read_prompt_args(create, "mission objective and first task", required=False, aliases=("--objective",))
     _add_mission_create_args(create)
+    _add_github_args(create)
     create.add_argument("--template", metavar="NAME|PATH", default=None, help="create the mission from a template: a TOML file with objective, tasks, dependencies, verifier, rotation and policy. NAME is NAME.toml in the templates folder next to the llm-tools config; a value with '/' or ending .toml is a file path. Options on the command line override the template; --prompt/--file replaces its objective. See help templates")
     _add_json_arg(create)
     listing = mission_sub.add_parser("list", help="list every mission (the same listing as llm-bridge missions)")
@@ -356,7 +371,7 @@ def _build_parser(
         description="Delete a mission that never started or has ended or been stopped: its tasks, events, operations, logs and verifier files, "
                     "and (with a worker connected to a coordinator) the coordinator's copy. A running, paused or stopping mission is refused (exit status 4). "
                     "This cannot be undone. The mission must be named; the current folder is not used.")
-    mission_delete.add_argument("--mission", "-m", metavar="ID", default=None, help=f"mission ID or a unique prefix of {MIN_MISSION_PREFIX}+ characters (required; never inferred from the folder)")
+    mission_delete.add_argument("--mission", "-m", metavar="ID", default=None, help=f"mission ID, unique prefix of {MIN_MISSION_PREFIX}+ characters or unique name (required; never inferred from the folder)")
     mission_delete.add_argument("mission_ref", nargs="?", metavar="ID", action=_positional_into("mission"), help="the same as --mission ID")
     mission_delete.add_argument("--yes", action="store_true", help="delete without asking; required when there is no terminal to ask on (scripts). Deleting cannot be undone")
     mission_delete.add_argument("--force", action="store_true", help="delete a mission whose isolated worktree holds uncommitted or unmerged work; the mission is removed, the worktree and branch are kept")
@@ -378,7 +393,13 @@ def _build_parser(
     mission_set.add_argument("--token-spend", choices=("low", "medium", "high"), help="set token spend preference")
     mission_set.add_argument("--suspend-when-rate-limited", choices=("on", "off"), help="on: suspend at an idle capacity wait when no Bridge operation is active; off: wait awake (default)")
     _add_orchestration_args(mission_set, create=False)
+    mission_set.add_argument("--setup", metavar="COMMAND", default=None, help="replace the command that prepares the mission's worktree; it runs before the next provider run")
+    mission_set.add_argument("--setup-timeout", metavar="SECONDS", type=float, default=None, help="with --setup: seconds before it counts as failed (default: 600)")
     _add_json_arg(mission_set)
+    mission_pr = mission_sub.add_parser("pr", help="show the mission's pull request: URL, state, checks and feedback rounds")
+    _add_mission_arg(mission_pr, default_mission)
+    mission_pr.add_argument("mission_ref", nargs="?", metavar="ID", action=_positional_into("mission"), help="the same as --mission ID")
+    _add_json_arg(mission_pr)
     mission_settings = mission_sub.add_parser("settings", help="show a mission's saved execution settings")
     _add_mission_arg(mission_settings, default_mission)
     _add_json_arg(mission_settings)
@@ -390,6 +411,44 @@ def _build_parser(
     status = sub.add_parser("status")
     _add_mission_arg(status, default_mission)
     _add_json_arg(status)
+
+    group = sub.add_parser("group", help="run several missions at once")
+    group_sub = group.add_subparsers(dest="group_action", required=True)
+    group_create = group_sub.add_parser("create", help="save a group of isolated missions, one per issue or plan heading")
+    _add_mission_create_args(group_create)
+    _add_github_args(group_create)
+    group_create.add_argument("--file", metavar="PATH", default=None, help="a Markdown plan: each '## ' heading starts one mission; text before the first heading goes to all; '-' reads stdin")
+    group_create.add_argument("--at-once", metavar="N", type=_db_int, default=None, help="provider runs at the same time, 1 to 8 (default: 3)")
+    group_create.set_defaults(isolate="worktree", template=None, prompt=None, prompt_file=None)
+    group_create.add_argument("extra", nargs="*", help=argparse.SUPPRESS)  # `--issue 12 13`: say that commas separate them
+    _add_json_arg(group_create)
+    for action_name, action_help in (("start", "start every mission of the group that is not running or finished"), ("status", "one line per mission and the next command"),
+                                     ("merge", "combine the finished missions on one branch and verify each merge"), ("stop", "stop every mission of the group"), ("cancel", "cancel every unfinished mission of the group"),
+                                     ("delete", "delete the group and its merged missions")):
+        action_parser = group_sub.add_parser(action_name, help=action_help)
+        action_parser.add_argument("group", metavar="GROUP", nargs="?" if action_name == "status" else None,
+                                   help="group ID or unique prefix" + (" (default: the only unfinished group of this repository)" if action_name == "status" else ""))
+        if action_name == "merge":
+            action_parser.add_argument("--approve-verifier", metavar="TOKEN", help="run the verifier although its files changed; TOKEN is the one group merge printed")
+        if action_name in {"cancel", "delete"}:
+            action_parser.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+        _add_json_arg(action_parser)
+
+    wait = sub.add_parser("wait", help="block until missions need you or finish")
+    wait.add_argument("mission_refs", nargs="*", metavar="MISSION", help=f"mission IDs, unique prefixes of {MIN_MISSION_PREFIX}+ characters or unique names; omit them inside a mission's folder to use that mission")
+    wait.add_argument("--group", metavar="GROUP", default=None, help="wait for every mission of this group instead of naming them")
+    wait.add_argument("--for", dest="conditions", metavar="STATE[,STATE]", default=None, help="conditions to wait for: needs-you, finished or a mission status (default: needs-you,finished)")
+    wait.add_argument("--any", action="store_true", help="return when one mission meets a condition instead of all of them")
+    wait.add_argument("--timeout", metavar="SECONDS", type=float, default=None, help="give up after SECONDS with exit status 124; 0 checks once (default: no limit)")
+    _add_json_arg(wait)
+
+    mcp = sub.add_parser("mcp", help="serve Bridge tools to an agent over MCP on standard input and output")
+    mcp.add_argument("--allow-control", action="store_true", help="also offer the tools that change state (create, start, stop and others); without it the server is read-only")
+    mcp.add_argument("--allow-approval", action="store_true", help="also offer the tools that approve, verify or reject a task and accept or reject a proposal; --allow-control does not include them")
+
+    skill = sub.add_parser("skill", help="print the agent skill, or install it for Claude Code or Codex")
+    skill.add_argument("--install", metavar="claude|codex|DIR", default=None, help="write llm-bridge/SKILL.md into that agent's skills folder, or into DIR")
+    skill.add_argument("--force", action="store_true", help="with --install, replace a file that differs")
 
     screen = sub.add_parser("screen", help="read a bounded snapshot of a native provider's current screen")
     _add_mission_arg(screen, default_mission)
@@ -429,6 +488,7 @@ def _build_parser(
     output = task_sub.add_parser("output", help="read the provider's output of a task's last run")
     _add_mission_arg(output, default_mission)
     _add_task_selector(output)
+    output.add_argument("--verifier", action="store_true", help="read the output of the task's last verifier run instead")
     output.add_argument("--follow", action="store_true", help="follow a log that is still growing; Up pauses, End resumes (needs a terminal)")
     _add_json_arg(output)
     diff = task_sub.add_parser("diff", help="show the files a task's last run changed in the working tree")
@@ -603,6 +663,10 @@ def _build_parser(
     doctor.add_argument("--capabilities", action="store_true", help="print, per provider and capability, supported / unsupported / unverified with the evidence date and CLI version")
     _add_json_arg(doctor)
 
+    notify = sub.add_parser("notify", help="send a test notification through each channel of [bridge.notify]")
+    notify.add_argument("--test", action="store_true", help="send the test message and report the result per channel")
+    _add_json_arg(notify)
+
     theme = sub.add_parser("theme", help="show the detected terminal background, the active colour theme and a swatch per role")
     theme.add_argument("--theme", dest="theme_name", choices=THEME_CHOICES, default="auto",
                        help="preview another theme instead of the active one")
@@ -628,6 +692,7 @@ def _build_parser(
     _add_mission_arg(rotation, default_mission)
     rotation_change = rotation.add_mutually_exclusive_group()
     rotation_change.add_argument("--set", dest="set_list", metavar="LIST", help="comma-separated provider or route names, tried in this order, for example claude,codex; provider names replace the saved rotation, and a route name from the config saved with the mission switches the mission to routes")
+    rotation_change.add_argument("--unblock", metavar="NAME", help="end the block that a usage limit or a failure put on this provider or route; status shows blocks")
     rotation_change.add_argument("--routes", metavar="LIST", help=argparse.SUPPRESS)  # older form of --set with route names
     rotation_change.add_argument("--providers", metavar="LIST", help=argparse.SUPPRESS)  # older form of --set with provider names; clears saved routes
     _add_json_arg(rotation)
@@ -667,7 +732,7 @@ class _FastParseFailed(Exception):
 
 def _parse_arguments(arguments: list[str]) -> argparse.Namespace:
     """Parse a command line; for ``mission create`` the words after ``--`` are the verifier command."""
-    if arguments[:2] == ["mission", "create"] and "--" in arguments:
+    if arguments[:2] in (["mission", "create"], ["group", "create"]) and "--" in arguments:
         cut = arguments.index("--")
         parsed = _parse_arguments_core(arguments[:cut])
         parsed.verifier_after_dashes = arguments[cut + 1:]
@@ -678,8 +743,11 @@ def _parse_arguments(arguments: list[str]) -> argparse.Namespace:
 
         if parsed.template is not None:
             parsed.explicit_options = explicit_options(arguments)  # only a template needs to know what was typed
-        if parsed.template is None and parsed.prompt is None and parsed.prompt_file is None:
-            _build_parser().error("one of the arguments --file/--prompt-file --prompt is required")
+        if parsed.template is None and parsed.issue is None and parsed.prompt is None and parsed.prompt_file is None:
+            parser = _build_parser()
+            # No parse ran on this parser: give it the command line, so --json decides the form of the error.
+            setattr(type(parser), "_arguments", list(arguments))
+            parser.error("one of the arguments --file/--prompt-file --prompt is required")
     return parsed
 
 

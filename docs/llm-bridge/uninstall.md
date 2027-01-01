@@ -34,7 +34,7 @@ connections to your coordinator. It never changes files that belong to the provi
 | Method | Where the program lives | Step 3 command |
 |---|---|---|
 | pipx (`pipx install git+https://github.com/chrisgleissner/llm-tools.git`, a release wheel, or `pipx install .`) | `~/.local/share/pipx/venvs/llm-tools` or `~/.local/pipx/venvs/llm-tools`, with links in `~/.local/bin` | `pipx uninstall llm-tools` |
-| pip (`python3 -m pip install --user llm-tools` or into a virtual environment) | the Python site-packages, with scripts in `~/.local/bin` or the environment's `bin` | `python3 -m pip uninstall llm-tools` |
+| pip (`python3 -m pip install --user .` from a checkout, a release wheel, or into a virtual environment) | the Python site-packages, with scripts in `~/.local/bin` or the environment's `bin` | `python3 -m pip uninstall llm-tools` |
 | Direct run from a checkout (`./llm-bridge`, `./llm-usage` and the other three scripts) | the checkout folder only; nothing is installed | delete the checkout folder |
 
 A service unit written by a checkout run points at that checkout through `PYTHONPATH`, so

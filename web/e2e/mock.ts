@@ -1,6 +1,6 @@
 // Deterministic API for screenshot and accessibility tests: every /api/v1 call is answered from fixed data and the
 // clock is fixed. The page itself is the real built application served by the real coordinator.
-import type { Page, Route, WebSocketRoute } from "@playwright/test";
+import { expect, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 
 export const NOW = new Date("2026-11-05T12:00:00Z");
 const nowS = Math.floor(NOW.getTime() / 1000);
@@ -249,7 +249,41 @@ const USAGE = {
   ],
 };
 
-const DIAG = { version: "0.9.2", protocol_version: 1, uptime_seconds: 93784, rss_kib: 38400, db_bytes: 466944, sqlite_version: "3.46.0", connected_workers: 2, command_queue_depths: { beta: { pending: 1 } } };
+// Recorded from `GET /api/v1/diagnostics` of the real coordinator, with the values set to this fleet (alpha and gamma connected, beta offline).
+const ok = (value: unknown) => ({ value, status: "ok", fix: null });
+const DIAG = {
+  version: "0.9.2",
+  protocol_version: 1,
+  uptime_seconds: 93784,
+  rss_kib: 38400,
+  db_bytes: 466944,
+  sqlite_version: "3.46.0",
+  connected_workers: ["alpha", "gamma"],
+  enrolled_workers: 3,
+  missions_indexed: 12,
+  command_queue_depths: { beta: { pending: 1 } },
+  link_bytes: {},
+  resources: { outbound_queue_depth_max: 0, outbound_queue_depth_total: 0, stream_clients: 1, terminal_input_frames_dropped: 0, terminal_sessions: 0, worker_connections: 2 },
+  warnings: [],
+  status: "warn",
+  checks: {
+    backup_directory: ok({ dir: "/data/backups", world_or_group_accessible: false }),
+    ca_certificate: ok({ days_left: 1824, not_after: 1956441600 }),
+    command_queue_depth: ok({ by_worker: { beta: 1 }, total: 1 }),
+    connected_workers: { value: { connected: 2, names: ["alpha", "gamma"], registered: 3 }, status: "warn", fix: "a registered worker is not connected: check that `llm-bridge worker run` is running on it and that it reaches this coordinator (llm-bridge worker status)" },
+    database_growth_bytes_per_day: ok(null),
+    database_size_bytes: ok(466944),
+    disk_free_bytes: ok(182092206080),
+    event_lag: ok({}),
+    last_backup: ok({ age_seconds: null, bytes: null, last_reason: null, last_result: null }),
+    schema_version: ok({ expected: 19, found: 19 }),
+    server_certificate: ok({ days_left: 824, not_after: 1870041600 }),
+    update_check: ok("off"),
+    uptime_seconds: ok(93784),
+    version: ok({ coordinator: "0.9.2", protocol: 1, sqlite: "3.46.0" }),
+  },
+  backup: { count: 0, dir: "/data/backups", enabled: true, interval_seconds: 86400, keep: 7, last_attempt_at: null, last_backup_age_seconds: null, last_backup_at: null, last_backup_bytes: null, last_reason: null, last_result: null, next_due_at: 1798779600 },
+};
 
 const POLICY = { min_length: 12, max_length: 256 };
 const SESSION_POLICY = { remembered: { idle_secs: 28800, absolute_secs: 604800 }, default: { idle_secs: 7200, absolute_secs: 43200 } };
@@ -286,6 +320,10 @@ export interface Mock {
   setNeeds(missionId: string, needs: Record<string, unknown> | null): void;
   /** Pin the task list of one mission (task statuses by ordinal), whatever its status says; null restores the derived list. */
   setTasks(missionId: string, statuses: string[] | null): void;
+  /** Change what GET /workers reports for one worker (the stream message alone is overwritten by the next list read). */
+  setWorker(name: string, patch: { state?: "online" | "offline"; last_seen?: number }): void;
+  /** Change whether a provider of `usage.snapshot` is ready (a rate limit that lifts). */
+  setProviderReady(provider: string, ready: boolean, target?: string): void;
 }
 
 /** The typed operation a request carries, derived the way the coordinator routes it. */
@@ -312,7 +350,10 @@ export async function mockApp(page: Page, opts: MockOptions): Promise<Mock> {
   const dataset = opts.dataset ?? "default";
   const baseWorkers = dataset === "long-names" ? LONG_WORKERS.map((name, i) => ({ ...WORKERS[i]!, name, state: "online", last_seen: nowS - 5 })) : WORKERS;
   const baseMissions = dataset === "dense" ? DENSE_MISSIONS : dataset === "long-names" ? LONG_MISSIONS : MISSIONS;
-  const workers = opts.workers === "none" ? [] : baseWorkers;
+  const workers = opts.workers === "none" ? [] : baseWorkers.map((w) => ({ ...w }));
+  const usage = JSON.parse(JSON.stringify(USAGE)) as typeof USAGE;
+  const readyByTarget = new Map<string, boolean>();
+  const usageFor = (target: string): typeof USAGE => ({ ...usage, providers: usage.providers.map((p) => ({ ...p, ready: readyByTarget.get(`${target}/${p.provider}`) ?? p.ready })) });
   const log: MockRequest[] = [];
   const terminals: TerminalFrameLog[] = [];
   const extraEvents: Array<{ id: number; event: Record<string, unknown> }> = [];
@@ -538,6 +579,12 @@ export async function mockApp(page: Page, opts: MockOptions): Promise<Mock> {
       if (i >= 0) tokens.splice(i, 1);
       return json(route, i >= 0 ? 200 : 404, { ok: i >= 0 });
     }
+    const workerRead = /^\/workers\/([^/]+)\/(sessions|usage)$/.exec(path);
+    if (workerRead && method === "GET") {
+      const [, worker, resource] = workerRead;
+      const result = resource === "sessions" ? { sessions: opts.sessions === "none" ? [] : SESSIONS } : opts.usage === "none" ? { available: false, observed_at: null, source: "none", providers: [] } : usageFor(decodeURIComponent(worker ?? "alpha"));
+      return json(route, 200, { request_id: `mock-${resource}`, target: decodeURIComponent(worker ?? "alpha"), operation: resource === "sessions" ? "session.list" : "usage.snapshot", state: "done", result: { outcome: "ok", result, error: null } });
+    }
     if (path === "/commands" && method === "POST") {
       const request = (body?.["request"] ?? {}) as { operation: string; request_id: string; mission_id?: string; params?: Record<string, unknown> };
       const op = request.operation;
@@ -553,8 +600,9 @@ export async function mockApp(page: Page, opts: MockOptions): Promise<Mock> {
         "task.list": { tasks: ownTasks.map((t) => fullTask(t, entry.mission.id)), total: ownTasks.length, offset: 0 },
         "task.show": ((): unknown => { const n = Number(request.params?.["task_number"] ?? request.params?.["task_id"] ?? 0); const found = ownTasks.find((t) => t.ordinal === n || t.id === n); return found ? fullTask(found, entry.mission.id) : null; })(),
         ...TASK_READS,
+        ...(entry.mission.status === "FAILED" ? { "mission.activity_line": { available: false, line: null, task: null, provider: "codex" } } : {}), // a mission that ran and failed names the provider of its last run; other missions keep the default answer
         "session.list": { sessions: opts.sessions === "none" ? [] : SESSIONS },
-        "usage.snapshot": opts.usage === "none" ? { available: false, observed_at: null, source: "none", providers: [] } : USAGE,
+        "usage.snapshot": opts.usage === "none" ? { available: false, observed_at: null, source: "none", providers: [] } : usageFor(target),
       };
       const read = op in results;
       return json(route, 200, { request_id: request.request_id, target, operation: op, state: "done", result: { outcome: read ? "ok" : "applied", result: read ? results[op] : { status: "PAUSED" }, error: null } });
@@ -583,10 +631,24 @@ export async function mockApp(page: Page, opts: MockOptions): Promise<Mock> {
     setNeeds: (missionId, needs) => void needsOverride.set(missionId, needs),
     setTasks: (missionId, statuses) => void (statuses ? tasksOverride.set(missionId, statuses.map((st, i) => task(i + 1, `Task number ${i + 1}`, st))) : tasksOverride.delete(missionId)),
     requestCounts: () => ({ ...requestCounts }),
+    setWorker: (name, patch) => void Object.assign(workers.find((w) => w.name === name) ?? {}, patch),
+    setProviderReady: (provider, ready, target) => void (target ? readyByTarget.set(`${target}/${provider}`, ready) : Object.assign(usage.providers.find((p) => p.provider === provider) ?? {}, { ready })),
     patchMission: (id, patch) => {
       const entry = missions.find((m) => m.mission.id === id);
       if (entry) Object.assign(entry.mission, patch);
     },
     closeTerminals: () => { for (const ws of terminalRoutes) { try { ws.close({ code: 1006, reason: "closed by test" }); } catch { /* already closed */ } } },
   };
+}
+
+// A fake clock moves the page's timers, not the network: a test waits for what the page shows or has fetched before it steps the clock on.
+/** The console has its first lists and a usage answer: the header shows the capacity of a provider. */
+export const listsShown = (page: Page): Promise<void> => expect(page.locator("#capacity")).toContainText("Claude");
+
+/** Change a worker, tell the console through the stream, and return once the console has read both lists again. */
+export async function changeWorker(page: Page, app: Mock, name: string, patch: { state: "online" | "offline"; last_seen?: number }): Promise<void> {
+  app.setWorker(name, patch);
+  const reads = ["workers", "missions"].map((list) => page.waitForResponse((r) => r.url().endsWith(`/api/v1/${list}`)));
+  app.emitStream({ type: "worker", worker: name, state: patch.state });
+  await Promise.all(reads.map(async (read) => (await read).finished()));
 }

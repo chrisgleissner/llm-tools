@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import contextlib
 import curses
+import functools
+import locale
 import os
 import select
 import signal
@@ -61,6 +63,39 @@ def terminal_gone(fd: int = 0) -> bool:
     return False
 
 
+@functools.cache
+def _decodes_utf8() -> bool:
+    """Whether the C library decodes UTF-8 input; not under ``LC_ALL=C`` or an 8-bit locale."""
+    return locale.nl_langinfo(locale.CODESET).upper().replace("-", "") == "UTF8"
+
+
+def read_utf8_key(window: Any) -> Any:
+    """``get_wch`` for a locale that is not UTF-8, from the bytes the terminal sent.
+
+    There ``get_wch`` discards a byte it cannot decode together with the keys that follow it, so typed text
+    was lost. Terminals send UTF-8 whatever the locale says; other bytes are read in the locale's encoding.
+    """
+    code = window.getch()
+    if code == -1:
+        raise curses.error("no input")
+    if code < 0x80 or code > 0xFF:
+        return code if code > 0xFF else chr(code)
+    data = bytearray([code])
+    for _ in range(3 if code >= 0xF0 else 2 if code >= 0xE0 else 1 if code >= 0xC2 else 0):
+        following = window.getch()
+        if not 0x80 <= following <= 0xBF:
+            if following != -1:
+                curses.ungetch(following)
+            break
+        data.append(following)
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        for byte in reversed(data[1:]):
+            curses.ungetch(byte)
+        return bytes(data[:1]).decode(locale.nl_langinfo(locale.CODESET), "replace")
+
+
 class TerminalWatch:
     """Detect a hung-up terminal from early ``ERR`` results of a curses read."""
 
@@ -89,7 +124,7 @@ class TerminalWatch:
     def read(self, window: Any) -> Any:
         started = self.clock()
         try:
-            key = window.get_wch()
+            key = window.get_wch() if _decodes_utf8() or not isinstance(window, curses.window) else read_utf8_key(window)
         except ValueError as exc:
             # ncurses cannot decode a UTF-8 sequence beyond U+10FFFF and Python reports that as ValueError;
             # every screen treats curses.error as "no key", so report undecodable input the same way.

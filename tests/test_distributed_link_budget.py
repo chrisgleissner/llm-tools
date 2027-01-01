@@ -254,17 +254,20 @@ def test_reads_for_an_offline_worker_are_refused_and_a_reconnect_replays_only_wr
     assert refused == 200, "reads for an offline worker must be refused with 503 worker-offline"
 
     writes = [f"queued-write-{number}" for number in range(20)]
+    command_ids = []
     for request_id in writes:
         status, body = coordinator.request("POST", "/api/v1/commands", {"target": "ws", "request": CommandRequest(
             "task.add", {"prompt": "A queued task."}, mission_id=running[0], target="ws", request_id=request_id).to_json()})
         assert status == 202 and body["state"] == "pending", body
+        command_ids.append(body["request_id"])
+    assert len(set(command_ids)) == len(writes)
     status, diagnostics = coordinator.request("GET", "/api/v1/diagnostics")
     assert diagnostics["command_queue_depths"]["ws"] == {"pending": len(writes)}, "only the writes are queued"
 
     before, messages_before = counts.snapshot()
     started = time.monotonic()
     system.start_worker()
-    wait_for(lambda: all(coordinator.request("GET", f"/api/v1/commands/{request_id}")[1].get("state") == "done" for request_id in writes),
+    wait_for(lambda: all(coordinator.request("GET", f"/api/v1/commands/{command_id}")[1].get("state") == "done" for command_id in command_ids),
              timeout=scaled(30), interval=0.1, message="the queued writes were not replayed")
     wait_for(lambda: caught_up(system), timeout=scaled(30), interval=0.1, message="replication did not catch up")
     time.sleep(scaled(3))
@@ -276,5 +279,5 @@ def test_reads_for_an_offline_worker_are_refused_and_a_reconnect_replays_only_wr
     assert results == len(writes), "each queued write is answered once and no read is replayed"
     assert total < RECONNECT_BYTES
     with BridgeStore(system.state / "bridge.sqlite3", readonly=True) as store:
-        added = store.db.execute("SELECT COUNT(*) FROM commands WHERE id LIKE 'queued-write-%'").fetchone()[0]
+        added = sum(store.db.execute("SELECT COUNT(*) FROM commands WHERE id=?", (command_id,)).fetchone()[0] for command_id in command_ids)
     assert added == len(writes)

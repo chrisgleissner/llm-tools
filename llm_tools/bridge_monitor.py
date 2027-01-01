@@ -9,11 +9,12 @@ from collections import OrderedDict
 from datetime import datetime
 from typing import Any, cast
 
-from .bridge_format import countdown, needs_attention, plain_capacity_reason
+from . import local_blocks
+from .bridge_format import countdown, needs_attention, plain_capacity_reason, retry_text
 from .bridge_store import BridgeStore
 from .bridge_events import recent_hidden_kinds
 from .bridge_projection import ProjectionParams, Snapshot
-from .bridge_states import ACTIVE_OPERATION_STATUSES
+from .bridge_states import ACTIVE_OPERATION_STATUSES, FINISHED_MISSION_STATUSES
 from .bridge_vocab import mission_mode
 from .bridge_vocab import normalize_event_data
 
@@ -30,6 +31,21 @@ def _latest_event(store: BridgeStore, mission_id: str, kind: str) -> dict[str, A
         (mission_id, kind),
     ).fetchone()
     return _decode_event(row) if row else None
+
+
+def _limit_notice(store: BridgeStore, mission_id: str, snapshot: Snapshot) -> dict[str, Any] | None:
+    """The usage-limit notice the operator has to look at: one that a running session shows although usage contradicts it,
+    or one that explains why the last run of the blocked current task counts as failed."""
+    task = snapshot.get("current_task")
+    event = _latest_event(store, mission_id, "provider-usage-limit") if isinstance(task, dict) else None
+    data = event["data"] if event is not None else {}
+    if task is None or data.get("task_id") != task.get("id") or not (data.get("usage") == "contradicted" or data.get("model")):
+        return None
+    newest = store.db.execute("SELECT id FROM operations WHERE task_id=? ORDER BY rowid DESC LIMIT 1", (task["id"],)).fetchone()
+    if newest is None or newest[0] != data.get("operation_id") or task.get("status") not in {"RUNNING", "BLOCKED", "FAILED"}:
+        return None
+    return {"provider": data.get("provider"), "notice": data.get("notice"), "left_percent": data.get("left_percent"),
+            "model": data.get("model") or "", "running": task["status"] == "RUNNING"}
 
 
 def _latest_of_kinds(store: BridgeStore, mission_id: str, kinds: tuple[str, ...]) -> dict[str, Any] | None:
@@ -307,6 +323,7 @@ def waiting_from_wait(data: dict[str, Any], now: float, since: str | None = None
         "launch_epoch": launch,
         "detail": "; ".join(waiting_entry_text(entry, now) for entry in entries),
         "since": since,
+        **({"failed": data["failed"]} if isinstance(data.get("failed"), dict) else {}),
     }
 
 
@@ -317,6 +334,9 @@ def waiting_message(waiting: dict[str, Any], now: float, *, console: bool = Fals
     console is the Ctrl-] then B screen that the provider-pane sentence points to.
     """
     parts = []
+    if isinstance(waiting.get("failed"), dict):
+        text = retry_text(waiting["failed"], now)
+        return f"{text} · /rotation to change providers · /stop to stop" if console else f"{text}. Ctrl-] then B for options."
     for entry in waiting.get("entries", []):
         name = entry.get("name") or entry.get("provider") or "?"
         reset = _number(entry.get("reset_epoch"))
@@ -371,7 +391,18 @@ def project_snapshot(
     if params is not None:
         task_limit, task_offset, search = params.task_limit, params.task_offset, params.search
         event_offset, event_anchor, prompt_chars = params.event_offset, params.event_anchor, params.prompt_chars
-    snapshot = _project_snapshot(store, mission_id, task_limit, task_offset, search, event_offset, event_anchor, prompt_chars)
+    # The tasks and the verifier state must come from one point in time, or a verifier that finishes in
+    # between leaves a task that looks ready for the operator. The lock is probed before that point.
+    owner = store.controller_owner(mission_id)
+    reading = not store.db.in_transaction
+    if reading:
+        store.db.execute("BEGIN")
+    try:
+        snapshot = _project_snapshot(store, mission_id, task_limit, task_offset, search, event_offset, event_anchor, prompt_chars)
+        checking = [int(row["ordinal"]) for row in store.verifier_running_tasks(mission_id, earlier_owner=owner)]
+    finally:
+        if reading:
+            store.db.execute("COMMIT")
     hold = store.review_hold(mission_id)
     # ``hold`` is set while the controller waits for the operator's decision on a
     # reviewed task before it starts the next one: {"reason": "review",
@@ -415,7 +446,12 @@ def project_snapshot(
             provider_wait = None
         if provider_wait is not None:
             snapshot["provider_wait"] = provider_wait
+    limit_notice = _limit_notice(store, mission_id, snapshot)
+    if limit_notice is not None:
+        snapshot["limit_notice"] = limit_notice
     snapshot["budget"] = budget_projection(store, mission_id, mission)
+    if checking:
+        snapshot["verifying"] = checking  # tasks no one is asked to approve yet
     snapshot["needs_you"] = needs_attention(cast("dict[str, Any]", snapshot))  # a TypedDict is a plain dict at run time
     return snapshot
 
@@ -638,6 +674,11 @@ def _project_snapshot(
     pending_rows = store.db.execute(
         "SELECT id FROM commands INDEXED BY commands_mission_fifo WHERE mission_id=? AND status='QUEUED' ORDER BY rowid LIMIT 100", (mission_id,)
     ).fetchall()
+    retry_wait = None
+    if active is not None and mission["status"] == "RUNNING":
+        latest_retry = _latest_event(store, mission_id, "provider-retry-wait")
+        if latest_retry is not None and latest_retry["data"].get("operation_id") == active["id"] and (_number(latest_retry["data"].get("retry_epoch")) or 0) > now:
+            retry_wait = {key: latest_retry["data"].get(key) for key in ("provider", "route", "exit_code", "attempt", "retry_epoch")}
     pending_commands = [store.get_command(str(row[0])) for row in pending_rows]
     waiting = None
     if (
@@ -703,6 +744,8 @@ def _project_snapshot(
             "live": False,
         },
         "waiting": waiting,
+        "retry_wait": retry_wait,
+        "provider_blocks": [] if mission["status"] in FINISHED_MISSION_STATUSES else local_blocks.provider_blocks(mission["config"]),
         "lifecycle": {
             "status": mission["status"],
             "failure_reason": failure_data.get("reason") if isinstance(failure_data, dict) else None,

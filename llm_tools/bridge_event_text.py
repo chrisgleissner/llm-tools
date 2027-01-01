@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from . import bridge_events
-from .bridge_format import exit_activity_text, plain_reason
+from .bridge_format import duration, exit_activity_text, plain_reason
 from .bridge_glyphs import glyph
 from .bridge_states import MISSION_COUNT, MISSION_HUE_NAMES
 from .bridge_vocab import EventKind, status_label
@@ -332,6 +332,11 @@ def _with_reason(label: str, data: dict[str, object], limit: int = 100) -> str:
     return label + (f" · {_text(data['reason'], limit)}" if _known(data.get("reason")) else "")
 
 
+def _kind_in_words(kind: str) -> str:
+    """``task-added`` as ``Task added``: what the web console derives by itself, so it needs no table entry there."""
+    return kind.replace("-", " ").capitalize()
+
+
 @_humanizer(EventKind.REVIEW_HOLD, EventKind.REVIEW_HOLD_RELEASED)
 def _h_review_hold(ctx: _EventContext) -> str:
     summary = _text(ctx.data.get("summary") or "", 160)
@@ -378,7 +383,7 @@ def _h_task_committed(ctx: _EventContext) -> str:
 
 @_humanizer(EventKind.TASK_COMMIT_FAILED)
 def _h_task_commit_failed(ctx: _EventContext) -> str:
-    return _with_reason(f"{ctx.task} commit failed · mission held", ctx.data, 160)
+    return _with_reason(f"{ctx.task} " + ("not committed" if ctx.data.get("held") is False else "commit failed · mission held"), ctx.data, 160)
 
 
 @_humanizer(EventKind.TASK_PUSHED)
@@ -389,6 +394,70 @@ def _h_task_pushed(ctx: _EventContext) -> str:
 @_humanizer(EventKind.PUSH_FAILED)
 def _h_push_failed(ctx: _EventContext) -> str:
     return _with_reason("Push refused · mission held" if ctx.data.get("refused") else "Push failed · mission held", ctx.data, 160)
+
+
+@_humanizer(EventKind.PULL_REQUEST_CREATED)
+def _h_pr_created(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
+    return ("Pull request found" if ctx.data.get("existing") else "Pull request created") + f" · {_text(ctx.data.get('url') or '', 100)}"
+
+
+@_humanizer(EventKind.PULL_REQUEST_UPDATED)
+def _h_pr_updated(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
+    return "Pull request record saved"
+
+
+@_humanizer(EventKind.PULL_REQUEST_FAILED)
+def _h_pr_failed(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
+    return _with_reason("Pull request failed · mission held", ctx.data, 160)
+
+
+@_humanizer(EventKind.PULL_REQUEST_CHECKED)
+def _h_pr_checked(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
+    data = ctx.data
+    return f"Pull request checked · {_text(data.get('state') or '?', 10)} · {data.get('failed', 0)} failed, {data.get('pending', 0)} pending"
+
+
+@_humanizer(EventKind.PULL_REQUEST_CHECK_FAILED)
+def _h_pr_check_failed(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
+    return _with_reason("Pull request could not be read", ctx.data, 160)
+
+
+@_humanizer(EventKind.PULL_REQUEST_FEEDBACK_TASK)
+def _h_pr_feedback_task(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
+    return f"Feedback round {ctx.data.get('round', '?')} of {ctx.data.get('limit', '?')} · {_text(ctx.data.get('title') or '', 80)}"
+
+
+@_humanizer(EventKind.PULL_REQUEST_FEEDBACK_IGNORED)
+def _h_pr_feedback_ignored(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
+    return f"Ignored {ctx.data.get('count', 0)} review comments from bots or authors who are not an owner, member or collaborator"
+
+
+@_humanizer(EventKind.PULL_REQUEST_CLOSED)
+def _h_pr_closed(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
+    return f"Pull request {_text(str(ctx.data.get('state') or 'closed').lower(), 10)} · watching ended"
+
+
+@_humanizer(EventKind.PULL_REQUEST_FOREIGN_HEAD)
+def _h_pr_foreign_head(ctx: _EventContext) -> str:
+    if not ctx.data:
+        return _kind_in_words(ctx.kind)
+    return f"Someone else pushed {_text(str(ctx.data.get('head') or '')[:10], 12)} to the pull request branch · mission held"
 
 
 @_humanizer(EventKind.BUDGET_EXHAUSTED)
@@ -411,6 +480,11 @@ def _h_mission_held(ctx: _EventContext) -> str:
     values = ctx.data.get("values")
     reason = values.get("hold_reason") if isinstance(values, dict) else None
     return "Mission held" + (f" · {_text(reason, 40)}" if reason else " · hold released" if reason == "" else "")
+
+
+@_humanizer(EventKind.UNKNOWN_LIMIT_TIME)
+def _h_unknown_limit_time(ctx: _EventContext) -> str:
+    return "time at a usage limit that usage data cannot confirm updated"
 
 
 @_humanizer(EventKind.MISSION_HOLD_RELEASED)
@@ -466,6 +540,8 @@ def _h_operation_running(ctx: _EventContext) -> str:
 @_humanizer(EventKind.OPERATION_EXITED)
 def _h_operation_exited(ctx: _EventContext) -> str:
     code = ctx.data.get("exit_code", "?")
+    if ctx.data.get("cause") == "usage-limit":
+        return f"Provider stopped at its usage limit{ctx.on_task}"
     synthetic = exit_activity_text(code)  # 75, 76, 130, 143: Bridge's own statuses, shown as words (CLIUX-064)
     if synthetic:
         return f"{synthetic}{ctx.on_task}"
@@ -601,6 +677,8 @@ def _h_station_stopped(ctx: _EventContext) -> str:
 
 @_humanizer(EventKind.PROVIDER_HANDOFF)
 def _h_provider_handoff(ctx: _EventContext) -> str:
+    if ctx.data.get("cause") == "usage-limit":
+        return f"{ctx.task} handed off at the provider's usage limit"
     return (f"{ctx.task} handed off after exit {_text(ctx.data.get('exit_code', '?'), 8)} "
             f"(failure {_text(ctx.data.get('failure_count', '?'), 6)}/{_text(ctx.data.get('max_failures', '?'), 6)})")
 
@@ -625,12 +703,39 @@ def _h_provider_handoff_exhausted(ctx: _EventContext) -> str:
 @_humanizer(EventKind.PROVIDER_WAIT)
 def _h_provider_wait(ctx: _EventContext) -> str:
     until = _relative_epoch(ctx.data.get("target_epoch"))
+    failed = ctx.data.get("failed")
+    if isinstance(failed, dict):
+        return f"{_text(failed.get('provider') or 'Provider', 40)} exited with status {_text(failed.get('exit_code', '?'), 8)}" + (f", next try {until}" if until else "")
     return "Waiting for capacity" + (f", resumes {until}" if until else "") + (f" · {_text(ctx.data['reason'], 60)}" if _known(ctx.data.get("reason")) else "")
+
+
+@_humanizer(EventKind.NOTIFICATION_FAILED)
+def _h_notification_failed(ctx: _EventContext) -> str:
+    channel = f" via {_text(ctx.data['channel'], 12)}" if _known(ctx.data.get("channel")) else ""
+    return f"Notification{channel} failed" + (f" · {_text(ctx.data['reason'], 60)}" if _known(ctx.data.get("reason")) else "")
+
+
+@_humanizer(EventKind.PROVIDER_RETRY_WAIT)
+def _h_provider_retry_wait(ctx: _EventContext) -> str:
+    station = _text(ctx.data.get("route") or ctx.data.get("provider") or "Provider", 40)
+    return f"{station} exited with status {_text(ctx.data.get('exit_code', '?'), 8)}{ctx.on_task} · next try after {duration(_int_or_none(ctx.data.get('delay_seconds')) or 0)}"
+
+
+@_humanizer(EventKind.PROVIDER_USAGE_UNKNOWN)
+def _h_provider_usage_unknown(ctx: _EventContext) -> str:
+    station = _text(ctx.data.get("route") or ctx.data.get("provider") or "Provider", 40)
+    return f"{station} starts now, its usage is unknown (it could not be read)"
 
 
 @_humanizer(EventKind.PROVIDER_USAGE_LIMIT)
 def _h_provider_usage_limit(ctx: _EventContext) -> str:
     station = _text(ctx.data.get("route") or ctx.data.get("provider") or "Provider", 40)
+    if ctx.data.get("usage") == "gone":
+        return f"{station} no longer shows its usage limit notice"
+    if ctx.data.get("model"):
+        return f"{station} usage limit reached for {_text(ctx.data['model'], 60)} only"
+    if ctx.data.get("usage") == "contradicted":
+        return f"{station} printed a usage limit notice, but its usage shows capacity left"
     if ctx.data.get("reset_known"):
         until = _relative_epoch(ctx.data.get("reset_epoch"))
         return f"{station} usage limit reached" + (f", resets {until}" if until else "")
@@ -758,9 +863,26 @@ def _h_station_observation(ctx: _EventContext) -> str:
     EventKind.STEERING_HANDOFF_CONSUMED, EventKind.STEERING_HANDOFF_REQUESTED, EventKind.STEERING_PAUSE_APPLIED,
     EventKind.STEERING_PAUSE_REQUESTED, EventKind.STEERING_STOP_TASK_APPLIED, EventKind.STEERING_STOP_TASK_REQUESTED,
     EventKind.STEERING_VERIFY_APPLIED, EventKind.STEERING_VERIFY_DRAINED, EventKind.STEERING_VERIFY_REQUESTED,
+    EventKind.VERIFIER_DONE, EventKind.VERIFIER_DUE,
 )
 def _h_steering(ctx: _EventContext) -> str:
-    return "Steering " + ctx.kind[len("steering-"):].replace("-", " ")
+    return _kind_in_words(ctx.kind)
+
+
+@_humanizer(EventKind.SETUP_FINISHED)
+def _h_setup_finished(ctx: _EventContext) -> str:
+    return "Worktree setup finished"
+
+
+@_humanizer(EventKind.MISSION_SETUP_CHANGED)
+def _h_mission_setup_changed(ctx: _EventContext) -> str:
+    return "Setup command changed"
+
+
+@_humanizer(EventKind.SETUP_FAILED)
+def _h_setup_failed(ctx: _EventContext) -> str:
+    outcome = ctx.data.get("outcome")
+    return "Worktree setup failed" + (f" · {_text(outcome, 100)}" if _known(outcome) else "")
 
 
 def _humanize_event(event: dict[str, object], numbers: dict[str, str] | None = None) -> tuple[str, bool]:

@@ -128,11 +128,11 @@ export function keyboardLayout(pane: HTMLElement, composer: HTMLElement, narrow:
   // closing waits briefly, so the press that caused the blur still ends in a click on the same button.
   const update = (): void => {
     const open = narrow.matches && pane.contains(document.activeElement) && Boolean(document.activeElement?.matches("textarea, input"));
-    window.clearTimeout(closing);
+    clearTimeout(closing);
     if (open) set(true);
-    else if (document.body.hasAttribute("data-kb")) closing = window.setTimeout(() => set(false), 400);
+    else if (document.body.hasAttribute("data-kb")) closing = setTimeout(() => set(false), 400);
   };
-  const out = (): number => window.setTimeout(update, 0);
+  const out = (): number => setTimeout(update, 0);
   pane.addEventListener("focusin", update);
   pane.addEventListener("focusout", out);
   vv?.addEventListener("resize", paint);
@@ -145,7 +145,7 @@ export function keyboardLayout(pane: HTMLElement, composer: HTMLElement, narrow:
       pane.removeEventListener("focusout", out);
       vv?.removeEventListener("resize", paint);
       sizer.disconnect();
-      window.clearTimeout(closing);
+      clearTimeout(closing);
       set(false);
       root.style.removeProperty("--composer-h");
     },

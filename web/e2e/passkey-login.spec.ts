@@ -46,7 +46,8 @@ async function installPasskeySupport(page: import("@playwright/test").Page, cond
   }, conditional);
 }
 
-test("passkey button signs in without a username and keeps password fallback", async ({ page }) => {
+test("passkey button signs in without a username and keeps password fallback", async ({ page, browserName }) => {
+  test.skip(browserName === "webkit", "Playwright's WebKit on Linux has no navigator.credentials, so the console offers no passkey");
   await installPasskeySupport(page);
   const mock = await mockApp(page, { auth: "login", passkeySignInAvailable: true });
   await page.goto("/login");
@@ -74,7 +75,8 @@ test("passkey button signs in without a username and keeps password fallback", a
   });
 });
 
-test("conditional mediation uses username WebAuthn autocomplete without disabling password sign-in", async ({ page }) => {
+test("conditional mediation uses username WebAuthn autocomplete without disabling password sign-in", async ({ page, browserName }) => {
+  test.skip(browserName === "webkit", "Playwright's WebKit on Linux has no navigator.credentials, so the console offers no passkey");
   await installPasskeySupport(page, true);
   await mockApp(page, { auth: "login", passkeySignInAvailable: true, passkeyDiscoverable: true });
   await page.goto("/login");
