@@ -404,3 +404,154 @@ async fn silent_browser_terminal_is_closed_after_idle_timeout() {
     assert!(matches!(code, None | Some(1001)), "{code:?}");
     env.stop().await;
 }
+
+// ---------------------------------------------------------------- sockets end with their session or token
+
+async fn sign_in(env: &Env) -> Api {
+    let mut api = env.api();
+    assert_eq!(api.login("admin", PASSWORD).await, 200);
+    api
+}
+
+async fn stream(env: &Env, api: &Api) -> Ws {
+    let h = match &api.bearer {
+        Some(token) => vec![("authorization".to_string(), format!("Bearer {token}"))],
+        None => browser_headers(api),
+    };
+    let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    env.ws("/api/v1/stream", &refs).await.expect("stream upgrade")
+}
+
+/// Both sockets close, the worker is told, and nothing typed afterwards reaches it.
+async fn ended(s: &mut Session, stream: &mut Ws, fw: &mut Fw) {
+    // Pings every second would keep `expect_close` waiting for ever on a socket that stays open.
+    tokio::time::timeout(Duration::from_secs(15), closed(s, stream, fw))
+        .await
+        .expect("the sockets close");
+}
+
+async fn closed(s: &mut Session, stream: &mut Ws, fw: &mut Fw) {
+    expect_close(stream).await;
+    let _ = s.browser.send(WsMsg::Text(json!({"t": "i", "d": b64(b"rm\r")}).to_string().into())).await;
+    expect_close(&mut s.browser).await;
+    assert_eq!(control(fw, "terminal.close").await["payload"]["session_id"], s.id);
+    while let Some(Ok(message)) = tokio::time::timeout(Duration::from_secs(10), s.worker.next())
+        .await
+        .expect("worker socket closes")
+    {
+        assert!(
+            !matches!(message, WsMsg::Text(_)),
+            "input reached the worker after the session ended: {message:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoke_logout_and_password_change_close_the_sessions_sockets_at_once() {
+    let env = boot().await;
+    let admin = env.admin().await;
+    let token = admin.add_worker("w1").await;
+    let (mut fw, _) = Fw::connect(&env, &token, "wid1", 0).await;
+
+    for how in ["revoke", "logout", "password"] {
+        let other = sign_in(&env).await;
+        let mut s = open_session(&env, &other, &mut fw, &token, "write").await;
+        let mut events = stream(&env, &other).await;
+        match how {
+            "revoke" => {
+                let (_, body) = other.get("/api/v1/auth/sessions").await;
+                let id = body["sessions"].as_array().unwrap().iter().find(|s| s["current"] == true).unwrap()["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
+                assert_eq!(
+                    admin.send(admin.rb(reqwest::Method::DELETE, &format!("/api/v1/auth/sessions/{id}"))).await.0,
+                    200
+                );
+            }
+            "logout" => assert_eq!(other.post("/api/v1/auth/logout", json!({})).await.0, 200),
+            _ => assert_eq!(admin.post("/api/v1/auth/password", json!({"current": PASSWORD, "new": PASSWORD})).await.0, 200),
+        }
+        ended(&mut s, &mut events, &mut fw).await;
+    }
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_up_keeps_the_sockets_and_they_still_end_with_the_session() {
+    let env = boot_with(|t| t.replace("ws_ping_interval_secs = 30", "ws_ping_interval_secs = 1")).await;
+    let admin = env.admin().await;
+    let token = admin.add_worker("w1").await;
+    let (mut fw, _) = Fw::connect(&env, &token, "wid1", 0).await;
+    let mut other = sign_in(&env).await;
+    let mut s = open_session(&env, &other, &mut fw, &token, "write").await;
+    let mut events = stream(&env, &other).await;
+
+    let response = other
+        .rb(reqwest::Method::POST, "/api/v1/auth/step-up")
+        .json(&json!({"password": PASSWORD}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let cookie = response.headers()["set-cookie"].to_str().unwrap();
+    other.cookie = Some(cookie.split(';').next().unwrap().split_once('=').unwrap().1.to_string());
+    other.csrf = Some(response.json::<Value>().await.unwrap()["csrf_token"].as_str().unwrap().to_string());
+
+    // Two ticks after the rotation the sockets still work.
+    tokio::time::sleep(Duration::from_millis(2300)).await;
+    send_json(&mut s.browser, json!({"t": "i", "d": b64(b"ls\r")})).await;
+    assert_eq!(recv_json(&mut s.worker).await, json!({"t": "i", "d": b64(b"ls\r")}));
+
+    assert_eq!(other.post("/api/v1/auth/logout", json!({})).await.0, 200);
+    ended(&mut s, &mut events, &mut fw).await;
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_made_on_the_host_closes_the_sockets_at_the_next_tick() {
+    let env = boot_with(|t| t.replace("ws_ping_interval_secs = 30", "ws_ping_interval_secs = 1")).await;
+    let admin = env.admin().await;
+    let token = admin.add_worker("w1").await;
+    let (mut fw, _) = Fw::connect(&env, &token, "wid1", 0).await;
+    let mut s = open_session(&env, &admin, &mut fw, &token, "write").await;
+    let mut events = stream(&env, &admin).await;
+    // What `admin reset-password` does from another process: no request reaches the server.
+    env.srv.state.db.admin_reset("new-hash", false, false).unwrap();
+    ended(&mut s, &mut events, &mut fw).await;
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoking_an_api_token_closes_its_sockets() {
+    let env = boot_with(|t| t.replace("ws_ping_interval_secs = 30", "ws_ping_interval_secs = 1")).await;
+    let admin = env.admin().await;
+    let token = admin.add_worker("w1").await;
+    let (mut fw, _) = Fw::connect(&env, &token, "wid1", 0).await;
+
+    for (name, on_host) in [("api", false), ("host", true)] {
+        let (status, body) = admin.post("/api/v1/tokens", json!({"name": name, "scopes": ["admin"]})).await;
+        assert_eq!(status, 201, "{body}");
+        let mut by_token = env.api();
+        by_token.bearer = Some(body["secret"].as_str().unwrap().to_string());
+        let bearer = format!("Bearer {}", body["secret"].as_str().unwrap());
+        let terminal = env
+            .ws(
+                "/api/v1/terminal?worker=w1&mission=m1&mode=write&cols=100&rows=30",
+                &[("authorization", &bearer)],
+            )
+            .await
+            .expect("token terminal");
+        let id = control(&mut fw, "terminal.open").await["payload"]["session_id"].as_str().unwrap().to_string();
+        let worker = attach(&env, &token, &id).await.expect("worker attaches");
+        let mut s = Session { browser: terminal, worker, id };
+        let mut events = stream(&env, &by_token).await;
+        if on_host {
+            assert!(env.srv.state.db.token_revoke(name).unwrap());
+        } else {
+            assert_eq!(admin.send(admin.rb(reqwest::Method::DELETE, &format!("/api/v1/tokens/{name}"))).await.0, 200);
+        }
+        ended(&mut s, &mut events, &mut fw).await;
+    }
+    env.stop().await;
+}

@@ -30,6 +30,7 @@ pub mod passkeys;
 pub mod protocol;
 pub mod scopes;
 pub mod server;
+pub mod sockets;
 pub mod terminal;
 pub mod totp;
 pub mod update_check;

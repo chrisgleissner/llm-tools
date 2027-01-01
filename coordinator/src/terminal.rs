@@ -7,9 +7,10 @@
 //! it in `s` frames.
 
 use crate::auth::sha256_hex;
-use crate::http::{err, origin_ok, ApiError, Authed, Principal, St, WorkerCertificate};
+use crate::http::{err, origin_ok, socket_credential, ApiError, Authed, Principal, St, WorkerCertificate, SIGNED_OUT};
 use crate::hub::{SendResult, TermReg, TermStatus};
 use crate::protocol::{valid_id, valid_name};
+use crate::sockets::SocketGuard;
 use axum::extract::ws::{close_code, CloseFrame, Message as Ws, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -131,10 +132,11 @@ pub async fn browser(
     }
     let params = parse_params(&q)?;
     let actor = p.actor();
+    let guard = st.hub.sockets.register(socket_credential(&p, &headers)?);
     Ok(ws
         .max_message_size(BROWSER_FRAME_LIMIT)
         .max_frame_size(BROWSER_FRAME_LIMIT)
-        .on_upgrade(move |socket| browser_session(st, socket, params, actor, ip))
+        .on_upgrade(move |socket| browser_session(st, socket, params, actor, ip, guard))
         .into_response())
 }
 
@@ -145,6 +147,8 @@ enum End {
     Lagged,
     Shutdown,
     Idle,
+    /// The session or API token that opened the terminal is gone.
+    SignedOut,
 }
 
 enum ViewerItem {
@@ -153,7 +157,11 @@ enum ViewerItem {
     Close(u16, String),
 }
 
-async fn browser_session(st: St, mut socket: WebSocket, p: Params, actor: String, ip: String) {
+async fn browser_session(st: St, mut socket: WebSocket, p: Params, actor: String, ip: String, mut guard: SocketGuard) {
+    if !guard.alive(&st.db) {
+        let _ = socket.send(close_frame(close_code::POLICY, SIGNED_OUT)).await;
+        return;
+    }
     let refuse = |reason: &str| {
         let text = x_frame(reason);
         (text, reason.to_string())
@@ -218,8 +226,8 @@ async fn browser_session(st: St, mut socket: WebSocket, p: Params, actor: String
         Duration::from_secs(st.cfg.ws_ping_interval_secs),
         Duration::from_secs(st.cfg.ws_idle_timeout_secs),
     );
-    let end = relay(&mut reg, socket, worker_ws, &mut shutdown, keepalive).await;
-    if matches!(end, End::Browser | End::Lagged | End::Shutdown | End::Idle) {
+    let end = relay(&mut reg, socket, worker_ws, &mut shutdown, keepalive, (&mut guard, &st.db)).await;
+    if matches!(end, End::Browser | End::Lagged | End::Shutdown | End::Idle | End::SignedOut) {
         st.hub.send_to_worker(&p.worker, "terminal.close", json!({"session_id": reg.id}));
     }
 }
@@ -274,6 +282,7 @@ async fn relay(
     worker: WebSocket,
     shutdown: &mut tokio::sync::watch::Receiver<bool>,
     (ping, idle): (Duration, Duration),
+    (guard, db): (&mut SocketGuard, &crate::db::Db),
 ) -> End {
     let (mut b_sink, mut b_stream) = browser.split();
     let (mut w_sink, mut w_stream) = worker.split();
@@ -346,6 +355,8 @@ async fn relay(
                 if matches!(incoming, Some(Ok(_))) { last_heard = std::time::Instant::now(); }
                 match incoming {
                 Some(Ok(Ws::Text(t))) => {
+                    // Asked for every frame, so that no keystroke follows a host command before the next tick.
+                    if !guard.alive(db) { break End::SignedOut }
                     if let Some(frame) = checked_browser_frame(t.as_str()) {
                         if !queue_worker_frame(&w_tx, &worker_queue_bytes, frame) {
                             reg.dropped_input();
@@ -358,6 +369,7 @@ async fn relay(
             },
             _ = tick.tick() => {
                 if last_heard.elapsed() >= idle { break End::Idle }
+                if !guard.alive(db) { break End::SignedOut }
                 let _ = v_tx.send(ViewerItem::Ping);
             },
             frame = w_stream.next() => match frame {
@@ -377,6 +389,7 @@ async fn relay(
                 }
             },
             _ = shutdown.changed() => break End::Shutdown,
+            _ = guard.ended.changed() => break End::SignedOut,
             _ = &mut writer, if !writer_done => { writer_done = true; break End::Browser }
         }
     };
@@ -399,6 +412,9 @@ async fn relay(
         }
         End::Idle => {
             let _ = v_tx.send(ViewerItem::Close(close_code::AWAY, "idle timeout".into()));
+        }
+        End::SignedOut => {
+            let _ = v_tx.send(ViewerItem::Close(close_code::POLICY, SIGNED_OUT.into()));
         }
     }
     drop(v_tx);

@@ -46,6 +46,8 @@ pub struct Report {
     /// The generated password, with `--temporary`. It is shown once and not stored.
     pub temporary_password: Option<String>,
     pub revoked_tokens: usize,
+    /// Names of the passkeys, which a password reset leaves in place.
+    pub passkeys: Vec<String>,
 }
 
 impl Report {
@@ -55,14 +57,23 @@ impl Report {
         } else {
             format!("{} API token(s) revoked", self.revoked_tokens)
         };
-        match &self.temporary_password {
+        let passkeys = if self.passkeys.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "passkeys that still sign in: {}\nto remove them: bridge-coordinator admin reset-passkeys\n",
+                self.passkeys.join(", ")
+            )
+        };
+        let text = match &self.temporary_password {
             Some(p) => format!(
                 "password reset; all sessions, authenticator and recovery codes deleted; {tokens}\n\
                  temporary password (shown once): {p}\n\
                  It must be changed at the next sign-in; until then the web interface only accepts the password change.\n"
             ),
             None => format!("password changed; all sessions, authenticator and recovery codes deleted; {tokens}\n"),
-        }
+        };
+        text + &passkeys
     }
 }
 
@@ -123,7 +134,10 @@ pub fn reset_password(db: &Db, opts: &Options, input: &mut dyn PasswordInput) ->
     let revoked = db
         .admin_reset(&auth::hash_password(&password), opts.keep_api_tokens, temporary)
         .map_err(|e| e.to_string())?;
+    let principal = db.admin_principal_id().map_err(|e| e.to_string())?.ok_or("no administrator exists yet")?;
+    let passkeys = db.passkeys_for_principal(&principal).map_err(|e| e.to_string())?;
     Ok(Report {
+        passkeys: passkeys.into_iter().map(|row| row.user_name).collect(),
         temporary_password: temporary.then_some(password),
         revoked_tokens: revoked,
     })

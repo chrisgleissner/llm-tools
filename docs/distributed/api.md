@@ -207,8 +207,9 @@ curl --cacert ca.pem -H "Authorization: Bearer $OPERATE_TOKEN" \
   "$COORDINATOR/api/v1/commands"
 ```
 
-Creating and revoking API tokens and workers takes a browser session that was
-verified within the last ten minutes (`POST /api/v1/auth/step-up`, and for creating a
+Since this release, API tokens can no longer create or revoke tokens or workers, or change the
+password. Creating and revoking API tokens and workers takes a browser session that was
+verified within the last ten minutes (the sign-in itself, or `POST /api/v1/auth/step-up`, and for creating a
 token a passkey, `/api/v1/auth/passkeys/step-up/*`); an API token,
 whatever its scopes, is answered with `403 session-required`. Scripts on the
 coordinator host use `bridge-coordinator token create`, `token revoke`, `worker

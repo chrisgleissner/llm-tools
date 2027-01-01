@@ -1,6 +1,6 @@
 //! Second factors, browser session management and the audit log reader.
 
-use crate::db::{session_policy, Db};
+use crate::db::{session_policy, Db, PasskeyCredentialRow};
 
 /// What [`Db::passkey_remove`] did.
 pub enum Removal {
@@ -14,6 +14,25 @@ use serde_json::{json, Value};
 
 impl Db {
     crate::db::offload_impl! {
+    /// Whether the session or API token is still there and unexpired. Reads only.
+    pub fn credential_alive(&self, credential: &crate::sockets::Credential) -> R<bool> {
+        let now = crate::now();
+        let c = self.r()?;
+        match credential {
+            crate::sockets::Credential::Session(hash) => c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE token_hash=?1 AND expires_at>?2 \
+                 AND last_seen > CASE remember WHEN 1 THEN ?3 ELSE ?4 END)",
+                params![hash, now, now - session_policy(true).0, now - session_policy(false).0],
+                |r| r.get(0),
+            ),
+            crate::sockets::Credential::Token(hash) => c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM api_tokens WHERE token_hash=?1 AND (expires_at IS NULL OR expires_at>?2))",
+                params![hash, now],
+                |r| r.get(0),
+            ),
+        }
+    }
+
     /// `(secret, enabled)` of the principal's authenticator, if one was started.
     pub fn totp_get(&self, principal: &str) -> R<Option<(String, bool)>> {
         self.r()?
@@ -35,7 +54,7 @@ impl Db {
     }
 
     /// Activate the pending secret and replace the recovery codes, if the pending secret is still `secret`.
-    pub fn totp_enable(&self, principal: &str, secret: &str, step: i64, hashes: &[String]) -> R<bool> {
+    pub fn totp_enable(&self, principal: &str, secret: &str, step: i64, hashes: &[String], keep_session: &str) -> R<bool> {
         let mut c = self.c()?;
         let tx = c.transaction()?;
         if tx.execute(
@@ -49,6 +68,12 @@ impl Db {
         for hash in hashes {
             tx.execute("INSERT INTO recovery_codes(principal_id,code_hash) VALUES(?,?)", params![principal, hash])?;
         }
+        // Sessions and verifications made before there was a second factor do not carry over.
+        tx.execute("DELETE FROM sessions WHERE principal_id=?1 AND token_hash<>?2", params![principal, keep_session])?;
+        tx.execute(
+            "UPDATE sessions SET fresh_auth_until=0, fresh_auth_method='' WHERE principal_id=?1 AND fresh_auth_method<>'passkey'",
+            [principal],
+        )?;
         tx.commit()?;
         Ok(true)
     }
@@ -149,6 +174,42 @@ impl Db {
         Ok(Removal::Removed)
     }
 
+    /// The next passkey registered at `origin` within ten minutes replaces all others.
+    pub fn passkey_replacement_allow(&self, origin: &str) -> R<()> {
+        self.c()?.execute(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES('passkey_replacement',?)",
+            [format!("{} {origin}", crate::now() + 600)],
+        )?;
+        Ok(())
+    }
+
+    pub fn passkey_replacement_pending(&self, origin: &str) -> R<bool> {
+        let value: Option<String> = self
+            .r()?
+            .query_row("SELECT value FROM meta WHERE key='passkey_replacement'", [], |r| r.get(0))
+            .optional()?;
+        Ok(value.as_deref().and_then(|v| v.split_once(' ')).is_some_and(|(until, allowed)| {
+            allowed == origin && until.parse::<i64>().is_ok_and(|until| until > crate::now())
+        }))
+    }
+
+    /// Store `row` as the only passkey and bind `origin`, in one transaction.
+    pub fn passkey_replace_all(&self, row: &PasskeyCredentialRow, origin: &str) -> R<()> {
+        let mut c = self.c()?;
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM passkeys WHERE principal_id=?", [&row.principal_id])?;
+        tx.execute(
+            "INSERT INTO auth_policy(principal_id,passkey_origin) VALUES(?,?) ON CONFLICT(principal_id) DO UPDATE SET passkey_origin=excluded.passkey_origin",
+            params![row.principal_id, origin],
+        )?;
+        tx.execute(
+            "INSERT INTO passkeys(credential_id,principal_id,credential,user_name,created_at,last_used,aaguid,transports,backup_eligible,backed_up,sign_count) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            params![row.credential_id,row.principal_id,row.credential,row.user_name,row.created_at,row.last_used,row.aaguid,row.transports,row.backup_eligible as i64,row.backed_up as i64,row.sign_count],
+        )?;
+        tx.execute("DELETE FROM meta WHERE key='passkey_replacement'", [])?;
+        tx.commit()
+    }
+
     /// `admin reset-passkeys`: remove every passkey and its address binding, and sign out every browser.
     pub fn admin_reset_passkeys(&self) -> R<usize> {
         let mut c = self.c()?;
@@ -156,6 +217,7 @@ impl Db {
         let removed = tx.execute("DELETE FROM passkeys", [])?;
         tx.execute("UPDATE auth_policy SET passkey_origin=NULL", [])?;
         tx.execute("DELETE FROM webauthn_challenges", [])?;
+        tx.execute("DELETE FROM meta WHERE key='passkey_replacement'", [])?;
         tx.execute("DELETE FROM sessions", [])?;
         Db::audit_insert(&tx, "cli", "passkeys.reset", &format!("{removed} passkey(s) removed; all sessions deleted"), "local")?;
         tx.commit()?;

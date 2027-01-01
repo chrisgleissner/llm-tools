@@ -4435,16 +4435,11 @@
         },
         "security": [
           {
-            "bearerAuth": []
-          },
-          {
             "cookieSession": []
           }
         ],
         "summary": "POST /api/v1/auth/password",
-        "x-required-scope": [
-          "session"
-        ]
+        "x-principal-type": "browser-session"
       }
     },
     "/api/v1/auth/sessions": {
@@ -16353,16 +16348,11 @@
         },
         "security": [
           {
-            "bearerAuth": []
-          },
-          {
             "cookieSession": []
           }
         ],
         "summary": "POST /api/v1/tokens",
-        "x-required-scope": [
-          "admin"
-        ]
+        "x-principal-type": "browser-session"
       }
     },
     "/api/v1/tokens/{name}": {
@@ -16598,16 +16588,11 @@
         },
         "security": [
           {
-            "bearerAuth": []
-          },
-          {
             "cookieSession": []
           }
         ],
         "summary": "DELETE /api/v1/tokens/{name}",
-        "x-required-scope": [
-          "admin"
-        ]
+        "x-principal-type": "browser-session"
       }
     },
     "/api/v1/worker/connect": {
@@ -17717,16 +17702,11 @@
         },
         "security": [
           {
-            "bearerAuth": []
-          },
-          {
             "cookieSession": []
           }
         ],
         "summary": "POST /api/v1/workers",
-        "x-required-scope": [
-          "admin"
-        ]
+        "x-principal-type": "browser-session"
       }
     },
     "/api/v1/workers/{name}": {
@@ -17961,16 +17941,11 @@
         },
         "security": [
           {
-            "bearerAuth": []
-          },
-          {
             "cookieSession": []
           }
         ],
         "summary": "DELETE /api/v1/workers/{name}",
-        "x-required-scope": [
-          "admin"
-        ]
+        "x-principal-type": "browser-session"
       },
       "get": {
         "operationId": "get_workers_by_name",

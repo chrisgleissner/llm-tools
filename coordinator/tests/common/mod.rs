@@ -140,6 +140,11 @@ impl Env {
             .session_step_up_rotate(&principal, &hash, &hash, csrf, bridge_coordinator::now() + 600, "passkey")
             .unwrap());
     }
+    /// Make every session as old as one that signed in more than ten minutes ago.
+    pub fn make_stale(&self) {
+        let db = rusqlite::Connection::open(bridge_coordinator::db_path(&self.dir)).unwrap();
+        db.execute("UPDATE sessions SET fresh_auth_until=0, fresh_auth_method=''", []).unwrap();
+    }
     // Test helper: callers inspect the handshake error, so it is returned unboxed.
     #[allow(clippy::result_large_err)]
     pub async fn ws(&self, path: &str, headers: &[(&str, &str)]) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {

@@ -117,6 +117,19 @@ pub(super) async fn check_factor(st: &St, principal: &str, factor: Factor) -> Re
     })
 }
 
+/// The work of checking a recovery code, without using one up: a wrong password takes as long as a
+/// right one with a wrong code.
+pub(super) async fn waste_factor(st: &St, principal: &str, factor: &Factor) -> Result<(), ApiError> {
+    let Some(code) = &factor.recovery else { return Ok(()) };
+    if st.db.totp_enabled(principal)? {
+        let code = crate::totp::normalize_recovery_code(code);
+        for hash in st.db.recovery_code_hashes(principal)? {
+            verify_blocking(st, code.clone(), hash).await;
+        }
+    }
+    Ok(())
+}
+
 fn admin(st: &St, principal_id: &str) -> Result<(String, String), ApiError> {
     if st.db.admin_principal_id()?.as_deref() != Some(principal_id) {
         return Err(unauthorized());
@@ -138,14 +151,23 @@ async fn check_password(st: &St, password: &str, phc: String) -> bool {
     password.len() <= auth::MAX_PASSWORD_LEN && verify_blocking(st, password.to_string(), phc).await
 }
 
+/// A sign-in that presented every required factor counts as a renewed sign-in for [`FRESH_SECS`].
+pub(super) fn signed_in(st: &St, principal_id: &str, token_hash: &str, csrf: &str, remember: bool, method: &str) -> Result<(), ApiError> {
+    st.db.session_create_for(principal_id, token_hash, csrf, remember)?;
+    st.db
+        .session_step_up_rotate(principal_id, token_hash, token_hash, csrf, crate::now() + FRESH_SECS, method)?;
+    Ok(())
+}
+
 /// New cookie, CSRF token and session id, fresh for [`FRESH_SECS`].
 fn rotate(st: &St, session: &Browser, method: &str) -> ApiResult {
     let (token, csrf) = (auth::random_token(), auth::random_token());
     let until = crate::now() + FRESH_SECS;
-    if !st
-        .db
-        .session_step_up_rotate(&session.principal_id, &session.token_hash, &auth::sha256_hex(&token), &csrf, until, method)?
-    {
+    let hash = auth::sha256_hex(&token);
+    if !st.hub.sockets.rotate(&session.token_hash, &hash, || {
+        st.db
+            .session_step_up_rotate(&session.principal_id, &session.token_hash, &hash, &csrf, until, method)
+    })? {
         return Err(unauthorized());
     }
     let mut response = json_ok(StatusCode::OK, json!({"csrf_token": csrf, "fresh_auth_until": until}));
@@ -165,6 +187,7 @@ pub(super) async fn step_up(State(st): State<St>, Authed(p, ip): Authed, body: B
     let (username, phc) = admin(&st, &session.principal_id)?;
     let attempt = attempt(&st, &session.principal_id)?;
     if !check_password(&st, password, phc).await {
+        waste_factor(&st, &session.principal_id, &factor).await?;
         attempt.fail();
         st.db.audit(&username, "session.step-up.failure", "password verification failed", &ip);
         return Err(refused());
@@ -254,7 +277,14 @@ pub(super) async fn passkey_step_up_finish(State(st): State<St>, Authed(p, ip): 
     if let Err(error) = verify_passkey_assertion(&st, &session.principal_id, &origin, &row.state, &body.credential) {
         st.db
             .audit(&username, "session.step-up.failure", "passkey assertion could not be verified", &ip);
-        return Err(error);
+        // Not 401: the session is still good, and the console treats 401 as signed out.
+        return Err(match error.status {
+            StatusCode::UNAUTHORIZED => ApiError {
+                status: StatusCode::FORBIDDEN,
+                ..error
+            },
+            _ => error,
+        });
     }
     let response = rotate(&st, &session, "passkey")?;
     st.db.audit(&username, "session.step-up", "passkey", &ip);
@@ -364,9 +394,10 @@ pub(super) async fn totp_confirm(State(st): State<St>, Authed(p, ip): Authed, bo
     for code in &codes {
         hashes.push(hash_blocking(&st, crate::totp::normalize_recovery_code(code)).await);
     }
-    if !st.db.totp_enable(&session.principal_id, &secret, step, &hashes)? {
+    if !st.db.totp_enable(&session.principal_id, &secret, step, &hashes, &session.token_hash)? {
         return Err(err(StatusCode::CONFLICT, "totp-enrollment-missing", "the setup changed; start it again"));
     }
+    st.hub.sockets.sweep(&st.db);
     st.db.audit(&username, "totp.enabled", "recovery codes generated", &ip);
     security_notification(&st, &username, "totp_enabled");
     Ok(json_ok(StatusCode::OK, json!({"recovery_codes": codes})))
@@ -410,6 +441,7 @@ pub(super) async fn revoke_session(State(st): State<St>, Authed(p, ip): Authed, 
     let Some(revoked) = st.db.session_revoke(&session.principal_id, &id)? else {
         return Err(err(StatusCode::NOT_FOUND, "not-found", "session not found"));
     };
+    st.hub.sockets.sweep(&st.db);
     st.db.audit(&p.actor(), "session.revoke", &format!("session {}", clean(&id)), &ip);
     let mut response = json_ok(StatusCode::OK, json!({"ok": true}));
     if revoked == session.token_hash {

@@ -408,6 +408,23 @@ pub fn origin_ok(headers: &HeaderMap, cfg: &Config) -> bool {
 
 pub struct Authed(pub Principal, pub String);
 
+/// What a browser socket stays open for: the session, or the API token as the database stores it.
+pub(crate) fn socket_credential(p: &Principal, headers: &HeaderMap) -> Result<crate::sockets::Credential, ApiError> {
+    if let Principal::Session { token_hash, .. } = p {
+        return Ok(crate::sockets::Credential::Session(token_hash.clone()));
+    }
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or_else(unauthorized)?;
+    let secret = token
+        .strip_prefix("lbr_pat_")
+        .and_then(|rest| rest.split_once('_'))
+        .map_or(token, |(_, secret)| secret);
+    Ok(crate::sockets::Credential::Token(auth::sha256_hex(secret)))
+}
+
 fn resolved_client_address(parts: &Parts, state: &St) -> String {
     let Some(peer) = parts.extensions.get::<Peer>().map(|p| p.0.ip()) else {
         return String::new();
@@ -640,10 +657,26 @@ impl FromRequestParts<St> for Authed {
             }
         }
         if matches!(&principal, Principal::Session { .. }) && !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
-            check_session_mutation_limit(st, &remote)?;
+            match &principal {
+                Principal::Session { token_hash, .. } if ends_or_secures_a_session(parts) => check_own_mutation_limit(st, token_hash, &remote)?,
+                _ => check_session_mutation_limit(st, &remote)?,
+            }
         }
         Ok(Authed(principal, remote))
     }
+}
+
+/// Signing out, ending a session, revoking a token, changing the password and verifying again.
+fn ends_or_secures_a_session(parts: &Parts) -> bool {
+    let path = parts.uri.path();
+    matches!(
+        path,
+        "/api/v1/auth/logout"
+            | "/api/v1/auth/password"
+            | "/api/v1/auth/step-up"
+            | "/api/v1/auth/passkeys/step-up/start"
+            | "/api/v1/auth/passkeys/step-up/finish"
+    ) || (parts.method == Method::DELETE && (path.starts_with("/api/v1/auth/sessions/") || path.starts_with("/api/v1/tokens/")))
 }
 
 pub struct Remote(pub String);
@@ -917,6 +950,8 @@ async fn login(State(st): State<St>, Remote(ip): Remote, headers: HeaderMap, req
     };
     let verified = verify_blocking(&st, password, phc).await;
     if !(known && verified) {
+        let principal = st.db.admin_principal_id()?.unwrap_or_else(|| "admin".into());
+        account::waste_factor(&st, &principal, &factor).await?;
         attempt.fail();
         st.db.audit(&clean(&username), "login.failure", "invalid credentials", &ip);
         return Err(err(StatusCode::UNAUTHORIZED, "invalid-credentials", "invalid username or password"));
@@ -943,7 +978,7 @@ async fn login(State(st): State<St>, Remote(ip): Remote, headers: HeaderMap, req
     }
     remember_login_device(&st, &username, &headers)?;
     let (token, csrf) = (auth::random_token(), auth::random_token());
-    st.db.session_create_for(&principal, &auth::sha256_hex(&token), &csrf, remember)?;
+    account::signed_in(&st, &principal, &auth::sha256_hex(&token), &csrf, remember, "password")?;
     st.db.audit(&username, "login.success", if used_recovery { "recovery code" } else { "" }, &ip);
     if used_recovery {
         security_notification(&st, &username, "recovery_code_used");
@@ -1146,7 +1181,12 @@ async fn passkey_register_finish(State(st): State<St>, Authed(p, ip): Authed, he
         backed_up: false,
         sign_count: 0,
     };
-    match st.db.passkey_put_at_origin(&row, &stored.origin) {
+    let stored_row = if st.db.passkey_replacement_pending(&stored.origin)? {
+        st.db.passkey_replace_all(&row, &stored.origin).map(|()| true)
+    } else {
+        st.db.passkey_put_at_origin(&row, &stored.origin)
+    };
+    match stored_row {
         Ok(true) => {}
         Ok(false) => {
             st.db.audit(&username, "passkey.registration.denied", "canonical origin is already fixed", &ip);
@@ -1167,6 +1207,7 @@ async fn passkey_register_finish(State(st): State<St>, Authed(p, ip): Authed, he
             eprintln!("could not persist the canonical passkey origin: {}", clean(&error));
         }
     }
+    security_notification(&st, &username, "passkey_added");
     st.db
         .audit(&username, "passkey.registration.success", &format!("credential_id={}", row.credential_id), &ip);
     Ok(json_ok(
@@ -1223,7 +1264,12 @@ async fn passkey_reenroll(State(st): State<St>, Authed(p, ip): Authed, headers: 
         st.db.audit(&username, "passkey.reenrol.failure", "current password did not verify", &ip);
         return Err(err(StatusCode::UNAUTHORIZED, "invalid-credentials", "current password is incorrect"));
     }
-    st.db.passkey_rebind_origin(&principal_id, &origin)?;
+    if st.cfg.exposure == crate::config::Exposure::Internet {
+        // Internet exposure does not work without a passkey: the next registration replaces them.
+        st.db.passkey_replacement_allow(&origin)?;
+    } else {
+        st.db.passkey_rebind_origin(&principal_id, &origin)?;
+    }
     st.db.audit(&username, "passkey.origin.reenrolled", &clean(&origin), &ip);
     security_notification(&st, &username, "passkey_origin_reenrolled");
     Ok(json_ok(StatusCode::OK, json!({"ok":true,"origin":origin,"registration_required":true})))
@@ -1367,12 +1413,7 @@ async fn passkey_assert_finish(State(st): State<St>, Remote(ip): Remote, headers
     let credential_id = verify_passkey_assertion(&st, &principal_id, &origin, &row.state, &body.credential)?;
     remember_login_device(&st, &username, &headers)?;
     let (token, csrf) = (auth::random_token(), auth::random_token());
-    st.db.session_create_for(
-        &st.db.admin_principal_id()?.unwrap_or_else(|| "admin".into()),
-        &auth::sha256_hex(&token),
-        &csrf,
-        false,
-    )?;
+    account::signed_in(&st, &principal_id, &auth::sha256_hex(&token), &csrf, false, "passkey")?;
     st.db
         .audit(&username, "passkey.authentication.success", &format!("credential_id={credential_id}"), &ip);
     let mut r = json_ok(StatusCode::OK, json!({"csrf_token":csrf}));
@@ -1399,16 +1440,29 @@ fn check_session_mutation_limit(st: &St, remote: &str) -> Result<(), ApiError> {
     check_mutation_limit(st, remote, true)
 }
 
+/// Writers that used up the coordinator-wide budget must not be able to keep a session open, so these
+/// requests have limits per session and address of their own.
+fn check_own_mutation_limit(st: &St, token_hash: &str, remote: &str) -> Result<(), ApiError> {
+    spend_mutation_budget(
+        st,
+        &[
+            (format!("ending-session:{token_hash}"), st.cfg.mutation_limit_per_token),
+            (format!("ending-address:{}", client_key(remote)), st.cfg.mutation_limit_per_address),
+        ],
+    )
+}
+
 fn check_mutation_limit(st: &St, remote: &str, authenticated: bool) -> Result<(), ApiError> {
-    let address = remote
-        .parse::<std::net::IpAddr>()
-        .map(|ip| auth::addr_key(&ip))
-        .unwrap_or_else(|_| "unknown".to_string());
+    let address = client_key(remote);
     let mut keys = vec![(format!("address:{address}"), st.cfg.mutation_limit_per_address)];
     if authenticated {
         keys.push((auth::GLOBAL_MUTATION_BUDGET_KEY.to_string(), st.cfg.mutation_limit_global));
     }
-    if let Some(retry_after) = st.mutation_limiter.check(&keys) {
+    spend_mutation_budget(st, &keys)
+}
+
+fn spend_mutation_budget(st: &St, keys: &[(String, usize)]) -> Result<(), ApiError> {
+    if let Some(retry_after) = st.mutation_limiter.check(keys) {
         let mut error = err(
             StatusCode::TOO_MANY_REQUESTS,
             "mutation-rate-limit",
@@ -1423,6 +1477,7 @@ fn check_mutation_limit(st: &St, remote: &str, authenticated: bool) -> Result<()
 async fn logout(State(st): State<St>, Authed(p, ip): Authed) -> ApiResult {
     if let Principal::Session { token_hash, .. } = &p {
         st.db.session_delete(token_hash)?;
+        st.hub.sockets.sweep(&st.db);
     }
     st.db.audit(&p.actor(), "logout", "", &ip);
     let mut r = json_ok(StatusCode::OK, json!({"ok": true}));
@@ -1432,7 +1487,8 @@ async fn logout(State(st): State<St>, Authed(p, ip): Authed) -> ApiResult {
 
 async fn change_password(State(st): State<St>, Authed(p, ip): Authed, body: Buffered) -> ApiResult {
     let m = parse_body(&body.bytes)?;
-    no_extra(&m, &["current", "new", "keep_api_tokens"])?;
+    no_extra(&m, &["current", "new", "keep_api_tokens", "totp_code", "recovery_code"])?;
+    let factor = account::Factor::parse(&m)?;
     let (current, new) = (str_field(&m, "current")?, str_field(&m, "new")?);
     let keep_tokens = match m.get("keep_api_tokens") {
         None | Some(Value::Null) => false,
@@ -1444,15 +1500,27 @@ async fn change_password(State(st): State<St>, Authed(p, ip): Authed, body: Buff
         attempt.release();
         return Err(unauthorized());
     };
+    let principal = p.principal_id().to_string();
     if current.len() > auth::MAX_PASSWORD_LEN || !verify_blocking(&st, current.to_string(), phc).await {
+        account::waste_factor(&st, &principal, &factor).await?;
         attempt.fail();
         st.db.audit(&p.actor(), "password.failure", "wrong current password", &ip);
         return Err(err(StatusCode::FORBIDDEN, "invalid-credentials", "current password is wrong"));
+    }
+    if account::check_factor(&st, &principal, factor).await?.is_none() {
+        attempt.fail();
+        st.db.audit(&p.actor(), "password.failure", "second factor verification failed", &ip);
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "invalid-credentials",
+            "the authenticator or recovery code is wrong or missing",
+        ));
     }
     attempt.succeed();
     auth::valid_password(new).map_err(|e| err(StatusCode::BAD_REQUEST, "invalid-password", e))?;
     let hash = hash_blocking(&st, new.to_string()).await;
     let revoked = st.db.admin_set_password(&hash, keep_tokens)?;
+    st.hub.sockets.sweep(&st.db);
     st.db.audit(
         &p.actor(),
         "password.change",
@@ -1720,6 +1788,7 @@ async fn revoke_token(State(st): State<St>, Authed(p, ip): Authed, Path(name): P
     if !st.db.token_revoke(&name)? {
         return Err(err(StatusCode::NOT_FOUND, "unknown-token", "no such token"));
     }
+    st.hub.sockets.sweep(&st.db);
     st.db.audit(&p.actor(), "token.revoke", &clean(&name), &ip);
     Ok(json_ok(StatusCode::OK, json!({"ok": true})))
 }
@@ -4086,6 +4155,8 @@ async fn stream(State(st): State<St>, Authed(p, _): Authed, headers: HeaderMap, 
     let shutdown = st.shutdown.clone();
     let hub = st.hub.clone();
     let viewer = (p.actor(), is_admin(&p));
+    let guard = st.hub.sockets.register(socket_credential(&p, &headers)?);
+    let db = st.db.clone();
     let keepalive = (
         Duration::from_secs(st.cfg.ws_ping_interval_secs),
         Duration::from_secs(st.cfg.ws_idle_timeout_secs),
@@ -4095,10 +4166,13 @@ async fn stream(State(st): State<St>, Authed(p, _): Authed, headers: HeaderMap, 
         .max_frame_size(64 * 1024)
         .on_upgrade(move |s| async move {
             let _open = open;
-            stream_session(s, rx, shutdown, keepalive, hub, viewer).await
+            stream_session(s, rx, shutdown, keepalive, hub, viewer, (guard, db)).await
         })
         .into_response())
 }
+
+/// Close reason of a socket whose session or API token ended.
+pub(crate) const SIGNED_OUT: &str = "signed out";
 
 /// Pushes updates to a browser. The server pings every `ping` and closes the socket once nothing
 /// (no pong, no message) was received for `idle` (NET-010).
@@ -4109,15 +4183,22 @@ async fn stream_session(
     (ping, idle): (Duration, Duration),
     hub: Arc<crate::hub::Hub>,
     (actor, admin): (String, bool),
+    (mut guard, db): (crate::sockets::SocketGuard, Arc<crate::db::Db>),
 ) {
     let mut tick = tokio::time::interval(ping);
     tick.tick().await;
     let mut last_heard = Instant::now();
     let close = |code: u16, reason: &'static str| WsMessage::Close(Some(CloseFrame { code, reason: reason.into() }));
+    if !guard.alive(&db) {
+        let _ = socket.send(close(1008, SIGNED_OUT)).await;
+        return;
+    }
     loop {
         tokio::select! {
+            _ = guard.ended.changed() => { let _ = socket.send(close(1008, SIGNED_OUT)).await; return }
             m = rx.recv() => match m {
                 Ok((audience, text)) => {
+                    if *guard.ended.borrow() { let _ = socket.send(close(1008, SIGNED_OUT)).await; return }
                     if !admin && audience.is_some_and(|creator| *creator != *actor) { continue }
                     hub.count_message("browser_out", &text);
                     if socket.send(WsMessage::Text(text.to_string().into())).await.is_err() { return }
@@ -4131,6 +4212,7 @@ async fn stream_session(
             },
             _ = tick.tick() => {
                 if last_heard.elapsed() >= idle { let _ = socket.send(close(1001, "idle timeout")).await; return }
+                if !guard.alive(&db) { let _ = socket.send(close(1008, SIGNED_OUT)).await; return }
                 if socket.send(WsMessage::Ping(Vec::new().into())).await.is_err() { return }
             }
             _ = shutdown.changed() => { let _ = socket.send(close(1001, "shutting down")).await; return }
@@ -4234,9 +4316,11 @@ pub const ROUTES: &[(&str, &[&str], Access, &str)] = &[
     ("/api/v1/auth/passkeys/assertion/start", &["POST"], Access::Public, ""),
     ("/api/v1/auth/passkeys/assertion/finish", &["POST"], Access::Public, ""),
     ("/api/v1/auth/logout", &["POST"], Access::Authed, "session"),
-    ("/api/v1/auth/password", &["POST"], Access::Authed, "session"),
-    ("/api/v1/workers", &["GET", "POST"], Access::Authed, "admin"),
-    ("/api/v1/workers/{name}", &["GET", "DELETE"], Access::Authed, "admin"),
+    ("/api/v1/auth/password", &["POST"], Access::Session, ""),
+    ("/api/v1/workers", &["GET"], Access::Authed, "admin"),
+    ("/api/v1/workers", &["POST"], Access::Session, ""),
+    ("/api/v1/workers/{name}", &["GET"], Access::Authed, "admin"),
+    ("/api/v1/workers/{name}", &["DELETE"], Access::Session, ""),
     ("/api/v1/workers/{name}/restore", &["POST"], Access::Authed, "admin"),
     ("/api/v1/workers/{name}/doctor", &["GET"], Access::Authed, "read"),
     ("/api/v1/workers/{name}/agents", &["GET"], Access::Authed, "read"),
@@ -4246,8 +4330,9 @@ pub const ROUTES: &[(&str, &[&str], Access, &str)] = &[
     ("/api/v1/workers/{name}/audit", &["GET"], Access::Authed, "admin"),
     ("/api/v1/workers/{name}/gc", &["POST"], Access::Authed, "operate"),
     ("/api/v1/audit", &["GET"], Access::Authed, "admin"),
-    ("/api/v1/tokens", &["GET", "POST"], Access::Authed, "admin"),
-    ("/api/v1/tokens/{name}", &["DELETE"], Access::Authed, "admin"),
+    ("/api/v1/tokens", &["GET"], Access::Authed, "admin"),
+    ("/api/v1/tokens", &["POST"], Access::Session, ""),
+    ("/api/v1/tokens/{name}", &["DELETE"], Access::Session, ""),
     ("/api/v1/security/notifications", &["GET"], Access::Authed, "admin"),
     ("/api/v1/security/notifications/{id}", &["DELETE"], Access::Authed, "admin"),
     ("/api/v1/missions", &["GET"], Access::Authed, "read"),

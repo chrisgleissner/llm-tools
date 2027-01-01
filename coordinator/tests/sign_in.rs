@@ -88,6 +88,7 @@ async fn sensitive_actions_need_a_renewed_sign_in_that_replaces_the_session_cred
     let _setup = env.admin().await;
     let mut api = env.api();
     assert_eq!(api.login("admin", PASSWORD).await, 200);
+    env.make_stale();
     let (status, body) = api.post("/api/v1/workers", json!({"name": "w"})).await;
     assert_eq!((status, body["code"].as_str()), (403, Some("step-up-required")), "{body}");
     assert_eq!(
@@ -167,19 +168,7 @@ async fn internet_exposure_refuses_a_password_without_an_authenticator() {
         let passkey = stored_passkey(&principal, "credential");
         db.passkey_put_at_origin(&passkey, "https://bridge.example.test").unwrap();
     }
-    edit_config(&dir, |t| {
-        t.replace("8443", "0")
-            .replace("exposure = \"loopback\"", "exposure = \"internet\"")
-            .replace("min_tls = \"1.2\"", "min_tls = \"1.3\"")
-            .replace("mutation_limit_per_token = 30", "mutation_limit_per_token = 10")
-            .replace("mutation_limit_per_address = 120", "mutation_limit_per_address = 60")
-            .replace("mutation_limit_global = 600", "mutation_limit_global = 300")
-            .replace("max_connections = 256", "max_connections = 128")
-            .replace("max_token_lifetime_days = 3650", "max_token_lifetime_days = 90")
-            .replace("tls_terminator = false", "tls_terminator = true")
-            .replace("# security_webhook_url", "security_webhook_url")
-            + "public_origin = \"https://bridge.example.test\"\n"
-    });
+    edit_config(&dir, internet_config);
     let srv = bridge_coordinator::server::start(&dir).await.unwrap();
     let ca = std::fs::read(dir.join("ca.pem")).unwrap();
     let client = reqwest::Client::builder().use_preconfigured_tls((*client_tls(&ca)).clone()).build().unwrap();
@@ -235,7 +224,7 @@ fn the_host_password_reset_turns_the_authenticator_off() {
     let principal = db.admin_principal_id().unwrap().unwrap();
     let secret = totp::new_secret();
     assert!(db.totp_pending_set(&principal, &secret).unwrap());
-    assert!(db.totp_enable(&principal, &secret, 1, &["code-hash".into()]).unwrap());
+    assert!(db.totp_enable(&principal, &secret, 1, &["code-hash".into()], "").unwrap());
     db.admin_reset("new-hash", false, false).unwrap();
     assert!(!db.totp_enabled(&principal).unwrap());
     assert!(db.recovery_code_hashes(&principal).unwrap().is_empty());
@@ -253,6 +242,7 @@ async fn token_creation_needs_a_passkey_verification_and_passkeys_are_managed_wi
     let db = &env.srv.state.db;
     let principal = db.admin_principal_id().unwrap().unwrap();
     db.passkey_put(&stored_passkey(&principal, "abc")).unwrap();
+    env.make_stale();
 
     let rename = |api: &Api| api.rb(Method::PATCH, "/api/v1/auth/passkeys/abc").json(&json!({"name": "Laptop"}));
     assert_eq!(api.send(rename(&api)).await.1["code"], "step-up-required");
@@ -327,4 +317,232 @@ fn stored_passkey(principal: &str, id: &str) -> PasskeyCredentialRow {
         backed_up: false,
         sign_count: 0,
     }
+}
+
+/// A running Internet-exposed coordinator with one passkey and a freshly verified session.
+async fn internet() -> (Env, Api) {
+    let dir = tmp_dir();
+    bridge_coordinator::init::init(&dir, &sans()).unwrap();
+    let principal = {
+        let db = Db::open(&db_path(&dir)).unwrap();
+        db.admin_create("admin", &bridge_coordinator::auth::hash_password(PASSWORD)).unwrap();
+        let principal = db.admin_principal_id().unwrap().unwrap();
+        db.passkey_put_at_origin(&stored_passkey(&principal, "old"), "https://bridge.example.test")
+            .unwrap();
+        principal
+    };
+    edit_config(&dir, internet_config);
+    let srv = bridge_coordinator::server::start(&dir).await.unwrap();
+    let tls = client_tls(&std::fs::read(dir.join("ca.pem")).unwrap());
+    let client = reqwest::Client::builder().use_preconfigured_tls((*tls).clone()).build().unwrap();
+    let env = Env {
+        addr: srv.addr,
+        dir,
+        srv,
+        tls,
+        client,
+    };
+    let mut api = env.api();
+    let (token, csrf) = ("t".repeat(43), "c".repeat(43));
+    env.srv
+        .state
+        .db
+        .session_create_for(&principal, &bridge_coordinator::auth::sha256_hex(&token), &csrf, false)
+        .unwrap();
+    (api.cookie, api.csrf) = (Some(token), Some(csrf));
+    env.mark_fresh(&api);
+    (env, api)
+}
+
+fn internet_config(t: String) -> String {
+    t.replace("8443", "0")
+        .replace("exposure = \"loopback\"", "exposure = \"internet\"")
+        .replace("min_tls = \"1.2\"", "min_tls = \"1.3\"")
+        .replace("mutation_limit_per_token = 30", "mutation_limit_per_token = 10")
+        .replace("mutation_limit_per_address = 120", "mutation_limit_per_address = 60")
+        .replace("mutation_limit_global = 600", "mutation_limit_global = 300")
+        .replace("max_connections = 256", "max_connections = 128")
+        .replace("max_token_lifetime_days = 3650", "max_token_lifetime_days = 90")
+        .replace("tls_terminator = false", "tls_terminator = true")
+        .replace("# security_webhook_url", "security_webhook_url")
+        + "public_origin = \"https://bridge.example.test\"\n"
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn re_enrolment_under_internet_exposure_keeps_the_old_passkey_until_the_new_one_exists() {
+    let (env, api) = internet().await;
+    let request = api
+        .bare(Method::POST, "/api/v1/auth/passkeys/re-enroll")
+        .header("cookie", format!("__Host-bridge_session={}", api.cookie.as_deref().unwrap()))
+        .header("x-csrf-token", api.csrf.as_deref().unwrap())
+        .header("origin", "https://bridge.example.test")
+        .json(&json!({"current_password": PASSWORD, "new_origin": "https://bridge.example.test", "confirm": true}));
+    let (status, body) = api.send(request).await;
+    assert_eq!(status, 200, "{body}");
+    let db = &env.srv.state.db;
+    let principal = db.admin_principal_id().unwrap().unwrap();
+    assert_eq!(db.passkey_count(&principal).unwrap(), 1, "nothing is removed before a replacement exists");
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_change_takes_a_browser_session_and_the_second_factor() {
+    let env = boot().await;
+    let api = env.admin().await;
+    let (_, token) = api.post("/api/v1/tokens", json!({"name": "t", "scopes": ["admin"]})).await;
+    let (_, recovery) = enable_totp(&api).await;
+    let change = json!({"current": PASSWORD, "new": "another long passphrase"});
+
+    let mut by_token = env.api();
+    by_token.bearer = Some(token["secret"].as_str().unwrap().to_string());
+    let (status, body) = by_token.post("/api/v1/auth/password", change.clone()).await;
+    assert_eq!((status, body["code"].as_str()), (403, Some("session-required")), "{body}");
+
+    let (status, body) = api.post("/api/v1/auth/password", change.clone()).await;
+    assert_eq!((status, body["code"].as_str()), (403, Some("invalid-credentials")), "no code: {body}");
+    let mut with_code = change;
+    with_code["recovery_code"] = json!(recovery[0]);
+    assert_eq!(api.post("/api/v1/auth/password", with_code).await.0, 200);
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_the_authenticator_on_ends_other_sessions_and_password_only_verification() {
+    let env = boot().await;
+    let api = env.admin().await;
+    let mut other = env.api();
+    assert_eq!(other.login("admin", PASSWORD).await, 200);
+    // A sign-in with the password alone: recent, but made before there was a second factor.
+    let mut mine = env.api();
+    assert_eq!(mine.login("admin", PASSWORD).await, 200);
+    enable_totp(&mine).await;
+    assert_eq!(other.get("/api/v1/auth/sessions").await.0, 401);
+    assert_eq!(api.get("/api/v1/auth/sessions").await.0, 401);
+    let (status, body) = mine.post("/api/v1/workers", json!({"name": "w"})).await;
+    assert_eq!((status, body["code"].as_str()), (403, Some("step-up-required")), "{body}");
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_with_every_required_factor_counts_as_recent_for_ten_minutes() {
+    let env = boot().await;
+    let setup = env.admin().await;
+    let mut api = env.api();
+    assert_eq!(api.login("admin", PASSWORD).await, 200);
+    assert_eq!(api.post("/api/v1/workers", json!({"name": "w"})).await.0, 201);
+    // A password sign-in is not a passkey verification.
+    assert_eq!(api.post("/api/v1/tokens", json!({"name": "t"})).await.1["code"], "passkey-step-up-required");
+    env.make_stale();
+    assert_eq!(api.post("/api/v1/workers", json!({"name": "x"})).await.1["code"], "step-up-required");
+    let (secret, _) = {
+        env.mark_fresh(&setup);
+        enable_totp(&setup).await
+    };
+    let response = env
+        .api()
+        .bare(Method::POST, "/api/v1/auth/login")
+        .json(&json!({"username": "admin", "password": PASSWORD, "totp_code": code(&secret, 1)}))
+        .send()
+        .await
+        .unwrap();
+    let cookie = response.headers()["set-cookie"].to_str().unwrap();
+    api.cookie = Some(cookie.split(';').next().unwrap().split_once('=').unwrap().1.to_string());
+    api.csrf = Some(response.json::<Value>().await.unwrap()["csrf_token"].as_str().unwrap().to_string());
+    assert_eq!(api.post("/api/v1/workers", json!({"name": "y"})).await.0, 201);
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_spent_global_budget_does_not_block_ending_or_securing_a_session() {
+    let env = boot_with(|t| t.replace("mutation_limit_global = 600", "mutation_limit_global = 3")).await;
+    let api = env.admin().await;
+    let mut other = env.api();
+    assert_eq!(other.login("admin", PASSWORD).await, 200);
+    let (_, body) = other.get("/api/v1/auth/sessions").await;
+    let id = body["sessions"].as_array().unwrap().iter().find(|s| s["current"] == true).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut spent = false;
+    for n in 0..8 {
+        spent |= api.post("/api/v1/workers", json!({"name": format!("w{n}")})).await.0 == 429;
+    }
+    assert!(spent, "the global budget is spent");
+    assert_eq!(api.send(api.rb(Method::DELETE, &format!("/api/v1/auth/sessions/{id}"))).await.0, 200);
+    assert_eq!(api.send(api.rb(Method::DELETE, "/api/v1/tokens/none")).await.0, 404);
+    assert_eq!(api.post("/api/v1/auth/step-up", json!({"password": "not the password at all"})).await.0, 403);
+    assert_eq!(api.post("/api/v1/auth/password", json!({"current": PASSWORD, "new": PASSWORD})).await.0, 200);
+    let mut again = env.api();
+    assert_eq!(again.login("admin", PASSWORD).await, 200);
+    assert_eq!(again.post("/api/v1/auth/logout", json!({})).await.0, 200);
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_recovery_code_costs_the_same_whether_or_not_the_password_is_right() {
+    let env = boot().await;
+    let api = env.admin().await;
+    enable_totp(&api).await;
+    let timed = |password: &'static str| {
+        let env = &env;
+        async move {
+            let api = env.api();
+            let body = json!({"username": "admin", "password": password, "recovery_code": "AAAA-AAAA-AAAA-AAAA"});
+            let start = std::time::Instant::now();
+            assert_eq!(api.send(api.bare(Method::POST, "/api/v1/auth/login").json(&body)).await.0, 401);
+            start.elapsed()
+        }
+    };
+    let right = timed(PASSWORD).await;
+    let wrong = timed("not the password at all").await;
+    // Ten recovery codes to check against one password: without the equal work the ratio is about 0.1.
+    assert!(wrong * 2 > right, "wrong password {wrong:?}, right password {right:?}");
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_api_description_offers_no_token_where_tokens_are_refused() {
+    let env = boot().await;
+    let (_, doc) = env.api().get("/api/v1/openapi.json").await;
+    for (path, method) in [
+        ("/api/v1/tokens", "post"),
+        ("/api/v1/tokens/{name}", "delete"),
+        ("/api/v1/workers", "post"),
+        ("/api/v1/workers/{name}", "delete"),
+        ("/api/v1/auth/password", "post"),
+    ] {
+        assert_eq!(doc["paths"][path][method]["security"], json!([{"cookieSession": []}]), "{method} {path}");
+    }
+    env.stop().await;
+}
+
+#[test]
+fn the_host_password_reset_names_the_passkeys_that_still_work() {
+    let dir = tmp_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = Db::open(&db_path(&dir)).unwrap();
+    db.admin_create("admin", "hash").unwrap();
+    let principal = db.admin_principal_id().unwrap().unwrap();
+    db.passkey_put(&stored_passkey(&principal, "abc")).unwrap();
+    struct Typed;
+    impl bridge_coordinator::admin_reset::PasswordInput for Typed {
+        fn interactive(&self) -> bool {
+            false
+        }
+        fn read_secret(&mut self, _: &str) -> Result<String, String> {
+            Ok("another long passphrase".into())
+        }
+    }
+    let options = bridge_coordinator::admin_reset::Options {
+        username: None,
+        keep_api_tokens: false,
+        temporary: false,
+    };
+    let text = bridge_coordinator::admin_reset::reset_password(&db, &options, &mut Typed).unwrap().text(false);
+    assert!(
+        text.contains("passkey") && text.contains("admin") && text.contains("admin reset-passkeys"),
+        "{text}"
+    );
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
 }
