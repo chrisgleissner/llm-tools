@@ -120,6 +120,11 @@ def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
                 f"mission {short} still has a live provider station, so it cannot be deleted; close it with: llm-bridge stop --mission {short} "
                 "(or llm-bridge gc), then delete the mission"
             )
+        worktree: dict[str, Any] | None = None
+        if before.get("isolation") == "worktree":
+            from . import bridge_isolation
+
+            worktree = bridge_isolation.release(before)  # before the rows: afterwards nothing would remember its path
         with BridgeStore(store_path()) as store:
             result = store.delete_mission(mission_id)
         runtime = state / "runtime" / f"mission-{mission_id}"
@@ -130,11 +135,6 @@ def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
         (state / "locks" / f"mission-{mission_id}.lock").unlink(missing_ok=True)
     finally:
         lock.release()
-    worktree: dict[str, Any] | None = None
-    if before.get("isolation") == "worktree":
-        from . import bridge_isolation
-
-        worktree = bridge_isolation.release(before)
     sweep_interrupted()
     return {
         "status": "DELETED",

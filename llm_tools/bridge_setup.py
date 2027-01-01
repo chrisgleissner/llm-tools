@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any
 
@@ -75,9 +76,15 @@ def _record_paths(store: Any, mission_id: str, before: dict[str, Any], after: di
     """Keep the ignored paths that this run made; only those may be removed with the worktree.
 
     A path that was there before stays the operator's, unless an earlier run made it and nobody changed it since.
+    A file is recorded with its size and mtime, a folder with the end of the run that made it.
     """
+    from .bridge_isolation import stored
+
+    ended = time.time()
     made = dict(store.get_mission(mission_id)["config"].get("setup_paths") or {})
-    made.update({path: signature for path, signature in after.items() if path not in before or (path in made and made[path] == before[path])})
+    for path, signature in after.items():
+        if path not in before or (signature is not None and made.get(stored(path)) == before[path]):
+            made[stored(path)] = ended if signature is None else signature
     if made:
         store.set_mission_config_values(mission_id, {"setup_paths": made}, event_kind="")
 

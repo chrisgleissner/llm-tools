@@ -67,8 +67,11 @@ several can run at the same time. Like a verifier it can only be set by the loca
 
 A setup command usually creates git-ignored files. When it ends, Bridge records the ignored paths that were not there before it. Once the branch
 is merged, `group delete` and `mission delete` remove the worktree if it holds no other ignored file and no recorded single file that changed
-since. A recorded folder, such as `node_modules/`, is removed with everything in it, also what was put there later. Any other ignored file, an
-uncommitted change, an untracked file or an unmerged commit keeps the worktree. The question and the result name the worktree, the branch and what
+since, and no recorded folder with a file added or changed after the run that made it (a deletion inside it is not noticed). Any other ignored file, an
+uncommitted change, an untracked file or an unmerged commit keeps the worktree.
+
+In every isolated mission, with or without `--setup`, git-ignored folders named `node_modules`, `.venv`, `venv`, `__pycache__`, `.pytest_cache`,
+`.mypy_cache`, `.ruff_cache`, `.tox` or `.nox` never keep the worktree and are removed with everything in them; no other name is treated this way. The question and the result name the worktree, the branch and what
 is removed. `mission export` does not save the setup command.
 
 ## Status, stop and delete

@@ -6,11 +6,13 @@ import argparse
 import json
 import os
 import signal
+import time
 from pathlib import Path
 
 import pytest
 
 from llm_tools import bridge_commands as commands
+from llm_tools import bridge_isolation
 from llm_tools import bridge_remote as remote
 from llm_tools import bridge_setup
 from llm_tools.bridge import _build_parser
@@ -286,3 +288,87 @@ def test_s3_stop_does_not_wait_for_a_detached_child(world, capsys) -> None:
 @pytest.mark.parametrize("command", ["curl 'http://x/?a=1&b=2'", 'sh -c "a && b; c > d"', "find . -exec rm {} \\;", "env FOO=1 npm ci"])
 def test_s4_quoted_and_escaped_operators_are_plain_arguments(command) -> None:
     assert bridge_setup.config_from(argparse.Namespace(setup=command, setup_timeout=None, isolate="worktree"))
+
+
+def test_t1_a_later_file_in_a_folder_setup_made_keeps_the_worktree(world, capsys) -> None:
+    mission_id, worktree = _merged_mission(world, capsys, "sh -c 'mkdir -p output node_modules; echo s > output/seed; touch node_modules/x prepared'",
+                                           "output/\nnode_modules/\nprepared\n")
+    (worktree / "output" / "result").write_text("mine", encoding="utf-8")
+    (worktree / "node_modules" / "later").write_text("x", encoding="utf-8")
+    code, _out, err = _run(capsys, "mission", "delete", mission_id, "--yes")
+    assert code == 4 and "output/result (added or changed since --setup)" in err and "node_modules" not in err, err
+    (worktree / "output" / "result").unlink()
+    code, out, err = _run(capsys, "mission", "delete", mission_id, "--yes")
+    assert code == 0 and not worktree.exists(), out + err
+    assert "node_modules/ and everything in it" in out and "output/ (unchanged since --setup)" in out and "made there" not in out
+
+
+def test_t1_a_second_setup_run_does_not_hide_a_file_added_between_the_runs(world, capsys) -> None:
+    (world.repo / ".gitignore").write_text("output/\nprepared\nwork-*\n", encoding="utf-8")
+    _git(world.repo, "add", ".gitignore")
+    _git(world.repo, "commit", "-q", "-m", "ignore")
+    fixed = world.tmp / "fixed"
+    mission_id = _create(world, capsys, f"sh -c 'mkdir -p output; touch output/seed; test -e {fixed} && touch prepared'")
+    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["status"] == "PAUSED", timeout=30, message="the mission is held")
+    time.sleep(0.1)
+    (Path(_mission(mission_id)["worktree_path"]) / "output" / "result").write_text("mine", encoding="utf-8")
+    fixed.touch()
+    assert _run(capsys, "resume", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["status"] == "COMPLETED", timeout=60, message="the mission finishes")
+    assert "output/result (added or changed since --setup)" in (bridge_isolation.unmerged_reason(_mission(mission_id)) or "")
+
+
+@pytest.mark.parametrize("setup", [None, "true"])
+def test_t1_ignored_cache_folders_do_not_keep_any_isolated_worktree(world, capsys, setup) -> None:
+    (world.repo / ".gitignore").write_text(".pytest_cache/\n__pycache__/\nother/\n", encoding="utf-8")
+    _git(world.repo, "add", ".gitignore")
+    _git(world.repo, "commit", "-q", "-m", "ignore")
+    extra = ["--setup", setup] if setup else []
+    code, out, err = _run(capsys, "mission", "create", "--prompt", "x", "--isolate", "worktree", *extra, "--json")
+    assert code == 0, err
+    mission_id = json.loads(out)["mission"]["id"]
+    worktree = Path(_mission(mission_id)["worktree_path"])
+    for name in (".pytest_cache", "pkg/__pycache__", "other"):
+        (worktree / name).mkdir(parents=True)
+        (worktree / name / "f").write_text("x", encoding="utf-8")
+    code, _out, err = _run(capsys, "mission", "delete", mission_id, "--yes")
+    assert code == 4 and "other/" in err and "pytest_cache" not in err and "__pycache__" not in err, err
+    (worktree / "other" / "f").unlink()
+    assert _run(capsys, "mission", "delete", mission_id, "--yes")[0] == 0 and not worktree.exists()
+
+
+def test_t2_t3_odd_ignored_names_are_kept_escaped_and_never_lose_the_path(world, capsys) -> None:
+    mission_id, worktree = _merged_mission(world, capsys, "sh -c 'printf a > \"$(printf \"x\\377.ign\")\"; touch prepared'", "*.ign\nprepared\n")
+    assert _mission(mission_id)["status"] == "COMPLETED"
+    assert _run(capsys, "status", "--mission", mission_id, "--json")[0] == 0
+    (worktree / "e\x1b[31m\nz.ign").write_text("mine", encoding="utf-8")
+    code, _out, err = _run(capsys, "mission", "delete", mission_id, "--yes")
+    assert code == 4 and "e\\x1b[31m\\nz.ign" in err and "\x1b[31m" not in err, err
+    code, out, err = _run(capsys, "mission", "delete", mission_id, "--force", "--yes")
+    assert code == 0 and str(worktree) in out and worktree.exists(), out + err
+
+
+def test_t2_a_failure_while_releasing_reports_the_path(world, capsys, monkeypatch) -> None:
+    mission_id, worktree = _merged_mission(world, capsys, "sh -c 'touch prepared'", "prepared\n")
+
+    def broken(_worktree):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(bridge_isolation, "ignored", broken)
+    code, out, err = _run(capsys, "mission", "delete", mission_id, "--force", "--yes")
+    assert code == 0 and str(worktree) in out and "unreadable" in out and "Traceback" not in err, out + err
+
+
+def test_t4_a_file_that_was_there_before_a_successful_run_is_not_setups(world, capsys) -> None:
+    (world.repo / ".gitignore").write_text(".env\n", encoding="utf-8")
+    _git(world.repo, "add", ".gitignore")
+    _git(world.repo, "commit", "-q", "-m", "ignore")
+    mission_id = _create(world, capsys, "false")
+    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["status"] == "PAUSED", timeout=30, message="the mission is held")
+    (Path(_mission(mission_id)["worktree_path"]) / ".env").write_text("mine", encoding="utf-8")
+    assert _run(capsys, "mission", "set", "--mission", mission_id, "--setup", "touch .env.other")[0] == 0
+    assert _run(capsys, "resume", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["config"].get("setup_done"), timeout=30, message="the second run succeeds")
+    assert ".env" not in _mission(mission_id)["config"].get("setup_paths", {})

@@ -27,6 +27,8 @@ ISOLATION_NONE = "none"
 ISOLATION_WORKTREE = "worktree"
 ISOLATION_CHOICES = (ISOLATION_NONE, ISOLATION_WORKTREE)
 BRANCH_PREFIX = "bridge/"
+# Dependency and cache folders: when git ignores one, it never keeps a worktree, whoever wrote into it. Nothing else belongs here.
+DISPOSABLE_FOLDERS = frozenset({"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox"})
 _GIT_TIMEOUT_SECONDS = 30
 
 
@@ -37,14 +39,17 @@ class IsolationError(ValueError):
 def _git(directory: str | Path, *args: str, pass_fds: tuple[int, ...] = ()) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(["git", "-C", str(directory), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True, timeout=_GIT_TIMEOUT_SECONDS, check=False, pass_fds=pass_fds)
+                              encoding="utf-8", errors="surrogateescape", timeout=_GIT_TIMEOUT_SECONDS, check=False, pass_fds=pass_fds)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise IsolationError(f"git could not run in {directory}: {exc}") from exc
 
 
 def ignored(worktree: str | Path) -> dict[str, list[int] | None]:
-    """The git-ignored paths, whole folders as one entry: ``None`` for a folder, ``[size, mtime_ns]`` for a file."""
-    status = _git(worktree, "status", "--porcelain", "--ignored", "-z")
+    """The git-ignored paths: ``None`` for a folder an ignore rule matches, ``[size, mtime_ns]`` for a file.
+
+    ``matching`` names ``pkg/__pycache__/`` itself; the default mode would collapse it to ``pkg/``.
+    """
+    status = _git(worktree, "status", "--porcelain", "--ignored=matching", "--untracked-files=normal", "-z")
     if status.returncode != 0:
         raise IsolationError(f"git status failed in the worktree: {status.stderr.strip()}")
     found: dict[str, list[int] | None] = {}
@@ -54,6 +59,36 @@ def ignored(worktree: str | Path) -> dict[str, list[int] | None]:
             stat = None if entry.endswith("/") else path.lstat()
             found[entry[3:]] = None if stat is None else [stat.st_size, stat.st_mtime_ns]
     return found
+
+
+def shown(text: str) -> str:
+    """A file name or git message fit to print: control characters and undecodable bytes are escaped."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
+
+
+def stored(path: str) -> str:
+    """A path as a string that any JSON writer and the database accept; ``_loaded`` gives the path back."""
+    return os.fsencode(path).decode("latin-1")
+
+
+def _loaded(key: str) -> str:
+    return os.fsdecode(key.encode("latin-1"))
+
+
+def _disposable(entry: str) -> bool:
+    """Whether the ignored path (a folder ends in ``/``) is or lies in a dependency or cache folder."""
+    return not DISPOSABLE_FOLDERS.isdisjoint(entry.split("/")[:-1])
+
+
+def _newer(folder: Path, ended: float) -> str | None:
+    """A file in a folder that ``--setup`` made whose inode changed after that run; ctime, because copies keep an old mtime."""
+    for root, folders, files in os.walk(folder):
+        links = [name for name in folders if os.path.islink(os.path.join(root, name))]
+        folders[:] = [name for name in folders if name not in DISPOSABLE_FOLDERS]
+        for name in (*files, *links):
+            if os.lstat(os.path.join(root, name)).st_ctime > ended:
+                return os.path.relpath(os.path.join(root, name), folder)
+    return None
 
 
 def mission_slug(name: str) -> str:
@@ -243,12 +278,22 @@ def unmerged_reason(mission: dict[str, Any]) -> str | None:
                 return f"git status failed in the worktree: {state.stderr.strip()}"
             if state.stdout.strip():
                 return "the worktree has uncommitted changes"
-            made = (mission.get("config") or {}).get("setup_paths") or {}
-            names = [name + (" (changed since --setup)" if name in made else "")
-                     for name, signature in ignored(path).items() if name not in made or made[name] != signature]
+            made = {_loaded(key): value for key, value in ((mission.get("config") or {}).get("setup_paths") or {}).items()}
+            names = []
+            for name, signature in ignored(path).items():
+                if _disposable(name):
+                    continue
+                if signature is not None:
+                    if made.get(name) != signature:
+                        names.append(name + (" (changed since --setup)" if name in made else ""))
+                elif name not in made:
+                    if _newer(path / name, 0):  # an empty folder holds nothing to lose
+                        names.append(name)
+                elif late := _newer(path / name, made[name]):  # a folder is recorded with the end of the run that made it
+                    names.append(f"{name}{late} (added or changed since --setup)")
             if names:
-                shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
-                return f"the worktree holds git-ignored files that deleting it would lose ({shown})"
+                listed = shown(", ".join(names[:5])) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+                return f"the worktree holds git-ignored files that deleting it would lose ({listed})"
         into = f"refs/heads/{target}" if target else "HEAD"
         if target and _git(origin, "rev-parse", "--verify", "--quiet", into).returncode != 0:
             return f"branch {target}, which the mission was created from, no longer exists, so merging cannot be checked"
@@ -260,8 +305,8 @@ def unmerged_reason(mission: dict[str, Any]) -> str | None:
             return None  # the branch is already gone; nothing is left to lose
         if _git(origin, "merge-base", "--is-ancestor", f"refs/heads/{branch}", into).returncode != 0:
             return f"branch {branch} has commits that are not merged into {target or 'the checked-out commit'}"
-    except IsolationError as exc:
-        return str(exc)
+    except (IsolationError, OSError, ValueError) as exc:
+        return shown(str(exc))
     return None
 
 
@@ -275,10 +320,12 @@ def removal_preview(mission: dict[str, Any]) -> str:
 
 
 def _with_setup_files(mission: dict[str, Any]) -> str:
-    """The ignored paths that go with the worktree; only ``--setup`` can have made them."""
+    """The ignored paths that go with a removable worktree."""
     path = Path(str(mission.get("worktree_path") or ""))
-    names = list(ignored(path)) if path.is_dir() else []
-    return f", with what --setup made there: {', '.join(names)}" if names else ""
+    made = (mission.get("config") or {}).get("setup_paths") or {}
+    names = [shown(name) + (" and everything in it" if _disposable(name) else " (unchanged since --setup)")
+             for name in (ignored(path) if path.is_dir() else []) if _disposable(name) or stored(name) in made]
+    return f", also removing the git-ignored {', '.join(names)}" if names else ""
 
 
 def release(mission: dict[str, Any]) -> dict[str, Any]:
@@ -303,8 +350,8 @@ def release(mission: dict[str, Any]) -> dict[str, Any]:
                 return result
         _git(origin, "worktree", "prune")
         _git(origin, "branch", "-D", branch)  # unmerged_reason showed the branch holds nothing the origin branch lacks
-    except IsolationError as exc:
-        result["reason"] = str(exc)
+    except (IsolationError, OSError, ValueError) as exc:
+        result["reason"] = shown(str(exc))
         return result
     result["removed"] = True
     return result
