@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -7,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -92,11 +94,23 @@ class ReachedLimit:
     notice: Any  # bridge_limit_notice.UsageLimitNotice
     usage: str  # "confirmed", "contradicted" or "unknown"
     blocked_until: int  # 0 when there is no block
-    backoff: int  # 0 when the usage data gave the end of the block
+    backoff: int = 0  # 0 when the usage data gave the end of the block
+    left: float | None = None  # percent left of the fullest window, when usage contradicts the notice
+    model: str = ""  # the one model at its limit, when the run is not pinned to it: the provider itself is not at its limit
 
     @property
-    def confirmed(self) -> bool:
-        return self.usage == "confirmed"
+    def is_failure(self) -> bool:
+        """Whether the run counts as failed: the provider can still be used, so nothing explains why it ended."""
+        return self.usage == "contradicted" or bool(self.model)
+
+    @property
+    def why(self) -> str:
+        """The notice, quoted, and what the usage says about it."""
+        text = " ".join(self.notice.notice.split())
+        quote = f'{self.notice.provider} printed "{text[:99] + "…" if len(text) > 100 else text}"'
+        if self.usage == "contradicted":
+            return f"{quote}, but its usage shows capacity left"
+        return quote if self.model else f"{quote}, and its usage cannot be read"
 
 
 @dataclass
@@ -825,7 +839,7 @@ def _sleep_interruptibly(cfg: SchedulerConfig, target: int) -> bool:
         time.sleep(min(float(remaining), 1.0))
 
 
-def _route_or_provider_decision(cfg: SchedulerConfig) -> tuple[dict[str, Any], dict[str, Any]]:
+def _route_or_provider_decision(cfg: SchedulerConfig, env: dict[str, str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """Snapshot + decision for ``cfg``, honouring an inherited route id.
 
     When ``cfg.route_id`` is set, the scheduler uses the route-level
@@ -848,6 +862,7 @@ def _route_or_provider_decision(cfg: SchedulerConfig) -> tuple[dict[str, Any], d
                 cfg.scope,
                 cfg.min_remaining,
                 cfg.poll_interval,
+                env,
                 model=cfg.model or None,
                 allow_fallback=cfg.allow_fallback,
             )
@@ -857,6 +872,7 @@ def _route_or_provider_decision(cfg: SchedulerConfig) -> tuple[dict[str, Any], d
         cfg.scope,
         cfg.min_remaining,
         cfg.poll_interval,
+        env,
         model=cfg.model or None,
         allow_fallback=cfg.allow_fallback,
     )
@@ -1969,20 +1985,41 @@ def submit_once(cfg: SchedulerConfig, logs: common.RunLogs, attempt: int, argv: 
 NEAR_LIMIT_PERCENT = 5.0
 
 
+# The most time that the usage may take to answer; then it is unknown.
+USAGE_CHECK_SECONDS = 10.0
+
+
+def _usage_after_notice(cfg: SchedulerConfig) -> dict[str, Any]:
+    """The usability decision from usage that is read now: one attempt, at most ``USAGE_CHECK_SECONDS``, and no older sample."""
+    env = {**os.environ, "LLM_USAGE_LIVE_FETCH_RETRIES": "0", "LLM_USAGE_SAMPLES_SINCE": str(time.time())}
+    answer: list[dict[str, Any]] = []
+
+    def read() -> None:
+        try:
+            answer.append(_route_or_provider_decision(cfg, env)[1])
+        except Exception:  # noqa: BLE001 - a failed usage read must not hide the limit
+            pass
+
+    reader = threading.Thread(target=read, name="usage-limit-check", daemon=True)
+    reader.start()
+    reader.join(USAGE_CHECK_SECONDS)
+    return answer[0] if answer else {}
+
+
 def judge_usage_limit(cfg: SchedulerConfig, notice: Any) -> ReachedLimit:
     """Compare a usage-limit notice with the provider's usage, read again now.
 
     The text alone is no proof: the agent may have printed it. Usage at its limit confirms it and gives the
     real reset. Usage with clear capacity left contradicts it: no block. When usage cannot be read, the block
-    is the normal back-off, doubled on each repeat and never longer than an hour.
+    is the normal back-off, doubled on each repeat and never longer than an hour. A notice about one model
+    that the run is not pinned to says nothing about the provider: no block either.
     """
     from . import routes
 
     now = common.now_epoch()
-    try:
-        decision = _route_or_provider_decision(cfg)[1]
-    except Exception:  # noqa: BLE001 - a failed usage read must not hide the limit
-        decision = {}
+    if notice.model and notice.model.casefold() != cfg.model.rsplit("/", 1)[-1].casefold():
+        return ReachedLimit(notice, "unknown", 0, model=notice.model)
+    decision = _usage_after_notice(dataclasses.replace(cfg, allow_fallback=False) if notice.model else cfg)
     near = max(NEAR_LIMIT_PERCENT, common.num(cfg.min_remaining) or 0.0)
     left: list[float] = []
     resets: list[int] = []
@@ -1995,12 +2032,12 @@ def judge_usage_limit(cfg: SchedulerConfig, notice: Any) -> ReachedLimit:
             if remaining <= near and isinstance(reset, int):
                 resets.append(reset)
     if resets:
-        return ReachedLimit(notice, "confirmed", max(resets), 0)
-    stated = notice.reset_epoch
-    backoff = routes.next_backoff_seconds(cfg.route_id or cfg.provider)
+        return ReachedLimit(notice, "confirmed", max(resets))
     if left and min(left) > near:
-        return ReachedLimit(notice, "contradicted", 0, backoff)
-    return ReachedLimit(notice, "unknown", now + backoff if stated is None else min(stated, now + backoff), backoff)
+        return ReachedLimit(notice, "contradicted", 0, left=min(left))
+    backoff = routes.next_backoff_seconds(cfg.route_id or cfg.provider)
+    stated = notice.reset_epoch  # one that has passed, or is a moment away, did not help
+    return ReachedLimit(notice, "unknown", now + backoff if stated is None or stated <= now else min(max(stated, now + 60), now + backoff), backoff)
 
 
 def record_limit_block(key: str, limit: ReachedLimit) -> None:

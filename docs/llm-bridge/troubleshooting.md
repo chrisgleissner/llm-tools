@@ -92,15 +92,21 @@ exit`) also holds the task BLOCKED. Run `llm-bridge start` again and choose
 What you see: the provider's own terminal in the station shows its usage limit
 notice (`Claude usage limit reached`, `You've hit your usage limit`), and the
 Activity view shows `usage limit reached, resets in ...` or `reset time
-unknown`.
+unknown`. Or `Needs you` says `claude shows a limit notice ("..."), but 80% is
+left; check the session`.
 
 Why: in native mode the provider talks to you directly. Bridge reads the
-station screen, recognises the notice, records when the provider is usable
-again and moves to the next provider in the rotation at a safe point. A notice
-without a reset time is retried after a short backoff.
+station screen and compares the notice with the provider's usage. When the
+usage confirms the limit or cannot be read, Bridge ends the waiting session and
+moves to the next provider in the rotation. When usage shows capacity left, the
+notice may be something the agent printed, so Bridge leaves the session alone.
 
-What to do: nothing, unless every provider is limited (see [Waiting for
-capacity](#waiting-for-capacity)). To switch at once, run
+What to do: for the `Needs you` line, run `llm-bridge attach` and look at the
+session; type a prompt to continue it, or `llm-bridge finish` to end it.
+Otherwise nothing, unless every provider is limited (see [Waiting for
+capacity](#waiting-for-capacity)). A mission that is held with `usage-limit`
+made no progress for 24 hours while usage could not be read: check the sign-in
+with `llm-bridge doctor`, then run `llm-bridge start`. To switch at once, run
 `llm-bridge steer --kind handoff --to codex`. `llm-bridge usage` shows the
 capacity Bridge currently believes each provider has.
 

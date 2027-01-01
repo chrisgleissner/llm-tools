@@ -801,6 +801,18 @@ def awaits_review(task: dict[str, Any], snapshot: dict[str, Any]) -> bool:
     return str(task.get("status") or "").upper() == "VERIFYING" and task_number(task) not in (snapshot.get("verifying") or ())
 
 
+def limit_notice_text(snapshot: dict[str, Any]) -> str:
+    """What the operator reads about a usage-limit notice that does not explain itself (``limit_notice``), or an empty string."""
+    found = snapshot.get("limit_notice")
+    if not isinstance(found, dict):
+        return ""
+    shown = f"{found.get('provider')} {'shows' if found.get('running') else 'ended with'} a limit notice (\"{_clip(printable(found.get('notice') or ''), 100)}\")"
+    if found.get("model"):
+        return f"{shown} for {found['model']}"
+    left = found.get("left_percent")
+    return f"{shown}, but {f'{left:.0f}% is' if isinstance(left, (int, float)) else 'usage shows capacity'} left"
+
+
 def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     """What the operator has to do next, from a status snapshot, or ``None``.
 
@@ -829,13 +841,14 @@ def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     if mission.get("status") == "FAILED":
         reason = (snapshot.get("lifecycle") or {}).get("failure_reason")
         command = f"llm-bridge events --mission {mid}"
-        return {"kind": "failed", "tasks": [], "command": command, "message": f"mission failed{' · ' + _clip(reason, 120) if reason else ''} · inspect with: {command}"}
+        return {"kind": "failed", "tasks": [], "command": command, "message": f"mission failed{' · ' + _clip(reason, 220) if reason else ''} · inspect with: {command}"}
     current = snapshot.get("current_task")
     if isinstance(current, dict) and current.get("status") in {"FAILED", "BLOCKED"}:
         number = task_number(current)
         if current["status"] == "FAILED":
             command = f"llm-bridge task retry --mission {mid} --task {number}"
-            message = f"task {number} failed · {command} (inspect first: llm-bridge events --mission {mid})"
+            limit_notice = limit_notice_text(snapshot)
+            message = f"task {number} failed{': ' + limit_notice if limit_notice else ''} · {command} (inspect first: llm-bridge events --mission {mid})"
             kind = "failed"
         else:
             command = f"llm-bridge task retry --mission {mid} --task {number}"
@@ -848,6 +861,8 @@ def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
             if declined:
                 command = f"llm-bridge start --mission {mid}"
                 message = declined_message(declined)
+            elif limit_notice := limit_notice_text(snapshot):
+                message = f"task {number} is blocked: {limit_notice} · {command} (inspect first: llm-bridge events --mission {mid})"
             elif isinstance(snapshot.get("awaiting_answer"), dict) and snapshot["awaiting_answer"].get("question"):
                 return question_attention(str(snapshot["awaiting_answer"]["question"]), mid, number)
         return {"kind": kind, "tasks": [int(number)] if isinstance(number, int) else [], "command": command, "message": message}
@@ -861,6 +876,9 @@ def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     if isinstance(snapshot.get("waiting"), dict):
         command = f"llm-bridge rotation --mission {mid} --set LIST"
         return {"kind": "capacity", "tasks": [], "command": command, "message": ("" if snapshot["waiting"].get("failed") else "waiting for provider capacity · ") + format_waiting(snapshot["waiting"], mid)}
+    if limit_notice := limit_notice_text(snapshot):
+        command = f"llm-bridge attach --mission {mid}"
+        return {"kind": "provider", "tasks": [], "command": command, "message": f"{limit_notice}; check the session: {command}"}
     provider_wait = snapshot.get("provider_wait")
     if isinstance(provider_wait, dict):
         provider = _clip(provider_wait.get("provider") or "Provider", 40)
@@ -944,7 +962,7 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
         controller_text = "finished"
     elif state == "FAILED":
         reason = lifecycle.get("failure_reason")
-        controller_text = f"failed — {_clip(reason, 160)}" if reason else f"failed — reason not recorded; inspect with: llm-bridge events --mission {mid}"
+        controller_text = f"failed — {_clip(reason, 220)}" if reason else f"failed — reason not recorded; inspect with: llm-bridge events --mission {mid}"
     elif no_controller({"status": mission.get("status"), "controller_running": lifecycle.get("controller_running")}):
         controller_text = f"not running (stopped unexpectedly) — run: llm-bridge start --mission {mid}"
     shown_state = f"{mission.get('status')} ({mode})"
@@ -970,7 +988,8 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     for block in snapshot.get("provider_blocks") or []:
         why = {"rate-limited": "usage limit"}.get(str(block.get("reason")), str(block.get("reason")))
         left = duration(float(block.get("until_epoch") or 0) - (time.time() if now is None else now))
-        lines.append(f"Blocked     {block.get('name')} for {left} · {why} · end it now with: llm-bridge rotation --mission {mid} --unblock {block.get('name')}")
+        said = f": \"{_clip(printable(block['notice']), 100)}\"" if block.get("notice") else ""
+        lines.append(f"Blocked     {block.get('name')} · {why}{said} · next try in {left} · try now with: llm-bridge rotation --mission {mid} --unblock {block.get('name')}")
     policy = mission.get("execution_policy")
     if not isinstance(policy, dict):
         from .bridge_policy import effective_settings

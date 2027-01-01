@@ -725,6 +725,10 @@ def _h_provider_usage_unknown(ctx: _EventContext) -> str:
 @_humanizer(EventKind.PROVIDER_USAGE_LIMIT)
 def _h_provider_usage_limit(ctx: _EventContext) -> str:
     station = _text(ctx.data.get("route") or ctx.data.get("provider") or "Provider", 40)
+    if ctx.data.get("usage") == "gone":
+        return f"{station} no longer shows its usage limit notice"
+    if ctx.data.get("model"):
+        return f"{station} usage limit reached for {_text(ctx.data['model'], 60)} only"
     if ctx.data.get("usage") == "contradicted":
         return f"{station} printed a usage limit notice, but its usage shows capacity left"
     if ctx.data.get("reset_known"):

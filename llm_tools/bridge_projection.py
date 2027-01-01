@@ -100,6 +100,7 @@ class Snapshot(TypedDict, total=False):
     budget: dict[str, Any] | None
     awaiting_answer: dict[str, Any] | None
     provider_wait: dict[str, Any]
+    limit_notice: dict[str, Any]
     verifying: list[int]
     needs_you: Any
     usage: dict[str, Any]

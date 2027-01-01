@@ -199,7 +199,7 @@ is refused (`--headless and --native cannot be combined`).
   rotation of a saved mission. `--routes` and `--providers` still work.
 - `llm-bridge rotation --unblock NAME` ends the block that a usage limit or a
   failure put on a provider or route. `status` shows each block in a `Blocked`
-  row with the reason, the time left and this command.
+  row with the reason, the provider's notice, the time of the next try and this command.
 
 `mission create` and `start --providers/--routes` check every rotation entry
 with the check `rotation --set` uses.
@@ -248,6 +248,11 @@ listed under [Local state and config](#local-state-and-config).
   current folder or a parent of it. For a mission created with
   `--isolate worktree`, the folder it was created from counts as well. A live
   mission wins over stopped or failed ones.
+- Missions that were never started do not get in the way of the one that is
+  active. Commands that only read (`status`, `wait`, `task list`, `task show`,
+  `task output`, `task diff`) use the only running or paused mission; `rotation`,
+  `stop` and `cancel` use the only running one. One line on standard error names
+  the other missions. `start` uses the only mission that can be started.
 - With no match, or several, the error lists candidates.
 - CLI commands print human-readable text. Add `--json` (short `-j`) for the
   stable machine-readable form.
@@ -1282,37 +1287,44 @@ and waits for input. Examples: `Usage limit reached · limit resets 11:40pm` or
 `You've hit your usage limit ... try again in 2 hours 13 minutes`.
 
 While a native provider runs, the controller reads its pane every couple of
-seconds. A line that begins with the provider's limit phrase on two consecutive
-reads triggers these steps. A sentence that only mentions a usage limit does not
-count.
+seconds. A notice matters only when the provider waits at its input prompt, shows
+no sign of work such as `esc to interrupt`, and printed nothing after the notice.
+Only a reset time or the provider's own advice may follow the limit phrase; table
+rows, quotes, list items and sentences that mention a limit do not count.
 
-1. Bridge records a `provider-usage-limit` event.
-2. It stops the provider.
-3. It reads the provider's usage again, because the text alone is no proof, and
-   decides about a block:
-   - A window with 5% or less left confirms the limit. The provider is blocked
-     until that window resets.
-   - Clear capacity left contradicts it. There is no block, and the run counts as
-     a failure.
-   - When the usage cannot be read, the provider is blocked for
-     `LLM_TOOLS_LOCAL_BLOCK_BACKOFF` seconds (300 by default), or until the time
-     the notice states if that is earlier. Each repeat doubles the block, up to an
-     hour, and the run counts as a failure.
-4. It continues the task with the next ready provider in the rotation.
+The text alone is no proof, so Bridge then reads the provider's usage again. The
+read has 10 seconds. An answer that does not come in time, or a sample from before
+the notice, counts as unknown.
 
-A time of day in a notice that passed up to 10 minutes ago means now; an earlier
-one means the next day. Runs that count as a failure use up the limit for
-consecutive failures, so a provider that always exits this way does not run
-forever.
+| Usage | Native session | Afterwards |
+| --- | --- | --- |
+| A window with 5% or less left: the limit is confirmed | Bridge ends it at once | The provider is blocked until that window resets. |
+| Unknown | Bridge ends it when the screen has not changed for 60 seconds | The provider is blocked for 5, 10, 20, 40 and then 60 minutes, or until the time the notice states if that is earlier. |
+| Capacity left: the notice is contradicted | Bridge never ends it. `Needs you` quotes the notice, for example `claude shows a limit notice ("..."), but 80% is left; check the session` | Bridge reads the usage again every 10 minutes while the notice stays, because usage can lag. |
 
-With no other ready provider the mission waits, and `status` shows `Waiting for
-capacity` with the reset time.
+When Bridge ends a session it continues the task with the next ready provider in
+the rotation. With no other ready provider the mission waits. `status` shows the
+notice and the next try in its `Blocked` row.
+
+A confirmed or unknown limit does not count as a failure. When every launch ends at
+a limit with unknown usage for 24 hours, the mission is held with the reason
+`usage-limit`. Any launch that gets further starts the 24 hours again. Run
+`llm-bridge start` to continue a held mission.
 
 A provider that prints the notice and then exits with a failure (as a headless
-`claude --print` run does) gets the same treatment in every mode, without a
-retry first. Here the notice must be among the last six lines of the output. In both
-cases only a reset time or the provider's own advice may follow the limit phrase,
-and table rows, quotes and list items do not count.
+`claude --print` run does) is handled by the same table in every mode, without a
+retry first. The notice must be among the last six lines of the output. If usage
+contradicts it, the run counts as a failure without a block, and the final message
+quotes the notice.
+
+A Codex notice can be about one model (`You've hit your usage limit for
+GPT-5.3-Codex-Spark`). It blocks the provider only when the mission is pinned to
+that model. Otherwise the run ends as a failure, with the notice quoted, and the
+next provider runs first.
+
+A time of day in a notice that passed up to 10 minutes ago means now; an earlier
+one means the next day. `LLM_TOOLS_LOCAL_BLOCK_BACKOFF` changes the first wait (300
+seconds by default).
 
 ### A provider that exits with a failure
 

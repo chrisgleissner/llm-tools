@@ -375,8 +375,11 @@ def _needs_you_rows(data: dict[str, object]) -> list[str]:
         else:
             noun = "question" if question_count == 1 else "questions"
             rows.append(f"{provider} has {int(question_count)} queued {noun} — take control of the terminal and press Shift+Left to answer: {attach}")
-    from .bridge_format import declined_message, declined_provider
+    from .bridge_format import declined_message, declined_provider, limit_notice_text
 
+    limit_notice = limit_notice_text(data)
+    if limit_notice:
+        rows.append(f"{_text(limit_notice, 200)}{_SEP}check the session")
     stuck = []
     for task in tasks:
         if str(task.get("status", "")).upper() not in {"BLOCKED", "FAILED"}:

@@ -40,6 +40,28 @@ def test_notice_wording_and_reset_time(provider: str, fixture: str, reset_epoch:
     assert found.provider == provider and found.reset_epoch == reset_epoch and found.reset_text
 
 
+# Every notice that was recognized before the end of the phrase was checked, with the model it is about.
+RECOGNIZED = [
+    *((path.name.split("_")[0], path.read_text(encoding="utf-8"), "") for path in sorted(FIXTURES.glob("*.txt")) if "editing_code" not in path.name),
+    ("codex", "■ You've hit your usage limit for GPT-5.3-Codex-Spark. Switch to another model now, or try again in 3 days.\n", "GPT-5.3-Codex-Spark"),
+    ("codex", "■ You've hit your usage limit for GPT-5.3-Codex-Spark. Switch to another model now,\nor try again in 3 days.\n", "GPT-5.3-Codex-Spark"),
+    ("codex", "■ You've hit your usage limit for GPT-5.3-Codex-Spark.\n", "GPT-5.3-Codex-Spark"),
+]
+
+
+@pytest.mark.parametrize(("provider", "text", "model"), RECOGNIZED)
+def test_no_known_notice_is_lost(provider: str, text: str, model: str) -> None:
+    on_screen = detect_usage_limit(provider, text, now=NOW, tz=BERLIN)
+    at_exit = detect_limit_at_exit(provider, text.split("╭")[0], now=NOW, tz=BERLIN)
+    assert on_screen is not None and at_exit is not None
+    assert on_screen.model == at_exit.model == model and "╭" not in on_screen.notice
+
+
+@pytest.mark.parametrize("text", ["You've hit your usage limit for user 42", "You've hit your usage limit for GPT-5.3. I fixed the handler"])
+def test_a_sentence_about_the_work_is_no_limit_of_a_model(text: str) -> None:
+    assert detect_usage_limit("codex", text, now=NOW, tz=BERLIN) is None
+
+
 def test_a_notice_without_a_reset_time_is_recognized_with_an_unknown_reset() -> None:
     found = detect_usage_limit("claude", screen("claude_limit_without_reset.txt"), now=NOW, tz=BERLIN)
     assert found is not None and found.reset_epoch is None and found.reset_text is None

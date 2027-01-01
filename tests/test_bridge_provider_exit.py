@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from llm_tools import common, ralph_robin, routes
+from llm_tools import common, ralph_robin, routes, scheduler
 from llm_tools.bridge import main, status_snapshot
 from llm_tools.bridge_event_text import _humanize_event
 from llm_tools.bridge_runtime import BridgeMissionHooks
@@ -214,7 +215,7 @@ def test_a_notice_with_unknown_usage_blocks_for_the_back_off_and_longer_only_whe
         assert block is not None
         spans.append(round((block["blocked_until"] - time.time()) / 100) * 100)
         routes.record_local_block("claude", reason="rate-limited", blocked_until=int(time.time()), backoff_seconds=block["backoff_seconds"])
-    assert [e["data"]["failure"]["class"] for e in _events(world, mission_id, "provider-result-diagnosed")] == ["provider-error", "success"]
+    assert [e["data"]["failure"]["class"] for e in _events(world, mission_id, "provider-result-diagnosed")] == ["capacity", "success"]
     assert spans == [1000, 2000, 3600, 3600]
     world.usage()
     world.provider("claude", "echo done")
@@ -222,15 +223,171 @@ def test_a_notice_with_unknown_usage_blocks_for_the_back_off_and_longer_only_whe
     assert routes.next_backoff_seconds("claude") == 1000  # a success ends the series
 
 
-@pytest.mark.parametrize("usage", [READY, UNREADABLE])
-def test_exits_that_usage_does_not_confirm_as_a_limit_end_the_run(world, usage: dict[str, Any]) -> None:
+SPARK = "■ You've hit your usage limit for GPT-5.3-Codex-Spark. Switch to another model now, or try again in 3 days."
+
+
+@pytest.mark.parametrize(("name", "notice", "said"), [
+    ("claude", "Session limit reached", 'claude printed "Session limit reached", but its usage shows capacity left; stopped after 6 failures in a row'),
+    ("codex", SPARK, f'codex printed "{SPARK[2:101]}…"; stopped after 6 failures in a row'),
+])
+def test_exits_with_a_notice_that_does_not_explain_them_end_the_run_and_are_quoted(world, capsys, name: str, notice: str, said: str) -> None:
     world.patch.setenv("LLM_TOOLS_FAILURE_BACKOFF_BASE", "0")
-    world.patch.setenv("LLM_TOOLS_LOCAL_BLOCK_BACKOFF", "5")
-    world.patch.setattr(ralph_robin, "suspend_until_available", lambda *_a, **_k: routes.clear_local_block("claude") or True)
-    world.patch.setattr(ralph_robin, "suspend_machine_until", lambda *_a, **_k: routes.clear_local_block("claude") or True)
-    world.provider("claude", f'{world.after_launch(claude=usage)}echo "Session limit reached"\nexit 1')
-    assert world.run("claude", None, "--max-unavailable-wait", "1") == 1
+    world.patch.setattr(ralph_robin, "suspend_until_available", lambda *_a, **_k: True)
+    world.provider(name, f"cat <<'EOF'\n{notice}\nEOF\nexit 1")
+    assert world.run(name, None) == 1
     assert len(world.launched()) == ralph_robin.HARD_FAIL_ABORT_STREAK
+    assert f"error: {said}\n" in capsys.readouterr().err
+
+
+def test_a_task_that_is_blocked_after_contradicted_notices_quotes_the_notice(world) -> None:
+    world.patch.setenv("LLM_TOOLS_FAILURE_BACKOFF_BASE", "0")
+    world.provider("claude", 'echo "Session limit reached"\nexit 1')
+    mission_id, hooks = world.mission("claude")
+    hooks.max_provider_failures = 1
+    needed: list[dict[str, Any]] = []
+
+    def look(*_args: Any, **_kwargs: Any) -> bool:
+        if world.store.db.execute("SELECT status FROM tasks WHERE mission_id=?", (mission_id,)).fetchone()[0] in {"BLOCKED", "FAILED"}:
+            needed.append(status_snapshot(mission_id)["needs_you"])
+            world.store.set_mission_status(mission_id, "STOPPING")
+        return True
+
+    world.patch.setattr(ralph_robin, "suspend_until_available", look)
+    world.run("claude", hooks)
+    assert len(world.launched()) == 2
+    assert needed[0]["kind"] == "failed" and 'task 1 failed: claude ended with a limit notice ("Session limit reached"), but 80% is left · llm-bridge task retry' in needed[0]["message"]
+
+
+def _simulated_clock(world) -> Any:
+    """Waits that end at once by moving the clock; returns when each provider was launched, in seconds from the start."""
+    start = int(time.time())
+    world.patch.setenv("LLM_USAGE_NOW_EPOCH", str(start))
+
+    def jump(target: float) -> bool:
+        world.patch.setenv("LLM_USAGE_NOW_EPOCH", str(max(common.now_epoch(), int(target))))
+        return True
+
+    world.patch.setattr(ralph_robin, "suspend_machine_until", lambda _cfg, _logs, target, *_a, **_k: jump(target))
+    world.patch.setattr(ralph_robin, "wait_until_epoch", lambda target, *_a: jump(target))
+    world.patch.setattr(scheduler, "_sleep_interruptibly", lambda _cfg, target: jump(target))
+    return lambda: [int(line) - start for line in (world.tmp_path / "times").read_text().split()]
+
+
+WEEKLY = "Weekly limit reached · resets in 6 days"
+DAY_OF_TRIES = [0, 300, 900, 2100, *range(4500, 86400 + 3600, 3600)]
+
+
+def test_a_limit_with_unreadable_usage_is_tried_for_a_day_and_then_ends_the_run(world, capsys) -> None:
+    tries = _simulated_clock(world)
+    world.provider("claude", f'echo $LLM_USAGE_NOW_EPOCH >> {world.tmp_path / "times"}\n{world.after_launch(claude=UNREADABLE)}echo "{WEEKLY}"\nexit 1')
+    assert world.run("claude", None) == 1
+    assert tries() == DAY_OF_TRIES
+    assert f'error: no launch got further for 24 hours: claude printed "{WEEKLY}", and its usage cannot be read\n' in capsys.readouterr().err
+
+
+def test_a_mission_is_held_after_a_day_at_a_limit_with_unreadable_usage(world, capsys) -> None:
+    tries = _simulated_clock(world)
+    world.provider("claude", f'echo $LLM_USAGE_NOW_EPOCH >> {world.tmp_path / "times"}\n{world.after_launch(claude=UNREADABLE)}echo "{WEEKLY}"\nexit 1')
+    mission_id, hooks = world.mission("claude")
+    shown: list[str] = []
+    jump = ralph_robin.suspend_machine_until
+
+    def show_first_wait(*args: Any, **kwargs: Any) -> bool:
+        if not shown:
+            assert main(["status", "--mission", mission_id]) == 0
+            shown.append(capsys.readouterr().out)
+        return jump(*args, **kwargs)
+
+    world.patch.setattr(ralph_robin, "suspend_machine_until", show_first_wait)
+    hold = hooks.hold_at_limit
+
+    def hold_then_stop(text: str) -> None:
+        hold(text)
+        shown.append(str(status_snapshot(mission_id)["mission"]["status"]))
+        assert main(["status", "--mission", mission_id]) == 0
+        shown.append(capsys.readouterr().out)
+        world.store.set_mission_status(mission_id, "STOPPING")
+
+    world.patch.setattr(hooks, "hold_at_limit", hold_then_stop)
+    world.run("claude", hooks)
+    assert tries() == DAY_OF_TRIES
+    assert any(f'Blocked     claude · usage limit: "{WEEKLY}" · next try in {left} · ' in shown[0] for left in ("4m", "5m"))
+    assert shown[1] == "PAUSED"
+    assert f'Held        usage-limit — no launch got further for 24 hours: claude printed "{WEEKLY}", and its usage cannot be read · ' in shown[2]
+    assert not _events(world, mission_id, "provider-handoff-exhausted")
+
+
+def test_a_launch_that_gets_further_starts_the_day_again(world) -> None:
+    tries = _simulated_clock(world)
+    world.patch.setenv("LLM_TOOLS_FAILURE_BACKOFF_BASE", "0")
+    times = world.tmp_path / "times"
+    world.provider("claude", f'echo $LLM_USAGE_NOW_EPOCH >> {times}\n{world.after_launch(claude=UNREADABLE)}[ $(wc -l < {times}) = 10 ] && exit 127\necho "{WEEKLY}"\nexit 1')
+    assert world.run("claude", None) == 1
+    assert tries()[-1] - tries()[10] >= 86400
+
+
+def test_the_usage_check_has_a_time_limit(world) -> None:
+    from llm_tools.bridge_limit_notice import UsageLimitNotice
+
+    answer = threading.Event()
+    world.patch.setattr(scheduler, "USAGE_CHECK_SECONDS", 0.2)
+    world.patch.setattr(scheduler, "_route_or_provider_decision", lambda *_a: answer.wait(60) and ({}, {}))
+    started = time.monotonic()
+    try:
+        assert scheduler.judge_usage_limit(scheduler.SchedulerConfig(provider="claude"), UsageLimitNotice("claude", "x", None, None)).usage == "unknown"
+        assert time.monotonic() - started < 30
+    finally:
+        answer.set()
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_a_usage_sample_from_before_the_notice_says_nothing_about_it(world, fresh: bool) -> None:
+    from llm_tools.bridge_limit_notice import UsageLimitNotice
+
+    world.patch.delenv("LLM_SCHEDULER_USAGE_JSON")
+    world.patch.delenv("LLM_SCHEDULER_USAGE_JSON_FILE")
+    world.patch.setenv("HOME", str(world.tmp_path))
+    world.patch.setenv("XDG_CACHE_HOME", str(world.tmp_path / "cache"))
+    world.patch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "fake")
+    text = json.dumps({"five_hour": {"utilization": 20, "resets_at": int(time.time()) + 7200}, "seven_day": {"utilization": 20, "resets_at": int(time.time()) + 72000}})
+    cache = common.usage_cache_dir() / "claude-usage-api.json"
+    cache.parent.mkdir(parents=True)
+    cache.write_text(text, encoding="utf-8")  # the sample that the launch was decided with
+    assert common.usage_snapshot_for_provider("claude")["five_hour"]["remaining"] == 80
+    answer = common.ClaudeOAuthUsageFetchResult(text=text) if fresh else common.ClaudeOAuthUsageFetchResult(rate_limited=True)
+    world.patch.setattr(common, "_fetch_claude_oauth_usage_result", lambda *_a: answer)
+    limit = scheduler.judge_usage_limit(scheduler.SchedulerConfig(provider="claude"), UsageLimitNotice("claude", "x", None, None))
+    assert limit.usage == ("contradicted" if fresh else "unknown")
+
+
+def test_a_limit_of_one_model_does_not_block_the_provider(world) -> None:
+    world.provider("codex", f"cat <<'EOF'\n{SPARK}\nEOF\nexit 1")
+    world.provider("claude", "echo done")
+    _no_long_wait(world)
+    mission_id, hooks = world.mission("codex,claude")
+    assert world.run("codex,claude", hooks) == 0
+    assert world.launched() == ["codex", "claude"]
+    assert not routes.is_locally_blocked("codex")
+    limit = _events(world, mission_id, "provider-usage-limit")
+    assert [e["data"]["model"] for e in limit] == ["GPT-5.3-Codex-Spark"] and limit[0]["data"]["notice"] == SPARK[2:]
+    assert [e["data"]["failure"]["class"] for e in _events(world, mission_id, "provider-result-diagnosed")] == ["provider-error", "success"]
+    assert _humanize_event(limit[0])[0] == "codex usage limit reached for GPT-5.3-Codex-Spark only"
+
+
+@pytest.mark.parametrize(("model", "left", "expected"), [
+    ("", 0, ("unknown", False, True)),
+    ("gpt-5.4", 0, ("unknown", False, True)),
+    ("gpt-5.3-codex-spark", 0, ("confirmed", True, False)),
+    ("gpt-5.3-codex-spark", 70, ("contradicted", False, True)),
+])
+def test_a_limit_of_the_pinned_model_is_judged_by_the_usage_of_that_model(world, model: str, left: int, expected: tuple[str, bool, bool]) -> None:
+    from llm_tools.bridge_limit_notice import detect_limit_at_exit
+
+    row = {"key": "codex-spark", "name": "GPT-5.3-Codex-Spark", "five_hour": {"remaining": left, "resets_at": int(time.time()) + 7200}}
+    world.usage(codex={**READY, "rows": [row]})
+    notice = detect_limit_at_exit("codex", SPARK, now=time.time())
+    limit = scheduler.judge_usage_limit(scheduler.SchedulerConfig(provider="codex", model=model, allow_fallback=True), notice)
+    assert (limit.usage, limit.blocked_until > 0, limit.is_failure) == expected
 
 
 @pytest.mark.parametrize("status", [124, 130, 143])
@@ -252,11 +409,11 @@ def test_status_shows_a_block_and_rotation_ends_it(world, capsys) -> None:
     routes.record_local_block("claude", reason="rate-limited", blocked_until=until)
     hooks.on_wait({"provider": "claude", "route": "", "rotation_reason": "all-unusable", "all_rate_limited": True, "decision": {}, "decisions": []}, until)
     assert not hooks.wait_interrupted()
-    assert status_snapshot(mission_id)["provider_blocks"] == [{"name": "claude", "reason": "rate-limited", "until_epoch": until}]
+    assert status_snapshot(mission_id)["provider_blocks"] == [{"name": "claude", "reason": "rate-limited", "until_epoch": until, "notice": ""}]
     assert main(["status", "--mission", mission_id]) == 0
     line = next(row for row in capsys.readouterr().out.splitlines() if row.startswith("Blocked"))
     command = f"llm-bridge rotation --mission {mission_id[:8]} --unblock claude"
-    assert line in (f"Blocked     claude for {left} · usage limit · end it now with: {command}" for left in ("49m", "50m"))
+    assert line in (f"Blocked     claude · usage limit · next try in {left} · try now with: {command}" for left in ("49m", "50m"))
 
     assert main(command.split()[1:]) == 0
     assert "claude is no longer blocked" in capsys.readouterr().out
@@ -273,6 +430,8 @@ def test_status_shows_a_block_and_rotation_ends_it(world, capsys) -> None:
     ({"available": True, "five_hour": {"remaining": 6, "resets_at": 9000}}, 60, ("contradicted", None)),
     ({"available": True, "five_hour": {"remaining": 3}, "week": {"remaining": 60}}, None, ("unknown", 300)),  # no real reset is known
     (UNREADABLE, 60, ("unknown", 60)),
+    (UNREADABLE, 10, ("unknown", 60)),
+    (UNREADABLE, 0, ("unknown", 300)),  # the stated reset has passed
     (UNREADABLE, 9000, ("unknown", 300)),
     (UNREADABLE, None, ("unknown", 300)),
 ])

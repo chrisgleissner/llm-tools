@@ -9,7 +9,7 @@ from collections import OrderedDict
 from datetime import datetime
 from typing import Any, cast
 
-from . import bridge_rotation
+from . import local_blocks
 from .bridge_format import countdown, needs_attention, plain_capacity_reason, retry_text
 from .bridge_store import BridgeStore
 from .bridge_events import recent_hidden_kinds
@@ -31,6 +31,21 @@ def _latest_event(store: BridgeStore, mission_id: str, kind: str) -> dict[str, A
         (mission_id, kind),
     ).fetchone()
     return _decode_event(row) if row else None
+
+
+def _limit_notice(store: BridgeStore, mission_id: str, snapshot: Snapshot) -> dict[str, Any] | None:
+    """The usage-limit notice the operator has to look at: one that a running session shows although usage contradicts it,
+    or one that explains why the last run of the blocked current task counts as failed."""
+    task = snapshot.get("current_task")
+    event = _latest_event(store, mission_id, "provider-usage-limit") if isinstance(task, dict) else None
+    data = event["data"] if event is not None else {}
+    if task is None or data.get("task_id") != task.get("id") or not (data.get("usage") == "contradicted" or data.get("model")):
+        return None
+    newest = store.db.execute("SELECT id FROM operations WHERE task_id=? ORDER BY rowid DESC LIMIT 1", (task["id"],)).fetchone()
+    if newest is None or newest[0] != data.get("operation_id") or task.get("status") not in {"RUNNING", "BLOCKED", "FAILED"}:
+        return None
+    return {"provider": data.get("provider"), "notice": data.get("notice"), "left_percent": data.get("left_percent"),
+            "model": data.get("model") or "", "running": task["status"] == "RUNNING"}
 
 
 def _latest_of_kinds(store: BridgeStore, mission_id: str, kinds: tuple[str, ...]) -> dict[str, Any] | None:
@@ -431,6 +446,9 @@ def project_snapshot(
             provider_wait = None
         if provider_wait is not None:
             snapshot["provider_wait"] = provider_wait
+    limit_notice = _limit_notice(store, mission_id, snapshot)
+    if limit_notice is not None:
+        snapshot["limit_notice"] = limit_notice
     snapshot["budget"] = budget_projection(store, mission_id, mission)
     if checking:
         snapshot["verifying"] = checking  # tasks no one is asked to approve yet
@@ -727,7 +745,7 @@ def _project_snapshot(
         },
         "waiting": waiting,
         "retry_wait": retry_wait,
-        "provider_blocks": [] if mission["status"] in FINISHED_MISSION_STATUSES else bridge_rotation.provider_blocks(mission["config"]),
+        "provider_blocks": [] if mission["status"] in FINISHED_MISSION_STATUSES else local_blocks.provider_blocks(mission["config"]),
         "lifecycle": {
             "status": mission["status"],
             "failure_reason": failure_data.get("reason") if isinstance(failure_data, dict) else None,

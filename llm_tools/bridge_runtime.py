@@ -39,7 +39,7 @@ from .bridge_states import (
     OPERATOR_DECLINED_EXIT_CODE, STATION_CLOSING_MISSION_STATUSES,
 )
 from . import bridge_task_notice
-from .bridge_limit_notice import UsageLimitNotice, detect_usage_limit
+from .bridge_limit_watch import END, GONE, LimitWatch
 from .bridge_refresh import CapacityRefreshWorker, ProgressCounter
 from .bridge_progress import repository_checkpoint
 from .bridge_review import recorded_change
@@ -194,10 +194,8 @@ class BridgeMissionHooks:
         self._pending_wake_cycle_id: str | None = None
         # Native usage-limit watch: operation -> its notice, compared with the usage data.
         self._usage_limited: dict[str, ReachedLimit] = {}
-        self._limit_watch_operation = ""
+        self._limit_watch: tuple[str, LimitWatch] | None = None
         self._limit_next_look = 0.0
-        self._limit_seen_epoch: int | None = None
-        self._limit_candidate: UsageLimitNotice | None = None
         # Task notices (DOG-017): the delivery state of the operation that runs now.
         self._notice_deliveries: dict[str, bridge_task_notice.TaskNoticeDelivery] = {}
         self._notice_next_look = 0.0
@@ -259,7 +257,7 @@ class BridgeMissionHooks:
         """What an operator can change during a capacity wait: the rotation, its blocks and the runnable tasks."""
         config = self.store.get_mission(self.mission_id)["config"]
         ready = tuple(self.store.runnable_task_ids(self.mission_id, limit=50))  # read-only: a wait must not promote tasks or write
-        from .bridge_rotation import provider_blocks
+        from .local_blocks import provider_blocks
 
         return (str(config.get("providers", "")), str(config.get("routes", "")), ready, tuple(block["name"] for block in provider_blocks(config)))
 
@@ -630,6 +628,8 @@ class BridgeMissionHooks:
         """
         from .scheduler import _route_or_provider_decision, is_undetermined_reason
 
+        if getattr(scheduler_config, "unavailable_wait_done", False):
+            return True
         decision_raw = selection.get("decision")
         decision: dict[str, Any] = decision_raw if isinstance(decision_raw, dict) else {}
         if decision.get("usable") is not False or not is_undetermined_reason(str(decision.get("reason") or "")):
@@ -1098,47 +1098,44 @@ class BridgeMissionHooks:
             pass  # the pane or station vanished while typing; the next look decides again
 
     def _observe_usage_limit(self, operation_id: str, provider: str, route_id: str, scheduler_config: Any = None) -> int | None:
-        """End a native run whose provider printed its usage-limit notice and keep it from being picked again.
+        """End a native run that waits at its provider's usage-limit notice and keep it from being picked again.
 
-        A native provider that hits its quota only prints a notice and waits for input, so no exit
-        status ever reaches the controller. The pane is read through the station activity read; a
-        notice must be on two consecutive reads before it counts. The run then ends with the
-        autonomy-abort status, which makes Ralph rotate away; ``after_iteration`` records the
-        capacity block that keeps the provider out of the rotation until its reset.
+        ``bridge_limit_watch`` decides. The run ends with the autonomy-abort status, which makes Ralph
+        rotate away; ``after_iteration`` records the block that keeps the provider out of the rotation.
         """
         if self.handle is None or not self.native_tui or provider not in ("claude", "codex"):
             return None
-        found = self._usage_limited.get(operation_id)
-        if found is None:
-            if self._limit_watch_operation != operation_id:
-                self._limit_watch_operation, self._limit_next_look = operation_id, 0.0
-                self._limit_seen_epoch, self._limit_candidate = None, None
+        if operation_id not in self._usage_limited:
+            if self._limit_watch is None or self._limit_watch[0] != operation_id:
+                from .scheduler import SchedulerConfig, judge_usage_limit
+
+                config = scheduler_config or SchedulerConfig(provider=provider, route_id=route_id)
+                self._limit_watch = operation_id, LimitWatch(provider, lambda notice: judge_usage_limit(config, notice))
+                self._limit_next_look = 0.0
+            watch = self._limit_watch[1]
             moment = time.monotonic()
             if moment < self._limit_next_look:
                 return None
             self._limit_next_look = moment + self.USAGE_LIMIT_LOOK_SECONDS
             try:
-                reading = TmuxTerminalBackend().pane_activity_screen(self.handle, pane="provider", seen_epoch=self._limit_seen_epoch)
+                reading = TmuxTerminalBackend().pane_activity_screen(self.handle, pane="provider", seen_epoch=watch.seen_epoch)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 return None
             if reading is None:
                 return None
-            epoch, screen = reading
-            self._limit_seen_epoch = epoch
-            previous = self._limit_candidate
-            if screen is not None:  # an unchanged pane keeps the previous verdict
-                self._limit_candidate = detect_usage_limit(provider, screen, now=common.now_epoch())
-            if previous is None or self._limit_candidate is None:
+            watch.seen_epoch, screen = reading
+            found = watch.look(screen, moment)
+            if found is None:
                 return None
-            from .scheduler import SchedulerConfig, judge_usage_limit
-
-            limit = judge_usage_limit(scheduler_config or SchedulerConfig(provider=provider, route_id=route_id), self._limit_candidate)
-            self._record_usage_limit(operation_id, provider, route_id, limit)
+            action, limit = found
+            self._record_usage_limit(operation_id, provider, route_id, limit, gone=action == GONE)
+            if action != END:
+                return None
+            self._usage_limited[operation_id] = limit
         return common.AUTONOMY_ABORT_STATUS if self._end_provider_process(operation_id) else None
 
-    def _record_usage_limit(self, operation_id: str, provider: str, route_id: str, limit: ReachedLimit) -> None:
+    def _record_usage_limit(self, operation_id: str, provider: str, route_id: str, limit: ReachedLimit, *, gone: bool = False) -> None:
         notice = limit.notice
-        self._usage_limited[operation_id] = limit
         self.store.record_runtime_event(self.mission_id, "provider-usage-limit", {
             "operation_id": operation_id,
             "task_id": int(self.store.get_operation(operation_id)["task_id"]),
@@ -1146,10 +1143,12 @@ class BridgeMissionHooks:
             "route": route_id,
             "notice": notice.notice,
             "reset_text": notice.reset_text,
-            "reset_epoch": limit.blocked_until if limit.confirmed else notice.reset_epoch,
+            "reset_epoch": limit.blocked_until if limit.usage == "confirmed" else notice.reset_epoch,
             "blocked_until": limit.blocked_until,
-            "reset_known": limit.confirmed,
-            "usage": limit.usage,
+            "reset_known": limit.usage == "confirmed",
+            "usage": "gone" if gone else limit.usage,
+            "left_percent": limit.left,
+            "model": limit.model,
         })
 
     def _record_retry_wait(self, operation_id: str, provider: str, route_id: str, exit_code: int, attempt: int, delay: int, retry_at: int) -> None:
@@ -1176,6 +1175,12 @@ class BridgeMissionHooks:
             return False
         return True
 
+    def hold_at_limit(self, text: str) -> None:
+        """Hold the mission: for a day, every launch ended at a usage limit that usage data does not confirm."""
+        from .bridge_publish import hold_mission
+
+        hold_mission(self.store, self.mission_id, "usage-limit", text)
+
     def _block_limited_provider(self, operation_id: str, provider: str, route_id: str) -> None:
         """Mark the provider (or route) rate-limited until its reset, as a route runtime block.
 
@@ -1185,7 +1190,7 @@ class BridgeMissionHooks:
         from . import routes, scheduler
 
         limit = self._usage_limited[operation_id]
-        if limit.usage == "contradicted":
+        if limit.is_failure:
             routes.clear_local_block(route_id or provider)
         else:
             scheduler.record_limit_block(route_id or provider, limit)
@@ -1360,10 +1365,12 @@ class BridgeMissionHooks:
             at_exit = getattr(scheduler_config, "usage_limit", None)
             if at_exit is not None and operation_id not in self._usage_limited:
                 # The provider printed its usage-limit notice and exited; the scheduler recognised it in the output.
+                self._usage_limited[operation_id] = at_exit
                 self._record_usage_limit(operation_id, str(selection.get("provider") or scheduler_config.provider), str(selection.get("route") or ""), at_exit)
             limit = self._usage_limited.get(operation_id)
             limited = limit is not None
-            cause = "usage-limit" if limit is not None and limit.usage != "contradicted" else ""
+            scheduler_config.usage_limit = limit  # Ralph decides with it whether the run counts as a failure
+            cause = "usage-limit" if limit is not None and not limit.is_failure else ""
             task = self.store.finish_operation(operation_id, exit_code=int(status), logs_path=logs_path, cause=cause)
             self._record_session_outcome_best_effort(
                 operation_id, str(selection.get("provider") or scheduler_config.provider), scheduler_config.cwd,
@@ -1393,7 +1400,7 @@ class BridgeMissionHooks:
                         failure[key] = detail[key]
             if limit is not None:
                 failure = common.provider_failure_diagnostic(provider_output, int(status), provider_quota_diagnostic=True)
-                if not limit.confirmed:  # only the text says so: it counts as a failure
+                if limit.is_failure:
                     failure.update({"class": "provider-error", "source": "process-exit"})
             self.store.record_runtime_event(self.mission_id, "provider-result-diagnosed", {
                 "operation_id": operation_id,

@@ -63,6 +63,7 @@ from pathlib import Path
 from typing import Any
 
 from . import common
+from .local_blocks import block_path, local_block_dir as local_block_dir, read_local_block
 from .capacity import (
     ALL_PROVIDERS,
     CapacityKind,
@@ -136,47 +137,6 @@ COST_POLICIES: tuple[str, ...] = (
 DEFAULT_LOCAL_BLOCK_BACKOFF_SECONDS = 300
 
 
-def local_block_dir(env: dict[str, str] | None = None) -> Path:
-    """Directory that stores per-route local block files.
-
-    Override via ``LLM_TOOLS_LOCAL_BLOCK_DIR`` (mainly for tests). The
-    default is :func:`llm_tools.common.cache_root` / "routes" / "blocks".
-    """
-    env = env or os.environ
-    override = env.get("LLM_TOOLS_LOCAL_BLOCK_DIR")
-    if override:
-        return Path(override)
-    return common.cache_root(env) / "routes" / "blocks"
-
-
-def _route_block_path(route_id: str, env: dict[str, str] | None = None) -> Path:
-    safe = "".join(c for c in route_id if c.isalnum() or c in ("-", "_", ".")) or "route"
-    return local_block_dir(env) / f"{safe}.json"
-
-
-def read_local_block(route_id: str, env: dict[str, str] | None = None) -> dict[str, Any] | None:
-    """Return the current block for ``route_id`` or ``None``.
-
-    A block is ``{"route_id", "reason", "blocked_until", "last_message",
-    "last_seen", "backoff_seconds"}``. A corrupt / missing / non-dict
-    file is treated as "no block" and silently dropped, so a one-off
-    bad write does not break the orchestrator.
-    """
-    path = _route_block_path(route_id, env)
-    if not path.is_file():
-        return None
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(raw, dict):
-        return None
-    blocked_until = raw.get("blocked_until")
-    if isinstance(blocked_until, (int, float)) and int(blocked_until) <= common.now_epoch():
-        return None
-    return raw
-
-
 def is_locally_blocked(route_id: str, env: dict[str, str] | None = None) -> bool:
     return read_local_block(route_id, env) is not None
 
@@ -204,7 +164,7 @@ def record_local_block(
         "last_seen": int(now),
         "backoff_seconds": int(backoff_seconds or 0),
     }
-    path = _route_block_path(route_id, env)
+    path = block_path(route_id, env)
     try:
         common.ensure_private_cache_dir(path.parent, env)
         common.write_private_text(path, json.dumps(payload, separators=(",", ":")))
@@ -222,7 +182,7 @@ def clear_local_block(route_id: str, env: dict[str, str] | None = None) -> bool:
     when there was nothing to clear (including corrupt / missing
     files).
     """
-    path = _route_block_path(route_id, env)
+    path = block_path(route_id, env)
     if not path.is_file():
         return False
     try:
@@ -249,7 +209,7 @@ def next_backoff_seconds(route_id: str, env: dict[str, str] | None = None) -> in
     """The back-off for a limit that usage data cannot confirm: the default, doubled while it repeats, at most an hour."""
     backoff = default_backoff_seconds()
     try:
-        last = json.loads(_route_block_path(route_id, env).read_text(encoding="utf-8"))
+        last = json.loads(block_path(route_id, env).read_text(encoding="utf-8"))
         repeated = last.get("reason") == "rate-limited" and common.now_epoch(env) - int(last["blocked_until"]) <= MAX_UNCONFIRMED_BLOCK_SECONDS
         if repeated:
             backoff = max(backoff, 2 * int(last.get("backoff_seconds") or 0))

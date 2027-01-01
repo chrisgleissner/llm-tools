@@ -27,6 +27,8 @@ FAST_SUCCESS_ABORT_STREAK = 5
 # instead of killing the persistent loop. Only a sustained streak with no
 # successful increment in between — a permanently broken setup — is fatal.
 HARD_FAIL_ABORT_STREAK = 6
+# How long launches may end at a usage limit that usage data cannot confirm before the run stops for the operator.
+UNKNOWN_LIMIT_SECONDS = 24 * 3600
 
 
 USAGE = """Usage: ralph-robin
@@ -1987,6 +1989,8 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
     completed = 0
     fast_streak = 0
     hard_fail_streak = 0
+    unknown_limit_since: int | None = None
+    limit_waited: set[str] = set()  # entries whose next launch has already waited for an unknown limit
     iteration = 0
     backoff = common.FailureBackoff(common.failure_backoff_policy(toolconfig.merged_tool_config(conf, "ralph")))
 
@@ -2186,6 +2190,8 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
         iteration += 1
         selected_route_id = str(selection.get("route") or "")
         scfg = scheduler_config_for(cfg, selected_provider, logs, provider_prompt, iteration, model=selected_model, route_id=selected_route_id)
+        launch_key = selected_route_id or selected_provider
+        scfg.unavailable_wait_done = launch_key in limit_waited
         if bridge_hooks is not None and bridge_context is not None:
             if bridge_hooks.before_launch(bridge_context, selection, scfg, iteration) is False:
                 continue
@@ -2196,6 +2202,24 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
         if bridge_hooks is not None and bridge_context is not None:
             bridge_hooks.after_iteration(bridge_context, selection, scfg, iteration, status, iter_seconds)
         common.log_event(logs, "scheduler_result", {"status": status, "seconds": round(iter_seconds, 3)})
+        limit = scfg.usage_limit
+        if limit is not None and limit.usage == "unknown" and not limit.is_failure:
+            limit_waited.add(launch_key)
+            unknown_limit_since = unknown_limit_since or common.now_epoch()
+            if common.now_epoch() - unknown_limit_since >= UNKNOWN_LIMIT_SECONDS:
+                text = f"no launch got further for 24 hours: {limit.why}"
+                common.log_event(logs, "usage_limit_unresolved", {"provider": selected_provider, "index": selected_index})
+                print(f"error: {text}", file=sys.stderr)
+                hold = getattr(bridge_hooks, "hold_at_limit", None)
+                if hold is None:
+                    common.log_event(logs, "final", {"status": "failed", "reason": "usage-limit-unresolved"})
+                    return 1
+                hold(text)
+                unknown_limit_since, skipped = None, set()
+                continue
+        else:
+            limit_waited.discard(launch_key)
+            unknown_limit_since = None
         if status == 0:
             completed += 1
             hard_fail_streak = 0
@@ -2253,9 +2277,9 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
                 common.log_event(logs, "final", {"status": "launch-refused"})
                 return status
             continue
-        # Only a limit that the usage data confirms is no fault of the provider; any other exit counts as a failure.
-        limited = scfg.usage_limit is not None and scfg.usage_limit.confirmed
-        if limited or status == common.AUTONOMY_ABORT_STATUS:
+        # A limit that the usage does not contradict is no fault of the provider; any other exit counts as a failure.
+        limited = limit is not None and not limit.is_failure
+        if limited or (status == common.AUTONOMY_ABORT_STATUS and limit is None):
             if limited:
                 # A usage limit is not a provider fault: no failure backoff and no failure streak. The
                 # recorded block keeps the provider out of the rotation until its reset.
@@ -2292,6 +2316,8 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
         if hard_fail_streak >= HARD_FAIL_ABORT_STREAK:
             common.log_event(logs, "final", {"status": "failed", "exit_code": status, "reason": "hard-fail-streak", "streak": hard_fail_streak})
             status_line(f"{hard_fail_streak} provider failures in a row with no progress; stopping", level="error")
+            if limit is not None:
+                print(f"error: {limit.why}; stopped after {hard_fail_streak} failures in a row", file=sys.stderr)
             return status
         skipped.add(selected_route_id if selected_route_id else selected_provider)
         record_backoff(selected_route_id if selected_route_id else selected_provider)

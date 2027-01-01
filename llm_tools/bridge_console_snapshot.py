@@ -224,6 +224,11 @@ def _bounded_snapshot(data: dict[str, object]) -> dict[str, object]:
             result["waiting"]["failed"] = _retry_projection(waiting["failed"])  # type: ignore[index]  # the dict built above
     if _dict(data.get("retry_wait")):
         result["retry_wait"] = _retry_projection(data["retry_wait"])
+    shown = _dict(data.get("limit_notice"))
+    if shown:
+        result["limit_notice"] = {key: _text(shown.get(key) or "", 160) for key in ("provider", "notice", "model")} | {
+            "left_percent": shown["left_percent"] if isinstance(shown.get("left_percent"), (int, float)) else None, "running": shown.get("running") is True,
+        }  # type: ignore[operator]
     result["operations"] = _projected_rows(
         data.get("operations"),
         20,
