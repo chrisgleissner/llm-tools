@@ -103,28 +103,39 @@ pub(super) async fn check_factor(st: &St, principal: &str, factor: Factor) -> Re
     let Some(code) = factor.recovery else {
         return Ok(None);
     };
-    let code = crate::totp::normalize_recovery_code(&code);
-    // Check the whole bounded set, so that timing does not show which code matched.
-    let mut matched = None;
-    for hash in st.db.recovery_code_hashes(principal)? {
-        if verify_blocking(st, code.clone(), hash.clone()).await {
-            matched = Some(hash);
-        }
-    }
+    let matched = matching_recovery_code(st, principal, &code).await?;
     Ok(match matched {
         Some(hash) if st.db.recovery_code_consume(principal, &hash)? => Some(true),
         _ => None,
     })
 }
 
+/// The stored hash that `code` matches. Codes made by an earlier build of this schema are stored as
+/// Argon2id: they stay valid, and cost that work, until the authenticator is set up again.
+async fn matching_recovery_code(st: &St, principal: &str, code: &str) -> Result<Option<String>, ApiError> {
+    let code = crate::totp::normalize_recovery_code(code);
+    let digest = auth::sha256_hex(&code);
+    // Check the whole bounded set, so that timing does not show which code matched.
+    let mut matched = None;
+    for hash in st.db.recovery_code_hashes(principal)? {
+        let equal = if hash.starts_with("$argon2") {
+            verify_blocking(st, code.clone(), hash.clone()).await
+        } else {
+            auth::ct_eq(&digest, &hash)
+        };
+        if equal {
+            matched = Some(hash);
+        }
+    }
+    Ok(matched)
+}
+
 /// The work of checking a recovery code, without using one up: a wrong password takes as long as a
 /// right one with a wrong code.
 pub(super) async fn waste_factor(st: &St, principal: &str, factor: &Factor) -> Result<(), ApiError> {
-    let Some(code) = &factor.recovery else { return Ok(()) };
-    if st.db.totp_enabled(principal)? {
-        let code = crate::totp::normalize_recovery_code(code);
-        for hash in st.db.recovery_code_hashes(principal)? {
-            verify_blocking(st, code.clone(), hash).await;
+    if let Some(code) = &factor.recovery {
+        if st.db.totp_enabled(principal)? {
+            matching_recovery_code(st, principal, code).await?;
         }
     }
     Ok(())
@@ -390,10 +401,7 @@ pub(super) async fn totp_confirm(State(st): State<St>, Authed(p, ip): Authed, bo
     };
     attempt.release();
     let codes: Vec<String> = (0..crate::totp::RECOVERY_CODES).map(|_| crate::totp::new_recovery_code()).collect();
-    let mut hashes = Vec::with_capacity(codes.len());
-    for code in &codes {
-        hashes.push(hash_blocking(&st, crate::totp::normalize_recovery_code(code)).await);
-    }
+    let hashes: Vec<String> = codes.iter().map(|code| auth::sha256_hex(&crate::totp::normalize_recovery_code(code))).collect();
     if !st.db.totp_enable(&session.principal_id, &secret, step, &hashes, &session.token_hash)? {
         return Err(err(StatusCode::CONFLICT, "totp-enrollment-missing", "the setup changed; start it again"));
     }

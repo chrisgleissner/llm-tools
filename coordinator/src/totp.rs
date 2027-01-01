@@ -71,10 +71,11 @@ pub fn matching_step(secret: &str, candidate: &str, unix_time: i64) -> Option<i6
     })
 }
 
-/// 64 random bits as `XXXX-XXXX-XXXX-XXXX`.
+/// 80 random bits as `XXXX-XXXX-XXXX-XXXX-XXXX`. That many cannot be guessed from a stolen hash, so
+/// they are stored as SHA-256 and checking one costs no password hashing.
 pub fn new_recovery_code() -> String {
-    let value = hex::encode_upper(random::<8>());
-    format!("{}-{}-{}-{}", &value[0..4], &value[4..8], &value[8..12], &value[12..16])
+    let value = hex::encode_upper(random::<10>());
+    format!("{}-{}-{}-{}-{}", &value[0..4], &value[4..8], &value[8..12], &value[12..16], &value[16..20])
 }
 
 /// The form that is hashed and compared: letters and digits only, upper case.

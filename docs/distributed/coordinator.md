@@ -237,7 +237,7 @@ Authenticated (session cookie, or `Authorization: Bearer <api token>`):
 | POST | `/auth/passkeys/step-up/finish` | `{challenge_id, credential}`; like `/auth/step-up`, and the session counts as passkey-verified. `POST /tokens` requires that and answers `403 passkey-step-up-required` to a password-verified session: without a passkey, create tokens with `token create` on the host. |
 | PATCH, DELETE | `/auth/passkeys/{id}` | Rename (`{name}`) or remove a passkey, after a step-up. Under Internet exposure the last passkey is kept (`409 last-sign-in-method`). |
 | POST | `/auth/totp/enroll` | Browser session; `{current_password}`; returns `{secret, otpauth_uri}`. The authenticator is off until confirmed. RFC 6238, SHA-1, six digits, 30 seconds, one step of clock skew. |
-| POST | `/auth/totp/confirm` | Browser session; `{code}`; turns the authenticator on and returns ten one-time recovery codes once (stored as Argon2id hashes). The secret is stored in the database and in its backups as is. |
+| POST | `/auth/totp/confirm` | Browser session; `{code}`; turns the authenticator on and returns ten one-time recovery codes once (80 random bits each, stored as SHA-256 hashes; codes that a development build of schema 20 stored as Argon2id hashes stay valid, and cost an Argon2 run per code at each attempt, until the authenticator is turned off and on). The secret is stored in the database and in its backups as is. |
 | POST | `/auth/totp/disable` | Browser session; `{current_password, code}`. |
 | GET | `/auth/sessions` | Browser session; the signed-in sessions: `{id, created_at, last_seen, expires_at, remember, current}`. |
 | DELETE | `/auth/sessions/{id}` | Browser session; signs that session out and closes its streams and terminals. |

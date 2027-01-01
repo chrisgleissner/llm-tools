@@ -1507,6 +1507,12 @@ async fn change_password(State(st): State<St>, Authed(p, ip): Authed, body: Buff
         st.db.audit(&p.actor(), "password.failure", "wrong current password", &ip);
         return Err(err(StatusCode::FORBIDDEN, "invalid-credentials", "current password is wrong"));
     }
+    // Before the factor, which is used up by the check; after the current password, so that only its
+    // holder learns anything about the new one.
+    if let Err(e) = auth::valid_password(new) {
+        attempt.release();
+        return Err(err(StatusCode::BAD_REQUEST, "invalid-password", e));
+    }
     if account::check_factor(&st, &principal, factor).await?.is_none() {
         attempt.fail();
         st.db.audit(&p.actor(), "password.failure", "second factor verification failed", &ip);
@@ -1517,7 +1523,6 @@ async fn change_password(State(st): State<St>, Authed(p, ip): Authed, body: Buff
         ));
     }
     attempt.succeed();
-    auth::valid_password(new).map_err(|e| err(StatusCode::BAD_REQUEST, "invalid-password", e))?;
     let hash = hash_blocking(&st, new.to_string()).await;
     let revoked = st.db.admin_set_password(&hash, keep_tokens)?;
     st.hub.sockets.sweep(&st.db);

@@ -546,3 +546,67 @@ fn the_host_password_reset_names_the_passkeys_that_still_work() {
     drop(db);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_new_password_does_not_use_up_the_recovery_code() {
+    let env = boot().await;
+    let api = env.admin().await;
+    let (_, recovery) = enable_totp(&api).await;
+    let change = |current: &str, new: &str| json!({"current": current, "new": new, "recovery_code": recovery[0]});
+
+    // Without the current password the answer says nothing about the new one.
+    let (status, body) = api.post("/api/v1/auth/password", change("not the password at all", "short")).await;
+    assert_eq!((status, body["code"].as_str()), (403, Some("invalid-credentials")), "{body}");
+    let (status, body) = api.post("/api/v1/auth/password", change(PASSWORD, "short")).await;
+    assert_eq!((status, body["code"].as_str()), (400, Some("invalid-password")), "{body}");
+    let (status, body) = api.post("/api/v1/auth/password", change(PASSWORD, "another long passphrase")).await;
+    assert_eq!(status, 200, "the code still works: {body}");
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recovery_code_has_80_bits_and_costs_no_password_hashing() {
+    let env = boot().await;
+    let api = env.admin().await;
+    let (_, recovery) = enable_totp(&api).await;
+    let db = &env.srv.state.db;
+    let principal = db.admin_principal_id().unwrap().unwrap();
+    assert_eq!(bridge_coordinator::totp::normalize_recovery_code(&recovery[0]).len(), 20, "80 bits as hex");
+    let stored = db.recovery_code_hashes(&principal).unwrap();
+    assert!(stored.iter().all(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())), "{stored:?}");
+
+    let timed = |body: Value| {
+        let env = &env;
+        async move {
+            let api = env.api();
+            let start = std::time::Instant::now();
+            assert_eq!(api.send(api.bare(Method::POST, "/api/v1/auth/login").json(&body)).await.0, 401);
+            start.elapsed()
+        }
+    };
+    // One password check, and then the same with a recovery code for each way of being refused.
+    let one = timed(json!({"username": "admin", "password": "not the password at all"})).await;
+    for (user, password) in [("admin", "not the password at all"), ("nobody", PASSWORD), ("admin", PASSWORD)] {
+        let with_code = timed(json!({"username": user, "password": password, "recovery_code": "AAAA-AAAA-AAAA-AAAA-AAAA"})).await;
+        assert!(with_code < one * 3, "{user}: {with_code:?} against {one:?}");
+    }
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recovery_code_stored_as_argon2id_by_an_earlier_build_still_works() {
+    let env = boot().await;
+    let api = env.admin().await;
+    enable_totp(&api).await;
+    let old = bridge_coordinator::auth::hash_password(&bridge_coordinator::totp::normalize_recovery_code("0123-4567-89AB-CDEF"));
+    let raw = rusqlite::Connection::open(db_path(&env.dir)).unwrap();
+    raw.execute(
+        "UPDATE recovery_codes SET code_hash=?1 WHERE rowid=(SELECT MIN(rowid) FROM recovery_codes)",
+        [old],
+    )
+    .unwrap();
+    drop(raw);
+    assert_eq!(sign_in(&env, json!({"recovery_code": "0123-4567-89ab-cdef"})).await.0, 200);
+    assert_eq!(sign_in(&env, json!({"recovery_code": "0123-4567-89ab-cdef"})).await.0, 401, "once");
+    env.stop().await;
+}
