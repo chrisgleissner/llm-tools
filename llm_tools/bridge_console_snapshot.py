@@ -178,6 +178,7 @@ def _bounded_snapshot(data: dict[str, object]) -> dict[str, object]:
     from .bridge_policy import effective_settings
 
     result["mission"]["execution_policy"] = effective_settings(_dict(mission.get("config")))  # type: ignore[index]
+    result["uncommitted_work"] = data.get("uncommitted_work") is True
     result["tasks"] = _project_tasks(data.get("tasks"))
     current_task = _dict(data.get("current_task"))
     if current_task:

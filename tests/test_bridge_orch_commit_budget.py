@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import subprocess
 import sys
 import time
@@ -231,31 +232,6 @@ def test_commit_failure_holds_the_mission_with_an_event(tmp_path, repo) -> None:
         assert store.get_task(task_id)["status"] == "COMPLETED"  # the verified result is kept
 
 
-def test_a_failed_commit_that_bridge_made_by_default_does_not_hold_the_mission(tmp_path, repo, state, capsys) -> None:
-    hook = _break_commits(repo)
-    with BridgeStore(store_path()) as store:
-        mission_id, (first, second) = _mission(store, repo, {"commit": "per-task", "commit_by_default": True}, tasks=2)
-        _verify(store, mission_id, first, tmp_path, edit=("c.txt", "c\n"))
-        mission = store.get_mission(mission_id)
-        assert mission["status"] == "RUNNING" and not mission["config"].get("hold_reason") and not mission["config"].get("pending_publish")
-        assert (_wt(store, mission_id) / "c.txt").exists() and store.get_task(first)["status"] == "COMPLETED"
-        (failed,) = _kinds(store, mission_id, "task-commit-failed")
-        text = str(_humanize_event(failed)[0])
-        assert "not committed" in text and "blocked by hook" in text and "held" not in text
-    assert main(["status", "--mission", mission_id]) == 0
-    assert "not committed: git commit failed: blocked by hook · the work is in the worktree" in capsys.readouterr().out
-    with BridgeStore(store_path()) as store:
-        store.set_mission_status(mission_id, "CANCELLED")
-    assert "not committed: git commit failed: blocked by hook" in str(bridge_wait.observe(mission_id).next_step)
-
-    hook.unlink()
-    with BridgeStore(store_path()) as store:
-        store.db.execute("UPDATE missions SET status='RUNNING' WHERE id=?", (mission_id,))
-        _verify(store, mission_id, second, tmp_path, edit=("d.txt", "d\n"))
-        assert git(_wt(store, mission_id), "show", "--name-only", "--format=", "HEAD").split() == ["c.txt", "d.txt"]
-        assert not store.get_mission(mission_id)["config"]["uncommitted_reason"]
-
-
 def test_a_mission_that_is_not_isolated_never_commits(tmp_path, repo) -> None:
     with BridgeStore(tmp_path / "b.sqlite3") as store:
         mission = store.create_mission("m", "o", cwd=repo, initial_prompt="t", config={"providers": "codex", "routes": "", "verifier": PASSING, "commit": "per-task"})
@@ -293,6 +269,20 @@ def test_commit_without_a_verifier_is_refused(tmp_path, state, repo, capsys) -> 
     other = json.loads(capsys.readouterr().out)["mission"]["id"]
     assert main(["mission", "set", "--mission", other, "--commit", "per-task"]) != 0
     assert "need a verifier" in capsys.readouterr().err
+
+
+def test_commit_without_a_git_identity_is_refused_at_creation(tmp_path, state, repo, capsys, monkeypatch) -> None:
+    for name in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", name], check=False)
+    subprocess.run(["git", "-C", str(repo), "config", "user.useConfigOnly", "true"], check=True)
+    for name in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"):
+        monkeypatch.setenv(name, os.devnull)
+    for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.delenv(name, raising=False)
+    create = ["mission", "create", "--prompt", "x", "--cwd", str(repo), "--isolate", "worktree", "--verifier", "true"]
+    assert main([*create, "--commit", "per-task"]) != 0
+    assert "git config --global user.name" in capsys.readouterr().err
+    assert main([*create, "--json"]) == 0  # without commits no identity is needed
 
 
 def test_task_prompt_states_the_policy(tmp_path, repo) -> None:
@@ -813,7 +803,7 @@ def test_settings_show_and_validate_through_the_typed_patch(tmp_path, state, rep
     assert main(["mission", "create", "--prompt", "obj", "--cwd", str(repo), "--providers", "copilot", "--isolate", "worktree", "--verifier", "true", "--json"]) == 0
     mission_id = json.loads(capsys.readouterr().out)["mission"]["id"]
     assert main(["mission", "settings", "--mission", mission_id]) == 0
-    assert "commit per-task · push never" in capsys.readouterr().out
+    assert "commit none · push never" in capsys.readouterr().out
     assert main(["mission", "set", "--mission", mission_id, "--commit", "per-task", "--push", "per-task", "--budget-minutes", "90", "--budget-spend", "4.5", "--budget-currency", "usd"]) == 0
     assert "Commit per-task · push per-task" in capsys.readouterr().out
     result = dispatch(CommandRequest("mission.settings.get", mission_id=mission_id))

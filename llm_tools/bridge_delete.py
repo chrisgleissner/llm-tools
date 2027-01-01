@@ -103,9 +103,10 @@ def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
 
         reason = bridge_isolation.unmerged_reason(before)
         if reason:
+            uncommitted = bridge_isolation.is_uncommitted(before)
             raise TransitionError(
                 f"mission {short} has work in its worktree {before['worktree_path']} on branch {before['branch']}: {reason}. "
-                f"Merge it with: {bridge_isolation.merge_command(before)}; discard it with: git worktree remove --force {shlex.quote(str(before['worktree_path']))}; "
+                f"{'Commit and merge' if uncommitted else 'Merge'} it with: {bridge_isolation.merge_command(before, uncommitted)}; discard it with: git worktree remove --force {shlex.quote(str(before['worktree_path']))}; "
                 f"or delete the mission and keep the worktree and branch with: llm-bridge mission delete {short} --force")
     lock = MissionLock(state / "locks", mission_id)
     try:
@@ -156,5 +157,5 @@ def _worktree_note(worktree: dict[str, Any] | None) -> str:
     if worktree["removed"]:
         return f" · removed worktree {worktree['path']} and branch {worktree['branch']}{worktree['with']}"
     return (f" · kept worktree {worktree['path']} on branch {worktree['branch']}: {worktree.get('reason', 'unmerged work')}; "
-            f"merge it with: {worktree['merge_command']}; "
+            f"{'commit and ' if worktree['uncommitted'] else ''}merge it with: {worktree['merge_command']}; "
             f"discard it with: git worktree remove --force {shlex.quote(worktree['path'])}")

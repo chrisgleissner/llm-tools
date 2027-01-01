@@ -303,6 +303,41 @@ def test_stop_ends_a_mission_while_another_process_holds_the_planner(capacity, c
             assert [store.get_mission(mission_id)["status"] for mission_id in ids] == ["STOPPED"] * len(ids)
 
 
+def test_a_capacity_observer_that_fails_to_stop_does_not_keep_the_mission_stopping(world, capsys, monkeypatch) -> None:  # noqa: F811
+    from llm_tools import ralph_robin
+    from llm_tools.bridge_refresh import CapacityRefreshWorker
+
+    mission_id = _create(world, capsys)["members"][0]["mission"]
+
+    def ralph(_argv, bridge_hooks) -> int:
+        bridge_hooks.store.set_mission_status(mission_id, "STOPPING")
+        return 0
+
+    real = CapacityRefreshWorker.stop
+
+    def stop(self) -> None:
+        real(self)
+        raise RuntimeError("observer")
+
+    monkeypatch.setattr(ralph_robin, "main", ralph)
+    monkeypatch.setattr(CapacityRefreshWorker, "stop", stop)
+    assert bridge_runtime.run_controller(mission_id, headless=True) == 0
+    with BridgeStore(store_path(), readonly=True) as store:
+        assert store.get_mission(mission_id)["status"] == "STOPPED"
+
+
+def test_the_controller_gives_a_group_member_the_failures_of_its_missing_retries(capacity, capsys, monkeypatch) -> None:
+    monkeypatch.setenv("LLM_TOOLS_FAILURE_BACKOFF_BASE", "1")
+    monkeypatch.setenv("LLM_TOOLS_FAILURE_BACKOFF_MAX", "1")
+    capacity.capacity(claude=_usage(90))
+    capacity.provider.write_text(f"#!/bin/sh\necho $LLM_BRIDGE_MISSION_ID >> {capacity.launches}\nexit 1\n", encoding="utf-8")
+    group_id = _create(capacity, capsys, "--providers", "claude", plan=_plan(2))["group"]["id"]
+    assert _run(capsys, "group", "start", group_id)[0] == 0
+    wait_for(lambda: _status(capsys, group_id)["counts"]["needs_you"] == 2, timeout=60, message="both tasks fail")
+    launches = capacity.launches.read_text(encoding="utf-8").split()
+    assert [launches.count(mission_id) for mission_id in set(launches)] == [9, 9]  # 2 launches of 4 attempts, and the one that fails the task
+
+
 def _rows(store: BridgeStore, mission_id: str, *events: tuple[str, dict]) -> None:
     store.db.execute("UPDATE missions SET status='RUNNING' WHERE id=?", (mission_id,))
     store.db.commit()

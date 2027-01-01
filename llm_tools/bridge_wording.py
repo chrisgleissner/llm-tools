@@ -46,11 +46,16 @@ def controller_hint(state: str, surface: Surface, mission_id: str = "") -> str |
     return None
 
 
-def finished_next(status: str, surface: Surface, mission_id: str = "") -> str | None:
-    """The Next row of a completed or cancelled mission: what the operator can do now, or ``None`` for other states."""
+def finished_next(status: str, surface: Surface, mission_id: str = "", bring_in: str = "") -> str | None:
+    """The Next row of a completed or cancelled mission: what the operator can do now, or ``None`` for other states.
+
+    ``bring_in`` says how to bring in the work that is still uncommitted in the mission's worktree.
+    """
     word = {"COMPLETED": "Done", "CANCELLED": "Cancelled"}.get(status)
     if word is None:
         return None
+    if bring_in:
+        return f"{word} \u00b7 the work is uncommitted in the worktree; {bring_in}"
     if surface == "console":
         return f"{word} \u00b7 /missions switches to another mission \u00b7 Ctrl-D leaves the controls"
     return f"{word} \u00b7 llm-bridge missions lists your missions \u00b7 llm-bridge mission create starts a new one"

@@ -137,6 +137,8 @@ def test_with_no_other_provider_the_reset_is_waited_for(world) -> None:
 def test_a_crash_is_retried_and_each_wait_is_an_event_and_visible(world, capsys) -> None:
     world.provider("claude", 'echo "the usage limit reached handler has a bug"\nexit 1')
     world.provider("codex", "echo done")
+    (world.tmp_path / "other").mkdir()
+    world.store.create_mission("other", "o", cwd=world.tmp_path / "other", initial_prompt="o", config={})  # its task takes the first internal ID
     mission_id, hooks = world.mission("claude,codex")
     seen: list[dict[str, Any]] = []
     outputs: list[str] = []
@@ -154,6 +156,9 @@ def test_a_crash_is_retried_and_each_wait_is_an_event_and_visible(world, capsys)
     assert world.launched() == ["claude"] * 4 + ["codex"]
     waits = _events(world, mission_id, "provider-retry-wait")
     assert [(e["data"]["delay_seconds"], e["data"]["exit_code"], e["data"]["provider"]) for e in waits] == [(60, 1, "claude"), (180, 1, "claude"), (600, 1, "claude")]
+    assert {e["task_ordinal"] for e in waits} == {1} and waits[0]["data"]["task_id"] != 1  # the operator sees the mission's own task number
+    assert " exited with status 1 on task 1 · " in _humanize_event(waits[0])[0]
+    assert {e.get("task_ordinal") for e in seen[1]["events"] if e["kind"] == "provider-retry-wait"} == {1}
     assert not _events(world, mission_id, "provider-usage-limit") and not routes.is_locally_blocked("claude")
     assert seen[0]["retry_wait"]["exit_code"] == 1 and seen[0]["retry_wait"]["provider"] == "claude"
     assert "claude exited with status 1 · next try in " in outputs[0]

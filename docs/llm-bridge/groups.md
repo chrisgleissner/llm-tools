@@ -16,7 +16,7 @@ Group 7c1e22ab: started
   2  ff233a12  Issue 13  started
   3  debd9508  Issue 14  started
 Next  llm-bridge group status 7c1e22ab
-$ llm-bridge wait --group 7c1e22ab --for finished
+$ llm-bridge wait --group 7c1e22ab
 $ llm-bridge group status 7c1e22ab
 Group 7c1e22ab · finished · 3 of 3 passed the verifier
   1  5824e214  Issue 12  COMPLETED  claude  done
@@ -31,6 +31,9 @@ Group 7c1e22ab · merging into bridge/issues-12-13-14-7c1e22ab
 Next  git -C /home/you/project merge --no-edit bridge/issues-12-13-14-7c1e22ab
 ```
 
+`wait` without `--for` ends when every mission is finished or needs you. `--for finished` alone keeps waiting while a mission is held or waits for
+your review; `group status` names what it needs.
+
 When the group is finished, `group status` names `llm-bridge group merge GROUP` instead of the separate branches (see [Merge](#merge)). Add
 `--push per-mission --pr draft` to `create` to get one draft pull request per mission instead. `--push` needs a push remote for new branches (`git config remote.pushDefault origin`); `create` checks this before it saves anything.
 
@@ -44,7 +47,9 @@ When the group is finished, `group status` names `llm-bridge group merge GROUP` 
 
 A group has 2 to 8 missions. `--at-once N` (1 to 8, default 3) is the number of provider runs at the same time. All other options are those of
 `mission create` and apply to every mission. Three are fixed: each mission has its own worktree, commits per task, and needs a verifier (`--verifier`
-or `--verifier-name`). A budget applies to each mission, so three missions may use three times the budget.
+or `--verifier-name`). Git needs a `user.name` and `user.email` for the commits: `group create` and `group start` refuse without them, before any
+provider runs. A single `mission create` commits only with `--commit per-task`; a group always does, because `group merge` combines the branches, and
+`group create --commit none` is refused. A budget applies to each mission, so three missions may use three times the budget.
 
 If any step fails, `create` removes what it made. If the process is killed, `group status` shows for example `2 of 3 created`; `group start` refuses
 and `llm-bridge group delete GROUP` removes the rest. That includes the worktree and branch of a member whose creation was cut off, unless they

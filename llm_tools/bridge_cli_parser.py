@@ -211,9 +211,9 @@ def _spend_value(text: str) -> float:
     return value
 
 
-def _add_orchestration_args(parser: argparse.ArgumentParser, *, create: bool) -> None:
+def _add_orchestration_args(parser: argparse.ArgumentParser, *, create: bool, group: bool = False) -> None:
     """Commit, push and budget options shared by ``mission create`` and ``mission set``."""
-    parser.add_argument("--commit", choices=("none", "per-task"), default=None, help="per-task: Bridge commits the working directory after the verifier passes for each task (the provider is told not to commit); none: Bridge never commits. Default: per-task with --isolate worktree and a verifier, else none")
+    parser.add_argument("--commit", choices=("none", "per-task"), default=None, help="always per-task: a group always commits per task, after the verifier passes, because group merge combines the missions' branches; none is refused" if group else "per-task: Bridge commits the working directory after the verifier passes for each task (the provider is told not to commit); none: Bridge never commits (default). Needs --isolate worktree and a verifier")
     parser.add_argument("--push", choices=("never", "per-task", "per-mission"), default=None, help="when Bridge pushes its commits to the branch's configured upstream or push remote: never (default), after each task, or after the last task. Needs --commit per-task. Bridge never force-pushes and refuses a branch with no configured remote")
     if create:
         parser.add_argument("--push-default-branch", action="store_true", help="allow Bridge to push to the repository's default branch (refused without this flag)")
@@ -234,8 +234,8 @@ def _add_github_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--pr-poll-seconds", metavar="SECONDS", type=_db_int, default=None, help="seconds between looks at the pull request (default: 300, at least 60)")
 
 
-def _add_mission_create_args(create: argparse.ArgumentParser, *, legacy: bool = False) -> None:
-    """Options shared by ``mission create`` and the legacy bare ``--prompt`` form."""
+def _add_mission_create_args(create: argparse.ArgumentParser, *, legacy: bool = False, group: bool = False) -> None:
+    """Options shared by ``mission create``, ``group create`` and the legacy bare ``--prompt`` form."""
     import argparse
 
     create.add_argument("--name", metavar="NAME", help="mission name shown in lists (default: the first line of the prompt, cut at a word boundary under 40 characters)")
@@ -249,11 +249,11 @@ def _add_mission_create_args(create: argparse.ArgumentParser, *, legacy: bool = 
     routes_action = create.add_argument("--routes", metavar="LIST", default=None, help=routes_help)
     routes_action.help = routes_help + "%(rotation_routes)s"
     routes_action.rotation_routes = _RotationDefaultText(lambda providers, routes: f" (default: {routes})" if routes else "")  # type: ignore[attr-defined]
-    create.add_argument("--isolate", choices=("none", "worktree"), default="none", help=(
+    create.add_argument("--isolate", choices=("none", "worktree"), default="none", help="always worktree: every mission of a group has its own worktree and branch" if group else (
         "none (default): the providers work in --cwd itself. worktree: create a git worktree under the Bridge state directory on a new branch "
         "bridge/<name>-<id> from the current commit and run the mission there, so several missions can work on one repository at once; "
         "needs a git repository with a clean working tree; llm-bridge status prints the command that merges the work back"))
-    _add_orchestration_args(create, create=True)
+    _add_orchestration_args(create, create=True, group=group)
     create.add_argument("--setup", metavar="COMMAND", default=None, help=(
         "with --isolate worktree: a command that prepares the new worktree, for example 'npm ci', split into words like a shell would (not run "
         "through a shell); it runs once before the first provider run, and a failure holds the mission"))
@@ -410,12 +410,13 @@ def _build_parser(
 
     status = sub.add_parser("status")
     _add_mission_arg(status, default_mission)
+    status.add_argument("mission", nargs="?", default=argparse.SUPPRESS, metavar="MISSION", help="the same as --mission MISSION")
     _add_json_arg(status)
 
     group = sub.add_parser("group", help="run several missions at once")
     group_sub = group.add_subparsers(dest="group_action", required=True)
     group_create = group_sub.add_parser("create", help="save a group of isolated missions, one per issue or plan heading")
-    _add_mission_create_args(group_create)
+    _add_mission_create_args(group_create, group=True)
     _add_github_args(group_create)
     group_create.add_argument("--file", metavar="PATH", default=None, help="a Markdown plan: each '## ' heading starts one mission; text before the first heading goes to all; '-' reads stdin")
     group_create.add_argument("--at-once", metavar="N", type=_db_int, default=None, help="provider runs at the same time, 1 to 8 (default: 3)")

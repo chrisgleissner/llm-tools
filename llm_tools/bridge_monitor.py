@@ -360,15 +360,20 @@ def waiting_message(waiting: dict[str, Any], now: float, *, console: bool = Fals
 
 
 def _attach_task_ordinals(store: BridgeStore, records: list[dict[str, Any]]) -> None:
-    """Add ``task_ordinal`` (the per-mission task number) next to each record's global ``task_id``."""
-    ids = sorted({int(record["task_id"]) for record in records if record.get("task_id") is not None})
-    if not ids:
+    """Add ``task_ordinal`` (the per-mission task number) next to each record's global ``task_id``, which a runtime event has in its data."""
+    named = []
+    for record in records:
+        data = record.get("data")
+        task_id = record["task_id"] if record.get("task_id") is not None else data.get("task_id") if isinstance(data, dict) else None
+        if isinstance(task_id, int):
+            named.append((record, task_id))
+    if not named:
         return
+    ids = sorted({task_id for _record, task_id in named})
     marks = ",".join("?" for _ in ids)
     ordinals = {int(row[0]): int(row[1]) for row in store.db.execute(f"SELECT id,ordinal FROM tasks WHERE id IN ({marks})", ids)}
-    for record in records:
-        if record.get("task_id") is not None:
-            record["task_ordinal"] = ordinals.get(int(record["task_id"]))
+    for record, task_id in named:
+        record["task_ordinal"] = ordinals.get(task_id)
 
 
 def project_snapshot(
