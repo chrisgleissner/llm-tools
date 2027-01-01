@@ -9,12 +9,11 @@ from collections import OrderedDict
 from datetime import datetime
 from typing import Any, cast
 
-from . import local_blocks
+from . import bridge_group_store, local_blocks
 from .bridge_format import countdown, needs_attention, plain_capacity_reason, retry_text
 from .bridge_store import BridgeStore
 from .bridge_events import recent_hidden_kinds
 from .bridge_projection import ProjectionParams, Snapshot
-from .bridge_shared_capacity import failure_limits
 from .bridge_states import ACTIVE_OPERATION_STATUSES, FINISHED_MISSION_STATUSES
 from .bridge_vocab import mission_mode
 from .bridge_vocab import normalize_event_data
@@ -657,7 +656,11 @@ def _project_snapshot(
     ]
     rotations = mission["config"].get("routes") or mission["config"].get("providers") or ""
     rotation_count = len([item for item in str(rotations).split(",") if item.strip()])
-    configured_failure_budget = failure_limits(store, str(mission["id"]), rotation_count)[0] if rotation_count else None
+    configured_failure_budget = max(2, rotation_count * 2) if rotation_count else None
+    if rotation_count and bridge_group_store.is_member(store.db, str(mission["id"])):
+        from .bridge_shared_capacity import failure_limits  # loads the scheduler
+
+        configured_failure_budget = failure_limits(store, str(mission["id"]), rotation_count)[0]
     handoff_budget = (latest_handoff or {}).get("data", {}).get("max_failures")
     failure_budget = handoff_budget if isinstance(handoff_budget, int) else configured_failure_budget
     controller_data = (latest_controller or {}).get("data", {})
