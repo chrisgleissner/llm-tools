@@ -21,6 +21,7 @@ The operator plans paid work with these figures. Provider CLIs change their outp
 
 - A table can contain gaps.
 - When capacity cannot be determined, the scheduler waits for a limited time and then starts. It does not wait forever and does not claim that capacity exists.
+- When the operator starts a mission, Bridge launches an installed provider that is not known to be signed out at once, although its usage could not be read. It records this as an event that says the usage is unknown.
 
 Not met yet:
 
@@ -35,6 +36,7 @@ Not met yet:
 - [AGENTS.md](../../AGENTS.md), "Hard invariants" and "Scheduler invariants"
 - [Capacity model](../../llm_tools/capacity.py)
 - [Copilot billing fallback](../../llm_tools/common.py)
+- [Start with unknown usage](../../llm_tools/bridge_limit_watch.py), `_starts_with_unknown_usage`
 - [Usage documentation](../llm-usage.md)
 - [Capability matrix code](../../llm_tools/bridge_capabilities.py)
 - [Provider parser tests](../../tests/test_provider_parsers.py)

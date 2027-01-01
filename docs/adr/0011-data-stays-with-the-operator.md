@@ -22,11 +22,12 @@ Prompts, provider output and usage data can hold secrets. `docs/distributed/safe
 ## Consequences
 
 - The coordinator is the only component with a network port. It binds to the local machine unless the operator changes that.
+- The coordinator can check for a newer release. The setting `update_check` is off by default. When the operator turns it on, the coordinator asks the public GitHub releases API of this project once a day, or hourly after a failed request. It sends nothing that identifies the operator or the installation.
 - A new host name in the source needs a review.
 
 Not met yet:
 
-- D57 decides an update check for the coordinator. It is off by default and does not exist yet.
+- None found.
 
 ## How it is checked
 
@@ -38,5 +39,6 @@ Not met yet:
 - [Safe defaults test](../../tests/test_safe_defaults.py)
 - [README](../../README.md), "Privacy and safety"
 - [Worker TLS settings](../../llm_tools/bridge_worker.py), `tls_context`
+- [Coordinator update check](../../coordinator/src/update_check.rs) and [its default](../../coordinator/src/config.rs)
 - [Usage service](../../llm_tools/usage_service.py)
 - [DECISIONS](../distributed/DECISIONS.md), D4, D6, D57

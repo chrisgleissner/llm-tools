@@ -26,6 +26,7 @@ The operator runs other tmux sessions and provider CLIs on the same machine. The
 Not met yet:
 
 - When recording a new child process fails or a forced stop comes first, the program ends this child by number only, without comparing the start time. The places are `_record_process` in `bridge_runtime.py`, `_record_spawned_process` in `scheduler.py` and the terminal capture in `common.py`.
+- After a timeout, `run_gh` in `bridge_github.py` and `_run` in `bridge_notify.py` also end their own child by number without comparing the start time. The child has not been waited for at that moment, so its number cannot belong to another process, but the rule asks for the start time.
 
 ## How it is checked
 

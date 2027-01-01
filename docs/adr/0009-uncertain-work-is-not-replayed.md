@@ -14,7 +14,7 @@ A provider run can change files, push commits and use paid capacity. After a cra
 
 - The intent to start a provider is stored before the start.
 - When a run ends without a recorded exit, for example after a crash of the controller, its operation becomes `UNCERTAIN` and its task `BLOCKED`. An explicit act of the operator starts it again.
-- A run with a recorded exit may be repeated automatically. After a provider failure the task goes to the next provider, up to the failure budget of the mission. A run that the watchdog stopped (status 75) is handed on once per task; a second stop blocks the task.
+- A run with a recorded exit may be repeated automatically. After a provider failure the task goes to the next provider, up to the failure budget of the mission. A run that the watchdog stopped (status 75) is handed on once per task; a second stop blocks the task. A run that ended at a confirmed usage limit counts neither against the failure budget nor as the one stop by the watchdog.
 - A changing request carries an identifier. A second delivery returns the stored result and does not repeat the effect.
 - A failure in the middle of a change is reported as `uncertain`, not as `failed`.
 
@@ -36,6 +36,7 @@ Not met yet:
 
 - [Architecture](../llm-bridge/architecture.md), "State and interruption contracts"
 - [Handover after a failure](../../llm_tools/bridge_runtime.py), `after_iteration`
+- [Counting of failed runs](../../llm_tools/bridge_store.py), `continue_task_after_provider_failure`
 - [Command layer](../../llm_tools/bridge_commands.py)
 - [Worker tests](../../tests/test_bridge_worker.py)
 - [Status tests](../../tests/test_bridge_status_honesty.py)

@@ -25,6 +25,7 @@ A person with a coordinator token could otherwise change missions, type into ter
 
 Not met yet:
 
+- Open for the maintainer to confirm: `group create` turns on a commit for each task without `--commit`, because choosing it asks for branches that can be merged.
 - `ralph-robin` suspends the machine without an option when every provider is rate-limited (0014).
 - `llm-scheduler` and `ralph-robin` answer a recognised folder-trust question of a provider by default. `--no-auto-confirm` turns this off. A Bridge mission does it only with `--trust-folder`.
 - The table in `docs/distributed/safe-defaults.md` does not cover the coordinator defaults.

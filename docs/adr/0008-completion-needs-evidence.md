@@ -20,6 +20,7 @@ If a file of the verifier changed after the mission was created, a pass does not
 
 - Unattended completion needs a configured verifier.
 - An amended task loses its earlier evidence.
+- `llm-bridge mcp --allow-approval` lets an MCP client approve tasks. It is off by default and separate from `--allow-control`. An operator who turns it on hands the approval to that client.
 
 Not met yet:
 
@@ -33,5 +34,6 @@ Not met yet:
 
 - [Architecture](../llm-bridge/architecture.md), "Verification, steering and sessions"
 - [Verifier guard](../../llm_tools/bridge_verifier_guard.py) and [its test](../../tests/test_bridge_verifier_guard.py)
+- [MCP server](../../llm_tools/bridge_mcp.py), `APPROVAL_OPERATIONS`
 - [Safe defaults](../distributed/safe-defaults.md), "Changed verifier files"
 - [README](../../README.md), "Privacy and safety"

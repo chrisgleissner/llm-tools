@@ -102,4 +102,5 @@ Until the maintainer decides on this arrangement, the following applies as a pro
 - Confirm 0018, 0019 and 0020. They are Accepted because their Decision sections consist of the maintainer's words.
 - This folder beside `DECISIONS.md`, and the two proposed rules under "Write a record".
 - Whether starting `ralph-robin` counts as asking for the suspend (0014).
+- Whether choosing `group create` counts as turning on commits (0012).
 - Whether D45, one independent review for each release, stays beside 0020, which asks for a review of each change that touches a record.
