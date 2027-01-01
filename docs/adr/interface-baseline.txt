@@ -14,6 +14,7 @@ argument llm-bridge mission pr mission_ref
 argument llm-bridge proposal accept task_number
 argument llm-bridge proposal reject task_number
 argument llm-bridge station name
+argument llm-bridge status mission
 argument llm-bridge steer task_number
 argument llm-bridge task amend task_number
 argument llm-bridge task approve task_number
@@ -63,6 +64,19 @@ column managed_processes.process_start
 column managed_processes.status
 column managed_processes.task_id
 column managed_processes.updated_at
+column mission_group_members.group_id
+column mission_group_members.mission_id
+column mission_group_members.position
+column mission_group_members.waiting_since
+column mission_groups.at_once
+column mission_groups.complete
+column mission_groups.created_at
+column mission_groups.expected
+column mission_groups.id
+column mission_groups.merge_json
+column mission_groups.name
+column mission_groups.origin_branch
+column mission_groups.origin_cwd
 column mission_task_counts.key
 column mission_task_counts.mission_id
 column mission_task_counts.n
@@ -233,6 +247,16 @@ event controller-mode
 event controller-ownership
 event dependency-added
 event events-pruned
+event group-completed
+event group-delete-requested
+event group-deleted
+event group-joined
+event group-merge-failed
+event group-merge-held
+event group-merge-started
+event group-merged
+event group-place-wait
+event group-place-wait-ended
 event managed-process-exited
 event managed-process-prepared
 event managed-process-started
@@ -1413,6 +1437,8 @@ table amendments
 table commands
 table events
 table managed_processes
+table mission_group_members
+table mission_groups
 table mission_task_counts
 table missions
 table operations
