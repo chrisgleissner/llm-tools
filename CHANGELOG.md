@@ -26,8 +26,7 @@ Scripts: exit statuses and `--json` error objects now follow the [command-line c
 - Missions: TOML templates (`mission create --template`, `mission export`), a git worktree per mission (`--isolate worktree`), budgets (`--budget-runs`, `--budget-minutes`, `--budget-provider-changes`, `--budget-spend`) and `mission delete`. With `--isolate worktree` and a verifier, Bridge commits each task after it passes (`--commit none` turns that off).
 - Git and GitHub: Bridge can commit and push after a verified task (`--commit`, `--push`), take the objective from an issue (`--issue`), open a pull request (`--pr`) and turn failed checks and reviews into tasks (`--pr-feedback`). It never merges ([GitHub](./docs/llm-bridge/github.md)).
 - Notifications on the desktop, by command or by webhook, off until `[bridge.notify]` is set.
-- A usage-limit notice on a native provider's screen is detected; Bridge then rotates to another provider or shows that it waits.
-- A running native provider is told about tasks added or amended during its run (`task_notices = false` turns this off).
+- Native mode: a usage-limit notice on the provider's screen is detected, and a running provider is told about tasks added or amended during its run (`task_notices = false` turns this off).
 - `llm-bridge backup` and `restore`, `doctor --bundle` (a redacted diagnostic archive), `doctor --capabilities`, and an [uninstall guide](./docs/llm-bridge/uninstall.md).
 
 ### Changed
