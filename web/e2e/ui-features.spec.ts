@@ -39,7 +39,8 @@ test.describe("workers page", () => {
     await expect(result.locator("#worker-token")).toHaveText(/^[A-Za-z0-9_-]{43}$/);
     await expect(result).toContainText("llm-bridge worker enroll --name build-1");
     await expect(result.locator("pre.cmd")).not.toContainText("worker run");
-    await expect(page.locator(".toast.applied")).toContainText("Worker build-1 added");
+    // The toast of the setup can still be up: a toast stays over a change of page.
+    await expect(page.locator(".toast.applied", { hasText: "added" })).toContainText("Worker build-1 added");
     await expectAccessible(page, "worker added dialog");
     // Escape and the close button do not discard a token that is shown once without asking first.
     await page.keyboard.press("Escape");
