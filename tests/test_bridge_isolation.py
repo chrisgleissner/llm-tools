@@ -40,6 +40,8 @@ def repo(tmp_path) -> Path:
     path = tmp_path / "repo"
     path.mkdir()
     _git(path, "init", "-q", "-b", "main")
+    _git(path, "config", "user.name", "Tester")
+    _git(path, "config", "user.email", "tester@example.invalid")
     (path / "README.md").write_text("hello\n", encoding="utf-8")
     _git(path, "add", "README.md")
     _git(path, "commit", "-q", "-m", "first")

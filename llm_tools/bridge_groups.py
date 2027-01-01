@@ -405,12 +405,12 @@ def create(args: argparse.Namespace) -> dict[str, Any]:
 
 def _check_identity(cwd: str) -> None:
     """Refuse before any provider runs: without an author every member would be held when its first task is committed."""
-    from .bridge_publish import git
+    from .bridge_publish import check_identity
 
-    if all(git(cwd, "var", name).code == 0 for name in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
-        return
-    raise TransitionError("a group commits each verified task, but git has no name and email for the commits here. Set them, then run this command again:\n"
-                          '  git config --global user.name "Your Name"\n  git config --global user.email you@example.com')
+    try:
+        check_identity(cwd, "a group")
+    except ValueError as exc:
+        raise TransitionError(str(exc)) from None
 
 
 def _check_push(root: Path) -> None:

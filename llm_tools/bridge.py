@@ -1681,6 +1681,7 @@ def _orchestration_config(args: argparse.Namespace, config: dict[str, Any] | Non
         out["push_default_branch"] = True
     if out.get("commit", "none") != "none" or out.get("push", "never") != "never" or out.get("push_default_branch"):
         _publish_requirements(getattr(args, "isolate", "none") == "worktree", bool((config.get("verifier") or {}).get("argv")))
+        bridge_publish.check_identity(args.cwd, "--commit per-task")
     limits: dict[str, Any] = {key: getattr(args, name, None) for key, name in (("runs", "budget_runs"), ("wall_seconds", "budget_minutes"), ("provider_changes", "budget_provider_changes"), ("spend", "budget_spend"), ("currency", "budget_currency"))}
     budget: dict[str, Any] = {}
     for key, value in limits.items():
