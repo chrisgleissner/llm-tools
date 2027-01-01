@@ -188,7 +188,7 @@ def test_help_default_rotation_is_the_rotation_a_new_mission_gets(state: Path, c
     assert routes == ""
     text = _help(capsys, "mission", "create")
     assert f"(default: {providers})" in text and f"providers {providers}" in text
-    assert "(default:" not in text.split("--routes LIST comma-separated")[1].split("--acceptance")[0]
+    assert "(default:" not in text.split("--routes LIST comma-separated")[1].split("--isolate")[0]
     assert providers in " ".join(topic_text("quickstart").split())
     assert "built-in claude,codex,opencode" not in topic_text("quickstart") or providers == bridge.BUILTIN_PROVIDERS
 
