@@ -963,7 +963,7 @@ Second review follow-up. Replayed summaries (`replay: true` on the deferred `eve
 
 Decided by the lead under the maintainer's delegation of 2026-12-31.
 
-- Routes `jsRaw`: 114900 to 117000 bytes (measured 116937). Routes `jsGzip`: 47000 to 47800 bytes (measured 47705). Each cap is the measured size, with the release-engineering enrolment steps and the other merged web work included, rounded up to the next 100 bytes, without reserve.
+- Routes `jsRaw`: 114900 to 117000 bytes (measured 116914). Routes `jsGzip`: 47000 to 47700 bytes (measured 47692). Each cap is the measured size, with feat/bridge-agent-api (#132, which contains #100, #107 and #108) merged, rounded up to the next 100 bytes, without reserve.
 - The growth is the diagnostics view: the overall status, one row per check with its fix, and the backup panel. It is lazily loaded.
 - Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000) and the 2.5 s LCP limit, because every visit pays for them.
 
@@ -971,6 +971,6 @@ Decided by the lead under the maintainer's delegation of 2026-12-31.
 
 Decided by the lead under the maintainer's delegation of 2026-12-31.
 
-- Routes `jsRaw`: 117000 (D58) to 121600 bytes (measured 121526). Routes `jsGzip`: 47800 to 50000 bytes (measured 49906). Against main the caps move from 114900 and 47000. Each cap is the measured size rounded up to the next 100 bytes, without reserve.
+- Routes `jsRaw`: 117000 (D58) to 121500 bytes (measured 121490). Routes `jsGzip`: 47700 to 49900 bytes (measured 49883). Against main the caps move from 114900 and 47000. Each cap is the measured size rounded up to the next 100 bytes, without reserve.
 - The growth is lazily loaded feature code: the alerts chunk (worker offline and rate limit lifted alerts, browser notification opt-in and delivery) and the command palette and shortcut list, on top of the diagnostics view (D58).
-- Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000) and the 2.5 s LCP limit, because every visit pays for them. Initial JavaScript was 327 bytes over `jsGzip`; notification code and shortcut wording moved to lazy chunks, which the budget test counts in routes. It is now 31989 bytes. The alerts chunk is requested one second after the page shell is up: requested at once it raised the LCP of the mission page by about 200 ms in Lighthouse.
+- Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000) and the 2.5 s LCP limit, because every visit pays for them. Initial JavaScript was 327 bytes over `jsGzip`; notification code and shortcut wording moved to lazy chunks, which the budget test counts in routes. It is now 31982 bytes. The alerts chunk is requested one second after the page shell is up: requested at once it raised the LCP of the mission page by about 200 ms in Lighthouse.

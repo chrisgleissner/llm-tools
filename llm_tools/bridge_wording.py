@@ -78,5 +78,28 @@ def proposals_row(surface: Surface, pending: int, mission_id: str = "") -> str:
     return f"{pending} proposed task{plural} await your decision · {command_text(surface, 'proposal list', mission_id)}"
 
 
+def notification_next(condition: str, kind: str, mission_id: str, tasks: tuple[int, ...]) -> str:
+    """The next step a notification carries. It names commands and task numbers, never task or provider text."""
+    events = command_text("cli", "events", mission_id)
+    number = str(tasks[0]) if tasks else ""
+    if kind == "approval":
+        return approval_row("cli", list(tasks), mission_id)
+    if kind == "proposal":
+        return f"agent task proposals to review · {command_text('cli', 'proposal list', mission_id)}"
+    if kind == "provider":
+        return f"the provider is waiting for your input · {command_text('cli', 'attach', mission_id)}"
+    if kind == "question":
+        return f"task {number} asked a question · {command_text('cli', 'status', mission_id)}"
+    if condition == "limit":
+        return f"waiting for provider capacity · {command_text('cli', 'status', mission_id)}"
+    if condition == "finished":
+        return finished_next("COMPLETED", "cli", mission_id) or ""
+    if kind == "hold":
+        return f"Bridge paused the mission · {command_text('cli', 'status', mission_id)}"
+    subject = f"task {number}" if number else "the mission"
+    state = {"blocked": "is blocked", "failed": "failed"}.get(condition, "is waiting for you")
+    return f"{subject} {state} · inspect with: {events}"
+
+
 def _run_or_type(surface: Surface, command: str) -> str:
     return f"type {command}" if surface == "console" else f"run: {command}"

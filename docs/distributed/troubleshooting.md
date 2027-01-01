@@ -104,6 +104,10 @@ HTTP 409: a token with the requested name already exists. Choose a different tok
 
 HTTP 401: authentication is missing or invalid, or a worker token or required worker client certificate is invalid. Provide valid credentials and, when mutual TLS is enabled, the matching worker certificate.
 
+### uncertain-outcome
+
+HTTP 409: the worker could not determine whether the operation completed. Open the command named in the `Location` header and check the mission before sending the change again.
+
 ### unknown-command
 
 HTTP 404: no command has the requested `request_id`. Check the ID and query the command that was submitted.

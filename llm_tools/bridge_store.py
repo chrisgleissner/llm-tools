@@ -930,7 +930,9 @@ class BridgeStore:
         order: int | None = None,
         depends_on: list[int] | tuple[int, ...] = (),
         acceptance: list[str] | tuple[str, ...] = (),
+        config_values: dict[str, Any] | None = None,
     ) -> int:
+        """Add a task; ``config_values`` are saved in the same transaction (pull request feedback marks what it used)."""
         if not prompt:
             raise ValueError("task prompt must be non-empty")
         now = utc_now()
@@ -947,6 +949,8 @@ class BridgeStore:
             for dep in depends_on:
                 self._add_dependency_locked(mission_id, task_id, int(dep))
             self._event(mission_id, "task-added", {"title": title or derive_title(prompt), "priority": int(priority)}, task_id=task_id)
+            if config_values:
+                self.set_mission_config_values(mission_id, config_values, event_kind="pull-request-updated")
             if mission["status"] == "COMPLETED":
                 # A finished mission takes follow-up work: it goes back to the
                 # not-started state, which `start` continues from.  This is the one
@@ -1891,6 +1895,36 @@ class BridgeStore:
         else:
             how, text = status.lower(), f"task {ordinal} is {status.lower()}"
         self._event(mission_id, "review-hold-released", {"task_ordinal": ordinal, "marker": marker, "how": how, "summary": f"hold released · {text}"}, task_id=task_id)
+
+    def verifier_running_tasks(self, mission_id: str, *, earlier_owner: Mapping[str, Any] | None = None) -> list[sqlite3.Row]:
+        """``id`` and ``ordinal`` of VERIFYING tasks whose verifier a live controller has yet to finish.
+
+        The controller writes ``verifier-due``, with its own identity, before a run can reach VERIFYING,
+        and ``verifier-done`` when its verifier returns. A due event counts only while that controller
+        holds the mission lock, so neither a crash nor a restart keeps the operator from deciding.
+        ``earlier_owner`` is the holder seen before a read transaction began: one that has exited
+        since is still the verifying controller in that older view.
+        """
+        rows = self.db.execute(
+            "SELECT t.id,t.ordinal,json_extract(e.data_json,'$.controller.pid') AS pid,"
+            "json_extract(e.data_json,'$.controller.process_start') AS process_start "
+            "FROM tasks t JOIN events e ON e.id="
+            "(SELECT MAX(d.id) FROM events d WHERE d.mission_id=t.mission_id AND d.kind='verifier-due' AND json_extract(d.data_json,'$.task_id')=t.id) "
+            "WHERE t.mission_id=? AND t.status='VERIFYING' AND NOT EXISTS "
+            "(SELECT 1 FROM events f WHERE f.mission_id=t.mission_id AND f.kind='verifier-done' AND json_extract(f.data_json,'$.task_id')=t.id AND f.id>e.id)",
+            (mission_id,),
+        ).fetchall()
+        if not rows:
+            return []
+        owners = [self.controller_owner(mission_id), earlier_owner or {}]
+        return [row for row in rows if row["pid"] is not None and any((row["pid"], row["process_start"]) == (owner.get("pid"), owner.get("process_start")) for owner in owners if owner)]
+
+    def controller_owner(self, mission_id: str) -> dict[str, Any]:
+        """The identity of the controller that holds the mission lock now, or ``{}``."""
+        try:
+            return MissionLock.read_owner(default_state_dir() / "locks", mission_id)
+        except (OSError, ValueError):
+            return {}
 
     def record_verification_attempt(self, task_id: int, result: dict[str, Any]) -> None:
         with self._transaction():

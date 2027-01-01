@@ -22,6 +22,7 @@ Related guides:
 | --- | --- |
 | Install Bridge and start a first mission | [Install and create a mission](#install-and-create-a-mission) |
 | Script Bridge, read exit codes, report a bug | [Command-line use](#command-line-use) |
+| Be told when a mission needs you or finishes | [Notifications](#notifications) |
 | Work in the console and its views | [Daily console use](#daily-console-use) |
 | Add, verify, approve or reject tasks | [Tasks and verification](#task-ordering-and-verification) |
 | Pause, stop, resume or cancel work | [Attach, pause, stop, and resume](#attach-pause-stop-and-resume) |
@@ -300,6 +301,7 @@ Pagination by list command:
 | 2 | Usage error: unknown command or option, a value that is not valid, a command refused for a managed provider. |
 | 3 | Not found or ambiguous: no such mission, task, ID prefix or folder mission, or a prefix that matches several; also `task output`/`task diff` when there is nothing to show. With `--target`, 3 also means the target did not answer (the request stays queued). |
 | 4 | Wrong state: the mission or task is not in a state that allows the command (`start` on a cancelled mission, `task approve` on a task that is not in review, `finish` without a native provider, `attach` without a station, `mission delete` on a running mission). |
+| 124 | `wait` only: `--timeout` passed before the condition was met. |
 
 With `--json`, an error is printed on standard output (not standard error), with
 the same exit status:
@@ -346,7 +348,13 @@ llm-bridge status --mission MISSION_ID
 llm-bridge events --mission MISSION_ID --limit 20
 llm-bridge events --mission MISSION_ID --since 10m --follow
 llm-bridge doctor --mission MISSION_ID
+llm-bridge wait MISSION_ID --timeout 600 --json
 ```
+
+`llm-bridge wait` blocks until a mission needs you or finishes. See
+[agent-api.md](agent-api.md#waiting) for the conditions and the output.
+Coding agents can use `llm-bridge mcp` and `llm-bridge skill`; see
+[agent-api.md](agent-api.md).
 
 `status` reports the mission, tasks and their states, recent operations, pending
 commands and recent events. `--json` selects machine-readable output. It does not
@@ -1072,6 +1080,50 @@ Measured overhead:
   context. Distinct task content and stored original text are preserved.
 - No equivalent direct-provider run has established marginal token overhead or
   parity.
+
+## GitHub issues and pull requests
+
+`mission create --issue REF` takes the objective from a GitHub issue, and `--pr draft|ready` opens a pull
+request after the last task passes. `llm-bridge mission pr ID` shows the pull request, its checks and the
+feedback rounds used. See [GitHub issues and pull requests](github.md) for the settings and limits.
+
+## Notifications
+
+The mission controller can report a mission to you outside the terminal. All channels are off until
+the operator's config has a `[bridge.notify]` table ([configuration](../configuration.md#notifications)).
+
+| `on` value | Sent when |
+| --- | --- |
+| `needs-you` | A task awaits your review, a provider asks a question, or proposed tasks await a decision. |
+| `blocked` | A task is blocked, or Bridge paused the mission (budget, commit or push). |
+| `failed` | A task or the mission failed. |
+| `finished` | The mission completed. |
+| `limit` | A provider reported a usage limit, or the mission waits for capacity. Not in the default list. |
+
+A message holds the mission ID and name, the condition, the mission status, one next-step sentence
+and a timestamp. It holds no prompt text, provider output or paths. The `command` channel and the
+`json` webhook format receive exactly this object:
+
+```json
+{"mission_id": "…", "mission_name": "demo", "condition": "finished", "status": "COMPLETED", "next_step": "…", "timestamp": "2027-01-01T12:00:00+00:00"}
+```
+
+Delivery rules:
+
+- Each occurrence is sent once, also after a controller restart. The same condition of one mission is
+  sent at most once in 5 minutes; further occurrences in that time are dropped.
+- What already holds when a controller starts is not sent. Nothing is sent while a mission is
+  stopping, stopped or cancelled.
+- The controller looks every 3 seconds and sends a condition that holds for two looks. A completed or
+  failed mission is sent at once.
+- Each channel has its own queue and a 5 second timeout. A failure does not affect the mission. It is
+  recorded as a `notification-failed` event, at most once per channel per hour. When the controller
+  exits it waits up to 6 seconds for queued messages.
+- Only a running controller sends. A controller process that is killed reports nothing.
+
+`llm-bridge notify --test` sends a test message through each configured channel and exits 1 when one
+fails or none is configured. `llm-bridge doctor` lists the channels and whether each can be used; it
+does not contact the webhook.
 
 ## Attach, pause, stop, and resume
 

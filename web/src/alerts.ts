@@ -148,11 +148,11 @@ export function mountAlerts(go: (path: string) => void): () => void {
     for (const p of liftedLimits(waiting, snapshot.providers ?? [], target)) notice(`limit/${p}`, `${p.charAt(0).toUpperCase()}${p.slice(1)} has capacity again. The rate limit has lifted.`, "Open usage", "/usage");
   });
   const unStore = subscribe(check);
-  const timer = window.setInterval(check, 30_000);
+  const timer = setInterval(check, 30_000);
   check();
   return () => {
     unUsage();
     unStore();
-    window.clearInterval(timer);
+    clearInterval(timer);
   };
 }

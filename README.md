@@ -166,9 +166,12 @@ navigation remain explicit. Monitoring starts no model calls. See the
 - **Sleep to a known credit reset.** Use `llm-bridge suspend-until-credits --mission ID` or **Suspend until credits recover** in Actions. With opt-in enabled and its controller running, Bridge also prearms a recovery wake for manual OS suspend while waiting for credits, including paused missions and detached UIs. See [power prerequisites and safety](./docs/llm-bridge/operations.md#suspend-until-credits-recover).
 - **Many missions, many repos.** `Ctrl-]` then `m` jumps between them; on the CLI, use an ID prefix or just `cd` into the folder.
 - **Reusable missions.** `llm-bridge mission create --template NAME|PATH` creates a mission from a TOML template (objective, tasks, dependencies, verifier, rotation, policy); `llm-bridge mission export ID --template PATH` writes one. A template verifier is hashed like any other. See [Mission templates](./docs/llm-bridge/templates.md).
+- **Scripts can wait.** `llm-bridge wait ID` blocks until a mission needs you or finishes (exit status 124 on `--timeout`). Agents can use `llm-bridge mcp` (an MCP server, read-only unless `--allow-control`) and `llm-bridge skill --install claude` or `codex`. See [Agent interface](./docs/llm-bridge/agent-api.md).
 - **Old missions can go.** `llm-bridge mission delete ID` removes a finished or never-started mission with its tasks, events and logs, and its copy on a coordinator. It asks first (`--yes` skips the question) and refuses a running one with exit status 4. See [Deleting a mission](./docs/llm-bridge/operations.md#deleting-a-mission).
 
 Day one is in [Your first Bridge mission](#your-first-bridge-mission).
+
+**GitHub loop.** `mission create --issue 12 --pr draft --pr-feedback checks,reviews` (with `--isolate worktree`, a verifier, `--commit` and `--push`) takes the objective from an issue, opens a pull request and turns failed checks and trusted review comments into tasks. It uses the `gh` CLI and never merges or comments. See [GitHub issues and pull requests](./docs/llm-bridge/github.md).
 
 In a station, `Ctrl-]` is the prefix:
 
@@ -195,6 +198,10 @@ global defaults with `[bridge].teams` and `[bridge].token_spend` in
 mission; older missions without saved policy keep their original prompts until
 explicitly configured. The [Bridge operations guide](./docs/llm-bridge/operations.md#provider-native-teams-and-token-spend-preference)
 covers the three preferences, provider fallback, and repeated-invocation prompt overhead.
+
+Bridge can notify you when a mission needs you, is blocked, finishes or fails: desktop notification,
+a command, or a webhook (JSON, Slack or ntfy). All are off until `[bridge.notify]` is set; check it
+with `llm-bridge notify --test`. See [Notifications](./docs/llm-bridge/operations.md#notifications).
 
 [User guide →](./docs/llm-bridge/guide.md) · [Go deeper →](./docs/llm-bridge/operations.md)
 
@@ -367,6 +374,7 @@ No telemetry and no network listener. Quota reads use your existing provider cre
 
 ## More
 
+- [Comparison with herdr, Agent Orchestrator and OpenIDEA](./docs/comparison.md)
 - Docs: [Bridge user guide](./docs/llm-bridge/guide.md) · [Bridge troubleshooting](./docs/llm-bridge/troubleshooting.md) · [Bridge operations](./docs/llm-bridge/operations.md) · [llm-usage](./docs/llm-usage.md) · [llm-scheduler](./docs/llm-scheduler.md) · [ralph-robin](./docs/ralph-robin.md) · [Configuration](./docs/configuration.md) · [Reference](./docs/reference.md)
 - Needs Python 3.11+ and your provider CLIs; the Bridge console and missions need Linux and `tmux` (macOS runs the usage tools and the remote client; Windows runs the remote client). Suspend and wake (`ralph-robin`, `llm-sleep-soak`, Bridge sleep) are supported on Linux with systemd only. Changes are listed in the [changelog](./CHANGELOG.md), which follows semantic versioning; the version is in `pyproject.toml`.
 - Contributing: [small, focused PRs](./docs/reference.md#contributing).

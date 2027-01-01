@@ -140,7 +140,7 @@ async fn worker_only_listener_requires_a_matching_ca_issued_client_certificate()
         for cert in CertificateDer::pem_slice_iter(&std::fs::read(env.dir.join("ca.pem")).unwrap()) {
             roots.add(cert.unwrap()).unwrap();
         }
-        let builder = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+        let builder = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(bridge_coordinator::certs::ring_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(roots);
@@ -373,15 +373,17 @@ async fn command_round_trip() {
     assert_eq!(cmd["type"], "command");
     assert_eq!(cmd["generation"], 1);
     assert_eq!(cmd["worker_id"], "wid1");
-    assert_eq!(cmd["payload"]["request_id"], "req-1");
+    let id = entry["request_id"].as_str().unwrap().to_string();
+    assert!(id.starts_with("cmd-"), "{entry}");
+    assert_eq!(cmd["payload"]["request_id"], id.as_str());
     assert_eq!(cmd["payload"]["target"], "local");
-    fw.send("command.ack", json!({"request_id": "req-1", "status": "received"})).await;
+    fw.send("command.ack", json!({"request_id": id, "status": "received"})).await;
     fw.barrier().await;
-    assert_eq!(api.get("/api/v1/commands/req-1").await.1["state"], "acked");
-    let result = json!({"schema_version": 1, "request_id": "req-1", "operation": "task.add", "outcome": "applied", "result": {"task": 1}, "error": null});
+    assert_eq!(api.get(&format!("/api/v1/commands/{id}")).await.1["state"], "acked");
+    let result = json!({"schema_version": 1, "request_id": id, "operation": "task.add", "outcome": "applied", "result": {"task": 1}, "error": null});
     fw.send("command.result", result.clone()).await;
     fw.barrier().await;
-    let (st, done) = api.get("/api/v1/commands/req-1").await;
+    let (st, done) = api.get(&format!("/api/v1/commands/{id}")).await;
     assert_eq!((st, done["state"].as_str()), (200, Some("done")));
     assert_eq!(done["result"], result);
     // a repeated or unknown result is ignored
@@ -393,7 +395,7 @@ async fn command_round_trip() {
     .await;
     fw.barrier().await;
     assert_eq!(api.get("/api/v1/commands/ghost").await.0, 404);
-    assert_eq!(api.get("/api/v1/commands/req-1").await.1["result"], result);
+    assert_eq!(api.get(&format!("/api/v1/commands/{id}")).await.1["result"], result);
 
     // wait_ms returns the result of a read operation once the worker answers
     let api2 = api.c.clone();
@@ -405,10 +407,11 @@ async fn command_round_trip() {
         rb.send().await.unwrap().json::<Value>().await.unwrap()
     });
     let cmd = fw.recv().await;
-    assert_eq!(cmd["payload"]["request_id"], "req-wait");
+    let wait_id = cmd["payload"]["request_id"].as_str().unwrap().to_string();
+    assert_ne!(wait_id, "req-wait");
     fw.send(
         "command.result",
-        json!({"schema_version": 1, "request_id": "req-wait", "operation": "mission.list", "outcome": "ok", "result": {"missions": []}, "error": null}),
+        json!({"schema_version": 1, "request_id": wait_id, "operation": "mission.list", "outcome": "ok", "result": {"missions": []}, "error": null}),
     )
     .await;
     let body = waiting.await.unwrap();
@@ -419,7 +422,7 @@ async fn command_round_trip() {
     let audit = env.srv.state.db.audit_list(50).unwrap();
     let rows: Vec<_> = audit.iter().filter(|r| r["action"] == "command.submit").collect();
     assert_eq!(rows.len(), 1, "only mutating operations are audited: {audit:?}");
-    assert!(rows[0]["detail"].as_str().unwrap().contains("req-1"));
+    assert!(rows[0]["detail"].as_str().unwrap().contains(id.as_str()));
     env.stop().await;
 }
 
@@ -439,7 +442,9 @@ async fn redelivery_after_reconnect_and_generation() {
     assert_eq!(api.get("/api/v1/workers").await.1["workers"][0]["generation"], 2);
 
     // submit, receive, drop without acknowledging
-    assert_eq!(api.post("/api/v1/commands", submit("req-r")).await.0, 202);
+    let (st, posted) = api.post("/api/v1/commands", submit("req-r")).await;
+    assert_eq!(st, 202);
+    let req_r = posted["request_id"].as_str().unwrap().to_string();
     let cmd = b.recv().await;
     assert_eq!(cmd["generation"], 2);
     b.ws.close(None).await.ok();
@@ -454,8 +459,10 @@ async fn redelivery_after_reconnect_and_generation() {
     }
     assert!(!env.srv.state.hub.online("w1"), "the coordinator never noticed the closed connection");
     // offline: the command is journaled and queued
-    assert_eq!(api.post("/api/v1/commands", submit("req-off")).await.0, 202);
-    let (st, e) = api.get("/api/v1/commands/req-off").await;
+    let (st, posted) = api.post("/api/v1/commands", submit("req-off")).await;
+    assert_eq!(st, 202);
+    let req_off = posted["request_id"].as_str().unwrap().to_string();
+    let (st, e) = api.get(&format!("/api/v1/commands/{req_off}")).await;
     assert_eq!((st, e["state"].as_str()), (200, Some("pending")));
 
     // reconnect: both are redelivered in order with the new generation
@@ -465,29 +472,29 @@ async fn redelivery_after_reconnect_and_generation() {
     let second = c.recv().await;
     assert_eq!(
         (first["payload"]["request_id"].as_str(), second["payload"]["request_id"].as_str()),
-        (Some("req-r"), Some("req-off"))
+        (Some(req_r.as_str()), Some(req_off.as_str()))
     );
     assert_eq!(first["generation"], 3);
-    assert_eq!(api.get("/api/v1/commands/req-r").await.1["state"], "sent");
+    assert_eq!(api.get(&format!("/api/v1/commands/{req_r}")).await.1["state"], "sent");
     // still no ack: another reconnect redelivers again (worker-side idempotence handles duplicates)
     drop(c);
     let (mut d, _) = Fw::connect(&env, &token, "wid1", 0).await;
     let again = d.recv().await;
-    assert_eq!(again["payload"]["request_id"], "req-r");
-    d.send("command.ack", json!({"request_id": "req-r", "status": "duplicate"})).await;
+    assert_eq!(again["payload"]["request_id"], req_r.as_str());
+    d.send("command.ack", json!({"request_id": req_r, "status": "duplicate"})).await;
     d.send(
         "command.result",
-        json!({"schema_version": 1, "request_id": "req-r", "operation": "task.add", "outcome": "applied", "result": null, "error": null}),
+        json!({"schema_version": 1, "request_id": req_r, "operation": "task.add", "outcome": "applied", "result": null, "error": null}),
     )
     .await;
     let second = d.recv().await;
-    assert_eq!(second["payload"]["request_id"], "req-off");
+    assert_eq!(second["payload"]["request_id"], req_off.as_str());
     d.barrier().await;
-    assert_eq!(api.get("/api/v1/commands/req-r").await.1["state"], "done");
+    assert_eq!(api.get(&format!("/api/v1/commands/{req_r}")).await.1["state"], "done");
     // done commands are not redelivered
     drop(d);
     let (mut e, _) = Fw::connect(&env, &token, "wid1", 0).await;
-    assert_eq!(e.recv().await["payload"]["request_id"], "req-off");
+    assert_eq!(e.recv().await["payload"]["request_id"], req_off.as_str());
     e.barrier().await;
     // graceful shutdown closes live worker connections within the time limit
     let stopped = tokio::spawn(env.stop());
@@ -575,8 +582,13 @@ async fn request_id_idempotence_and_refusals() {
     let (s1, e1) = api.post("/api/v1/commands", submit("same")).await;
     let (s2, e2) = api.post("/api/v1/commands", submit("same")).await;
     assert_eq!((s1, s2), (202, 202));
+    // the stored id is generated; the same key from the same principal replays the original row
+    let id1 = e1["request_id"].as_str().unwrap();
+    assert!(id1.starts_with("cmd-"), "{e1}");
+    assert_ne!(id1, "same");
+    assert_eq!(e1["request_id"], e2["request_id"]);
     assert_eq!(e1["created_at"], e2["created_at"]);
-    assert_eq!(fw.recv().await["payload"]["request_id"], "same");
+    assert_eq!(fw.recv().await["payload"]["request_id"], id1);
     fw.barrier().await; // no second delivery queued before the pong
                         // same id, different payload: conflict
     let keyed = api
@@ -585,10 +597,12 @@ async fn request_id_idempotence_and_refusals() {
         .json(&submit("body-key-a"));
     let response = keyed.send().await.unwrap();
     assert_eq!(response.status().as_u16(), 202);
-    assert_eq!(response.headers()["location"], "/api/v1/commands/header-key");
+    let location = response.headers()["location"].to_str().unwrap().to_string();
     let first: serde_json::Value = response.json().await.unwrap();
-    assert_eq!(first["request_id"], "header-key");
-    assert_eq!(fw.recv().await["payload"]["request_id"], "header-key");
+    let header_id = first["request_id"].as_str().unwrap().to_string();
+    assert_eq!(location, format!("/api/v1/commands/{header_id}"));
+    assert_ne!(header_id, "header-key");
+    assert_eq!(fw.recv().await["payload"]["request_id"], header_id.as_str());
     fw.barrier().await;
     let retry = api
         .rb(reqwest::Method::POST, "/api/v1/commands")
@@ -597,17 +611,19 @@ async fn request_id_idempotence_and_refusals() {
     let (status, second) = api.send(retry).await;
     assert_eq!(status, 202);
     assert_eq!(first["created_at"], second["created_at"]);
+    assert_eq!(second["request_id"], header_id.as_str());
     fw.barrier().await;
     let mut other = submit("same");
     other["request"]["params"] = json!({"title": "different"});
     let (st, body) = api.post("/api/v1/commands", other).await;
     assert_eq!((st, body["error"]["code"].as_str()), (409, Some("request-id-conflict")));
-    // unsupported operation is refused without sending
+    // unsupported operation is refused without sending or journaling
+    let stored = env.command_rows();
     let (st, body) = api
         .post("/api/v1/commands", json!({"target": "w1", "request": request("u1", "mission.teleport")}))
         .await;
     assert_eq!((st, body["error"]["code"].as_str()), (422, Some("unsupported-operation")));
-    assert_eq!(api.get("/api/v1/commands/u1").await.0, 404);
+    assert_eq!(env.command_rows(), stored);
     // unknown and malformed targets and requests
     let (st, body) = api
         .post("/api/v1/commands", json!({"target": "nobody", "request": request("u2", "task.add")}))
@@ -743,6 +759,90 @@ async fn stream_broadcast() {
     env.stop().await;
 }
 
+fn token_api(env: &Env, name: &str, scope: &str) -> Api {
+    let secret = bridge_coordinator::auth::random_token();
+    let hash = bridge_coordinator::auth::sha256_hex(&secret);
+    assert!(env.srv.state.db.token_create_scoped(name, &hash, None, &[scope.to_string()]).unwrap());
+    let mut api = env.api();
+    api.bearer = Some(secret);
+    api
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operate_only_token_submits_writes_but_not_reads() {
+    let env = boot().await;
+    let admin = env.admin().await;
+    let token = admin.add_worker("w1").await;
+    let (_worker, _) = Fw::connect_settled(&env, &token, "wid1", 0).await; // the hello advertises the operations
+    let operator = token_api(&env, "operator", "operate");
+    let (status, body) = operator.post("/api/v1/commands", submit("op-write")).await;
+    assert_eq!(status, 202, "{body}");
+    let (status, body) = operator
+        .post("/api/v1/commands", json!({"target": "w1", "request": request("op-read", "task.list")}))
+        .await;
+    assert_eq!((status, body["error"]["code"].as_str()), (403, Some("insufficient-scope")), "{body}");
+    env.stop().await;
+}
+
+/// The worker keeps its own journal of command ids. A retry after the coordinator pruned its row must reach it
+/// under the same id, and another principal's identical key under a different one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_after_pruning_keeps_the_command_id() {
+    let env = boot().await;
+    let admin = env.admin().await;
+    let token = admin.add_worker("w1").await;
+    let (_worker, _) = Fw::connect_settled(&env, &token, "wid1", 0).await; // the hello advertises the operations
+    let operator = token_api(&env, "operator", "operate");
+    let (_, first) = admin.post("/api/v1/commands", submit("same-key")).await;
+    let (_, other) = operator.post("/api/v1/commands", submit("same-key")).await;
+    rusqlite::Connection::open(bridge_coordinator::db_path(&env.dir))
+        .unwrap()
+        .execute("DELETE FROM commands", [])
+        .unwrap();
+    let (status, retried) = admin.post("/api/v1/commands", submit("same-key")).await;
+    assert_eq!(status, 202, "{retried}");
+    assert_eq!(retried["request_id"], first["request_id"]);
+    assert_ne!(other["request_id"], first["request_id"]);
+    env.stop().await;
+}
+
+/// `/stream` names a command only to its creator and to admins, as `GET /commands/{id}` does.
+#[tokio::test(flavor = "multi_thread")]
+async fn stream_shows_commands_only_to_their_creator_and_admins() {
+    let env = boot().await;
+    let admin = env.admin().await;
+    let token = admin.add_worker("w1").await;
+    let reader = token_api(&env, "reader", "read");
+    let (mut fw, _) = Fw::connect_settled(&env, &token, "wid1", 0).await;
+    let origin = env.origin();
+    let cookie = format!("__Host-bridge_session={}", admin.cookie.as_ref().unwrap());
+    let bearer = format!("Bearer {}", reader.bearer.as_ref().unwrap());
+    let mut admin_stream = env.ws("/api/v1/stream", &[("cookie", &cookie), ("origin", &origin)]).await.unwrap();
+    let mut reader_stream = env.ws("/api/v1/stream", &[("authorization", &bearer)]).await.unwrap();
+    let (_, hidden) = admin.post("/api/v1/commands", submit("admin-write")).await;
+    fw.recv().await;
+    let (status, own) = reader
+        .post("/api/v1/commands", json!({"target": "w1", "request": request("own-read", "task.list")}))
+        .await;
+    assert_eq!(status, 202, "{own}");
+    loop {
+        let m = next(&mut reader_stream).await;
+        if m["type"] == "command" {
+            assert_eq!(m["command"]["request_id"], own["request_id"], "{m}");
+            assert!(m["command"].get("creator").is_none(), "{m}");
+            break;
+        }
+    }
+    let mut seen = Vec::new();
+    while !(seen.contains(&hidden["request_id"]) && seen.contains(&own["request_id"])) {
+        let m = next(&mut admin_stream).await;
+        if m["type"] == "command" {
+            seen.push(m["command"]["request_id"].clone());
+        }
+    }
+    env.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn oversized_command_request_is_refused_with_documented_problem() {
     let env = boot().await;
@@ -828,14 +928,14 @@ fn hub_fanout_keeps_only_small_change_notifications_for_multiple_browsers() {
     let mut browser_two = hub.stream.subscribe();
     hub.publish(json!({"type": "event", "worker": "w1", "cursor": 7, "events": [{"data": "x".repeat(200_000)}]}));
     for browser in [&mut browser_one, &mut browser_two] {
-        let message = browser.try_recv().unwrap();
+        let (_, message) = browser.try_recv().unwrap();
         assert!(message.len() <= MAX_STREAM_MESSAGE_BYTES);
         let value: Value = serde_json::from_str(&message).unwrap();
         assert!(value.get("events").is_none());
         assert_eq!(value["cursor"], 7);
     }
     hub.publish(json!({"type": "command", "command": {"request": {"params": "x".repeat(200_000)}, "result": {"result": "x".repeat(200_000)}}}));
-    let message = browser_one.try_recv().unwrap();
+    let (_, message) = browser_one.try_recv().unwrap();
     assert!(message.len() <= MAX_STREAM_MESSAGE_BYTES);
     let value: Value = serde_json::from_str(&message).unwrap();
     assert!(value["command"].get("request").is_none());
@@ -852,7 +952,7 @@ async fn tls_versions_and_suites() {
         roots.add(c.unwrap()).unwrap();
     }
     let connect = |versions: &[&'static rustls::SupportedProtocolVersion]| {
-        let cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+        let cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(bridge_coordinator::certs::ring_provider()))
             .with_protocol_versions(versions)
             .unwrap()
             .with_root_certificates(roots.clone())
@@ -939,20 +1039,29 @@ async fn reads_for_an_offline_worker_are_refused_and_writes_stay_queued() {
     for (id, op) in [("read-1", "mission.list"), ("read-2", "mission.status")] {
         let (st, body) = api.post("/api/v1/commands", json!({"target": "w1", "request": request(id, op)})).await;
         assert_eq!((st, body["error"]["code"].as_str()), (503, Some("worker-offline")), "{body}");
-        assert_eq!(api.get(&format!("/api/v1/commands/{id}")).await.0, 404, "a refused read must not be journaled");
+        assert_eq!(env.command_rows(), 0, "a refused read must not be journaled");
     }
+    assert_eq!(
+        api.get("/api/v1/diagnostics").await.1["command_queue_depths"]
+            .get("w1")
+            .cloned()
+            .unwrap_or(json!({})),
+        json!({}),
+        "a refused read must not be journaled"
+    );
     let (st, body) = api.get("/api/v1/missions/m1?worker=w1").await;
     assert_eq!((st, body["error"]["code"].as_str()), (503, Some("worker-offline")), "{body}");
     let (st, body) = api.get("/api/v1/missions/m1/tasks?worker=w1").await;
     assert_eq!((st, body["error"]["code"].as_str()), (503, Some("worker-offline")), "{body}");
 
     // A write is queued as before and is delivered once after the reconnect, with no read before it.
-    assert_eq!(api.post("/api/v1/commands", submit("write-1")).await.0, 202);
+    let (st, posted) = api.post("/api/v1/commands", submit("write-1")).await;
+    assert_eq!(st, 202);
     let (mut fw, _) = Fw::connect(&env, &token, "wid1", 0).await;
     let delivered = fw.recv().await;
-    assert_eq!(delivered["payload"]["request_id"], "write-1");
+    assert_eq!(delivered["payload"]["request_id"], posted["request_id"]);
     fw.barrier().await; // anything else queued would have arrived before the pong
-    assert_eq!(api.get("/api/v1/commands/read-1").await.0, 404);
+    assert_eq!(env.command_rows(), 1, "only the write is journaled");
     env.stop().await;
 }
 
@@ -965,11 +1074,12 @@ async fn a_read_command_polled_while_the_disconnect_is_committing_is_seen_finish
     let api = env.admin().await;
     let token = api.add_worker("w1").await;
     let (mut fw, _) = Fw::connect(&env, &token, "wid1", 0).await;
-    let (st, _) = api
+    let (st, posted) = api
         .post("/api/v1/commands", json!({"target": "w1", "request": request("read-slow", "mission.list")}))
         .await;
     assert_eq!(st, 202);
-    assert_eq!(fw.recv().await["payload"]["request_id"], "read-slow");
+    let read_slow = posted["request_id"].as_str().unwrap().to_string();
+    assert_eq!(fw.recv().await["payload"]["request_id"], read_slow.as_str());
 
     // Another connection holds SQLite's write lock for a second, so the disconnect's commit is slow.
     let path = bridge_coordinator::db_path(&env.dir);
@@ -984,7 +1094,7 @@ async fn a_read_command_polled_while_the_disconnect_is_committing_is_seen_finish
     ready_rx.recv().unwrap();
     drop(fw);
     wait_offline(&api).await;
-    let (_, read) = api.get("/api/v1/commands/read-slow").await;
+    let (_, read) = api.get(&format!("/api/v1/commands/{read_slow}")).await;
     assert_eq!(read["state"], "done", "{read}");
     assert_eq!(read["result"]["error"]["code"], "worker-offline");
     holder.join().unwrap();
@@ -997,27 +1107,30 @@ async fn unanswered_reads_fail_when_the_worker_disconnects_and_are_not_replayed(
     let api = env.admin().await;
     let token = api.add_worker("w1").await;
     let (mut fw, _) = Fw::connect(&env, &token, "wid1", 0).await;
-    let (st, _) = api
+    let (st, posted) = api
         .post("/api/v1/commands", json!({"target": "w1", "request": request("read-open", "mission.list")}))
         .await;
     assert_eq!(st, 202);
-    assert_eq!(fw.recv().await["payload"]["request_id"], "read-open");
-    assert_eq!(api.post("/api/v1/commands", submit("write-open")).await.0, 202);
-    assert_eq!(fw.recv().await["payload"]["request_id"], "write-open");
+    let read_open = posted["request_id"].as_str().unwrap().to_string();
+    assert_eq!(fw.recv().await["payload"]["request_id"], read_open.as_str());
+    let (st, posted) = api.post("/api/v1/commands", submit("write-open")).await;
+    assert_eq!(st, 202);
+    let write_open = posted["request_id"].as_str().unwrap().to_string();
+    assert_eq!(fw.recv().await["payload"]["request_id"], write_open.as_str());
     drop(fw);
     wait_offline(&api).await;
 
     // The read is finished with the failure a client can read; the write stays open.
-    let (_, read) = api.get("/api/v1/commands/read-open").await;
+    let (_, read) = api.get(&format!("/api/v1/commands/{read_open}")).await;
     assert_eq!(read["state"], "done", "{read}");
     assert_eq!(
         (read["result"]["outcome"].as_str(), read["result"]["error"]["code"].as_str()),
         (Some("failed"), Some("worker-offline"))
     );
-    assert_eq!(api.get("/api/v1/commands/write-open").await.1["state"], "sent");
+    assert_eq!(api.get(&format!("/api/v1/commands/{write_open}")).await.1["state"], "sent");
 
     let (mut fw, _) = Fw::connect(&env, &token, "wid1", 0).await;
-    assert_eq!(fw.recv().await["payload"]["request_id"], "write-open");
+    assert_eq!(fw.recv().await["payload"]["request_id"], write_open.as_str());
     fw.barrier().await;
     assert_eq!(api.get("/api/v1/diagnostics").await.1["command_queue_depths"]["w1"], json!({"sent": 1}));
     env.stop().await;
@@ -1067,9 +1180,11 @@ async fn browser_stream_gets_change_notices_not_event_bodies_or_command_results(
     );
 
     // A command notice names the command and its state but carries neither the request parameters nor the result.
-    assert_eq!(api.post("/api/v1/commands", submit("cmd-1")).await.0, 202);
-    assert_eq!(fw.recv().await["payload"]["request_id"], "cmd-1");
-    let big = json!({"schema_version": 1, "request_id": "cmd-1", "operation": "task.add", "outcome": "applied", "result": {"blob": "y".repeat(50_000)}, "error": null});
+    let (st, posted) = api.post("/api/v1/commands", submit("cmd-1")).await;
+    assert_eq!(st, 202);
+    let cmd_id = posted["request_id"].as_str().unwrap().to_string();
+    assert_eq!(fw.recv().await["payload"]["request_id"], cmd_id.as_str());
+    let big = json!({"schema_version": 1, "request_id": cmd_id, "operation": "task.add", "outcome": "applied", "result": {"blob": "y".repeat(50_000)}, "error": null});
     fw.send("command.result", big).await;
     let mut done = None;
     while done.is_none() {
@@ -1082,11 +1197,17 @@ async fn browser_stream_gets_change_notices_not_event_bodies_or_command_results(
     assert!(done.to_string().len() < 600, "{done}");
     assert_eq!(
         (done["command"]["outcome"].as_str(), done["command"]["request_id"].as_str()),
-        (Some("applied"), Some("cmd-1"))
+        (Some("applied"), Some(cmd_id.as_str()))
     );
     assert!(done["command"].get("result").is_none() && done["command"].get("request").is_none());
     // The full entry stays available from the journal.
-    assert!(api.get("/api/v1/commands/cmd-1").await.1["result"]["result"]["blob"].as_str().unwrap().len() == 50_000);
+    assert!(
+        api.get(&format!("/api/v1/commands/{cmd_id}")).await.1["result"]["result"]["blob"]
+            .as_str()
+            .unwrap()
+            .len()
+            == 50_000
+    );
 
     // The diagnostics count messages and bytes by direction and type.
     let (_, diagnostics) = api.get("/api/v1/diagnostics").await;
@@ -1124,28 +1245,29 @@ async fn an_unanswered_command_is_sent_again_on_the_same_connection() {
     let api = env.admin().await;
     let token = api.add_worker("w1").await;
     let (mut fw, _) = Fw::connect_settled(&env, &token, "wid1", 0).await;
-    assert_eq!(api.post("/api/v1/commands", submit("lost-command")).await.0, 202);
+    let (st, posted) = api.post("/api/v1/commands", submit("lost-command")).await;
+    assert_eq!(st, 202);
+    let lost = posted["request_id"].as_str().unwrap().to_string();
     let first = next_command(&mut fw, 5).await.expect("the first delivery");
-    assert_eq!(first["payload"]["request_id"], "lost-command");
+    assert_eq!(first["payload"]["request_id"], lost.as_str());
     // The worker never saw it (as if the frame was dropped): no ack, no result.
     let again = next_command(&mut fw, 25).await.expect("the command was not sent again within 25 s");
-    assert_eq!(again["payload"]["request_id"], "lost-command");
-    assert_eq!(api.get("/api/v1/commands/lost-command").await.1["state"], "sent");
+    assert_eq!(again["payload"]["request_id"], lost.as_str());
+    assert_eq!(api.get(&format!("/api/v1/commands/{lost}")).await.1["state"], "sent");
 
     // This time the ack arrives and the result is lost.
-    fw.send("command.ack", json!({"request_id": "lost-command", "status": "received"})).await;
+    fw.send("command.ack", json!({"request_id": lost, "status": "received"})).await;
     fw.barrier().await;
-    assert_eq!(api.get("/api/v1/commands/lost-command").await.1["state"], "acked");
+    assert_eq!(api.get(&format!("/api/v1/commands/{lost}")).await.1["state"], "acked");
     let third = next_command(&mut fw, 25)
         .await
         .expect("an acked command without a result was not sent again within 25 s");
-    assert_eq!(third["payload"]["request_id"], "lost-command");
-    fw.send("command.ack", json!({"request_id": "lost-command", "status": "duplicate"})).await;
-    let result =
-        json!({"schema_version": 1, "request_id": "lost-command", "operation": "task.add", "outcome": "applied", "result": {"task": 1}, "error": null});
+    assert_eq!(third["payload"]["request_id"], lost.as_str());
+    fw.send("command.ack", json!({"request_id": lost, "status": "duplicate"})).await;
+    let result = json!({"schema_version": 1, "request_id": lost, "operation": "task.add", "outcome": "applied", "result": {"task": 1}, "error": null});
     fw.send("command.result", result.clone()).await;
     fw.barrier().await;
-    let (_, done) = api.get("/api/v1/commands/lost-command").await;
+    let (_, done) = api.get(&format!("/api/v1/commands/{lost}")).await;
     assert_eq!(done["state"], "done");
     assert_eq!(done["result"], result);
     // A finished command is not sent again.
@@ -1179,15 +1301,19 @@ async fn a_replay_after_reconnect_restarts_the_idle_clock_of_sent_and_acked_comm
     let api = env.admin().await;
     let token = api.add_worker("w1").await;
     let (mut fw, _) = Fw::connect_settled(&env, &token, "wid1", 0).await;
-    assert_eq!(api.post("/api/v1/commands", submit("replay-sent")).await.0, 202);
-    assert_eq!(api.post("/api/v1/commands", submit("replay-acked")).await.0, 202);
+    let (st, posted) = api.post("/api/v1/commands", submit("replay-sent")).await;
+    assert_eq!(st, 202);
+    let replay_sent = posted["request_id"].as_str().unwrap().to_string();
+    let (st, posted) = api.post("/api/v1/commands", submit("replay-acked")).await;
+    assert_eq!(st, 202);
+    let replay_acked = posted["request_id"].as_str().unwrap().to_string();
     for _ in 0..2 {
         next_command(&mut fw, 5).await.expect("first delivery");
     }
-    fw.send("command.ack", json!({"request_id": "replay-acked", "status": "received"})).await;
+    fw.send("command.ack", json!({"request_id": replay_acked, "status": "received"})).await;
     fw.barrier().await;
-    assert_eq!(api.get("/api/v1/commands/replay-acked").await.1["state"], "acked");
-    assert_eq!(api.get("/api/v1/commands/replay-sent").await.1["state"], "sent");
+    assert_eq!(api.get(&format!("/api/v1/commands/{replay_acked}")).await.1["state"], "acked");
+    assert_eq!(api.get(&format!("/api/v1/commands/{replay_sent}")).await.1["state"], "sent");
     // Both rows idle for 8 s, then the worker reconnects and the coordinator replays them.
     tokio::time::sleep(Duration::from_secs(8)).await;
     let (mut fw2, _) = Fw::connect(&env, &token, "wid1", 0).await;
@@ -1201,7 +1327,9 @@ async fn a_replay_after_reconnect_restarts_the_idle_clock_of_sent_and_acked_comm
         );
     }
     replayed.sort();
-    assert_eq!(replayed, ["replay-acked", "replay-sent"]);
+    let mut expected = [replay_acked.clone(), replay_sent.clone()];
+    expected.sort();
+    assert_eq!(replayed, expected);
     // Without the fix the stale check sends them again 2 to 7 s later (their old idle clock ran out); with it, 10 s or more.
     assert!(
         next_command(&mut fw2, 8).await.is_none(),
