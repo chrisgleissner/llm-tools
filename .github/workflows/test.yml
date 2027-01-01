@@ -274,6 +274,7 @@ jobs:
             '
       - name: WebKit mobile, iPhone profile (best effort)
         continue-on-error: true
+        timeout-minutes: 20  # a browser that hangs here must not use up the time of the required job
         working-directory: web
         run: |
           version=$(node -p "require('@playwright/test/package.json').version")
@@ -678,7 +679,22 @@ jobs:
       - name: Install tmux (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install tmux
+          if [ "$(uname -m)" = arm64 ]; then
+            brew install tmux
+          else
+            # Homebrew has no bottles for Intel Macs any more and compiles tmux, CMake and more for over 40 minutes.
+            prefix="$RUNNER_TEMP/tmux"; cd "$RUNNER_TEMP"
+            curl -fsSLO --retry 3 https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz
+            curl -fsSLO --retry 3 https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz
+            printf '%s  %s\n' 92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb libevent-2.1.12-stable.tar.gz \
+              16216bd0877170dfcc64157085ba9013610b12b082548c7c9542cc0103198951 tmux-3.5a.tar.gz | shasum -a 256 --check
+            tar -xzf libevent-2.1.12-stable.tar.gz; tar -xzf tmux-3.5a.tar.gz
+            (cd libevent-2.1.12-stable && ./configure --prefix="$prefix" --disable-shared --disable-openssl --disable-samples --disable-libevent-regress && make -j4 install) > build.log 2>&1 || { tail -50 build.log; exit 1; }
+            (cd tmux-3.5a && LIBEVENT_CFLAGS="-I$prefix/include" LIBEVENT_LIBS="-L$prefix/lib -levent" \
+              LIBEVENT_CORE_CFLAGS="-I$prefix/include" LIBEVENT_CORE_LIBS="-L$prefix/lib -levent_core" \
+              ./configure --prefix="$prefix" --disable-utf8proc && make -j4 install) > build.log 2>&1 || { tail -50 build.log; exit 1; }
+            echo "$prefix/bin" >> "$GITHUB_PATH"; export PATH="$prefix/bin:$PATH"
+          fi
           tmux -V
       - name: Install test dependencies
         run: |

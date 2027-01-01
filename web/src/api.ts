@@ -93,8 +93,25 @@ export class ApiError extends Error {
 let csrfToken = "";
 let unauthorizedHandler: () => void = () => {};
 let passwordChangeHandler: () => void = () => {};
-/** Fires the registered 401 handler (used when the live stream notices the session is gone). */
-export const onUnauthorizedNow = (): void => unauthorizedHandler();
+let endingSession = false;
+/** Fires the registered 401 handler (also used when the live stream notices the session is gone), unless this page is ending the session itself. */
+export const onUnauthorizedNow = (): void => {
+  if (!endingSession) unauthorizedHandler();
+};
+/**
+ * Runs a request that ends this session. The coordinator closes the live stream before it answers, so the stream can notice the end
+ * first; the notice of the request ("Password changed") must win over "Your session expired". After success the caller loads the page anew.
+ */
+async function endSession<T>(run: () => Promise<T>): Promise<T> {
+  endingSession = true;
+  try {
+    return await run();
+  } catch (e) {
+    endingSession = false;
+    if (e instanceof ApiError && e.status === 401) onUnauthorizedNow();
+    throw e;
+  }
+}
 
 export function setCsrf(token: string): void {
   csrfToken = token;
@@ -124,7 +141,7 @@ async function request<T>(method: string, path: string, body?: unknown, quiet401
   } catch {
     json = null;
   }
-  if (res.status === 401 && !quiet401) unauthorizedHandler();
+  if (res.status === 401 && !quiet401) onUnauthorizedNow();
   if (!res.ok) {
     const e = (json as { error?: { code?: string; message?: string } } | null)?.error;
     const ra = Number(res.headers.get("retry-after"));
@@ -222,8 +239,8 @@ export async function finishPasskeySignIn(challenge_id: string, credential: unkn
 export const setup = (setup_token: string, username: string, password: string) =>
   request<{ username: string }>("POST", "/api/v1/auth/setup", { setup_token, username, password }, true);
 
-export const logout = () => request<unknown>("POST", "/api/v1/auth/logout", {}, true);
-export const changePassword = (current: string, next: string, code: string, keep_api_tokens: boolean) => request<unknown>("POST", "/api/v1/auth/password", { current, new: next, keep_api_tokens, ...factor(code) });
+export const logout = () => endSession(() => request<unknown>("POST", "/api/v1/auth/logout", {}, true));
+export const changePassword = (current: string, next: string, code: string, keep_api_tokens: boolean) => endSession(() => request<unknown>("POST", "/api/v1/auth/password", { current, new: next, keep_api_tokens, ...factor(code) }));
 
 /** Request ids this browser generated. A stream event that carries one of them is the echo of the operator's own action and must not be toasted a second time. */
 export const ownRequests = new Set<string>();

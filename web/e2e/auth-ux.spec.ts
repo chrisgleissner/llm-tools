@@ -453,6 +453,34 @@ test.describe("account menu and password change", () => {
     await loginViaUi(page, "admin", "another long passphrase");
   });
 
+  // The coordinator closes the live stream before it answers the request that ends the session. The answer is held back here until the page
+  // has asked for its sign-in state because of the closed stream, which is the order a slow machine shows.
+  for (const how of ["password", "logout"] as const) {
+    test(`${how}: the notice names the operator's own action when the stream closes before the answer`, async ({ page, coord }) => {
+      await setupViaUi(page, coord);
+      await navTo(page, "Diagnostics");
+      await expect(page.locator("dt", { hasText: "Live stream" }).locator("+ dd")).toHaveText("live");
+      await navTo(page, "Account");
+      await page.route(`**/api/v1/auth/${how}`, async (route) => {
+        const noticed = page.waitForResponse(async (r) => r.url().endsWith("/api/v1/auth/state") && !((await r.json()) as { authenticated: boolean }).authenticated);
+        const response = await route.fetch();
+        await noticed;
+        await page.evaluate(() => new Promise((done) => setTimeout(done, 200)));
+        await route.fulfill({ response });
+      });
+      if (how === "password") {
+        await page.getByLabel("Current password", { exact: true }).fill(PASSWORD);
+        await page.getByLabel("New password", { exact: true }).fill("another long passphrase");
+        await page.getByLabel("Repeat new password", { exact: true }).fill("another long passphrase");
+        await page.getByRole("button", { name: "Change password" }).click();
+      } else {
+        await signOutViaUi(page);
+      }
+      await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+      await expect(page.locator("#login-notice")).toContainText(how === "password" ? "Password changed" : "You signed out");
+    });
+  }
+
   test("API tokens can be scoped, shown once, listed and revoked from account settings", async ({ page, coord, browserName }) => {
     const account = await tokenAccount(page, coord, browserName);
     await expect(page.getByRole("heading", { name: "API tokens" })).toBeVisible();
