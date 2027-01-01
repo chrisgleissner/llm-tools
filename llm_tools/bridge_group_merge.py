@@ -275,10 +275,11 @@ def _prepare(group: dict[str, Any], repo: str, state: dict[str, Any] | None, aga
 # -- setup and verifier ---------------------------------------------------------------------------
 
 
-_GATE = """import os, sys
+_GATE = """import os, signal, sys
 gate = int(sys.argv[1])
 if not os.read(gate, 1): sys.exit(1)
 os.close(gate)
+for name in (signal.SIGPIPE, signal.SIGXFSZ): signal.signal(name, signal.SIG_DFL)  # Python ignores both, and exec passes that on
 try: os.execvp(sys.argv[2], sys.argv[2:])
 except OSError as exc: sys.exit(f"could not start: {exc}")"""
 

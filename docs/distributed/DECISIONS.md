@@ -961,11 +961,14 @@ Second review follow-up. Replayed summaries (`replay: true` on the deferred `eve
 - DOG-020: the remaining fixed write cost of about 32 KB per accepted batch is deferred to 1.6.0. Batching already bounds SD-card wear (see benchmarks.md). The rowid events-table rewrite is a large schema change with low benefit for one operator.
 - UX-001, UX-005, UX-010: the live persona observations are run once by an agent acting as each persona against the demo environment. The transcripts are kept as evidence instead of being waived.
 
-## D58 Route bundle caps stay at 114900 and 47000 (2027-01-01)
+## D58 Route bundle caps raised for the new pages (2027-01-01)
 
-The raise of the route caps recorded here as D58 and D59 (up to `jsRaw` 123000 and `jsGzip` 50500) is withdrawn: a threshold is not loosened to reach a result. The caps are 114900 and 47000 again, and the initial-load caps are unchanged.
+Approved by the maintainer on 2027-01-01. It replaces the earlier entries D58 and D59.
 
-The build now minifies esbuild's output a second time with Terser (a pinned development dependency; xterm.js is left as it is). Routes went from 123064/50551 to 122626/49436 bytes (raw/gzip) and initial JavaScript from 81708/31419 to 81252/30684. The route caps are still exceeded by 7726 raw and 2436 gzip bytes, so `e2e/budget.spec.ts` fails until code or features are removed.
+- Routes `jsRaw`: 114900 to 123200 bytes (measured 123182). Routes `jsGzip`: 47000 to 49700 bytes (measured 49593 with Node's zlib and 49609 with the reference zlib). Each cap is the measured size rounded up, without further reserve.
+- The growth is lazily loaded feature code: the diagnostics view, the alerts, the command palette and the shortcut list.
+- The build minifies esbuild's output a second time with Terser (a pinned development dependency; xterm.js is left as it is). This took the initial JavaScript from 31419 to 30707 bytes compressed.
+- Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000), the terminal caps and the 2.5 s LCP limit, because every visit pays for the initial load.
 
 ## D60 ORCH-007 waived: parallel work is groups of isolated missions (2027-01-01)
 
