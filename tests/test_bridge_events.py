@@ -106,4 +106,7 @@ def test_the_web_console_phrases_match_the_console_ones() -> None:
 def test_the_web_console_hides_the_same_kinds_as_the_console() -> None:
     source = (Path(__file__).resolve().parents[1] / "web" / "src" / "event-class.ts").read_text(encoding="utf-8")
     listed = source.split("const PLUMBING = new Set([", 1)[1].split("]);", 1)[0]
-    assert set(re.findall(r'"([a-z-]+)"', listed)) == bridge_events.plumbing_kinds() | bridge_events._LEGACY_PLUMBING_KINDS
+    web = set(re.findall(r'"([a-z-]+)"', listed))
+    # The web names applied, drained and consumed steering steps by their suffix instead of listing them.
+    web |= {k for k in map(str, bridge_events.EVENTS) if k.startswith("steering-") and k.rsplit("-", 1)[-1] in bridge_events._PLUMBING_STEERING_SUFFIXES}
+    assert web == bridge_events.plumbing_kinds() | bridge_events._LEGACY_PLUMBING_KINDS
