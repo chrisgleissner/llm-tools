@@ -166,11 +166,11 @@ def wait_for_missions(
 
 
 def resolve_missions(refs: Sequence[str]) -> list[str]:
-    """Full IDs for IDs or unique prefixes, each once; never the current folder."""
+    """Full IDs for IDs, unique prefixes or unique names, each once; without any, the current folder's mission, as in ``status``."""
     from . import bridge
 
     with bridge.open_store(readonly=True) as store:
-        return list(dict.fromkeys(resolve_mission_ref(store, ref, read_only=True) for ref in refs))
+        return list(dict.fromkeys(resolve_mission_ref(store, ref, read_only=True) for ref in refs or [None]))
 
 
 def format_result(result: WaitResult) -> str:

@@ -1,10 +1,10 @@
 """Mission lookup, ordering and liveness shared by the command line, the console and the switcher.
 
-``resolve_mission_ref`` turns an ID, a unique ID prefix or the current folder into one mission ID.
+``resolve_mission_ref`` turns an ID, a unique ID prefix, a unique name or the current folder into one mission ID.
 ``order_missions`` is the single order used by ``mission list``, ``missions`` and the ambiguity
 errors. ``mission_live`` says whether a mission has a controller or a provider station. The
 database reads go through named ``BridgeStore`` methods (``mission_id_if_exists``,
-``missions_with_id_prefix``, ``missions_newest_first``); this module holds no SQL.
+``missions_with_id_prefix``, ``missions_named``, ``missions_newest_first``); this module holds no SQL.
 
 ``bridge`` re-exports these names, so ``bridge.resolve_mission_ref`` keeps working.
 """
@@ -37,7 +37,7 @@ class NoMissionInFolder(ValueError):
 
 
 class MissionAmbiguous(ValueError):
-    """An ID prefix or a folder matches several missions."""
+    """An ID prefix, a name or a folder matches several missions."""
 
 
 # The two probes below live here, not in ``bridge_switcher``, so that ``mission list`` can order
@@ -116,12 +116,15 @@ def mission_choices(rows: list[Any]) -> str:
     )
 
 
-def missions_in_folder(store: BridgeStore, here: Path) -> list[Any]:
-    """Missions whose folder equals or contains ``here``, newest first."""
+def missions_in_folder(store: BridgeStore, here: Path, *, column: str = "cwd") -> list[Any]:
+    """Missions whose folder equals or contains ``here``, newest first.
+
+    ``column="origin_cwd"`` compares the folder an isolated mission was created from instead of its worktree.
+    """
     return [
         row
         for row in store.missions_newest_first()
-        if here == Path(row["cwd"]) or Path(row["cwd"]) in here.parents
+        if row[column] and (here == Path(row[column]) or Path(row[column]) in here.parents)
     ]
 
 
@@ -141,11 +144,13 @@ def resolve_mission_ref(
     reopen_completed: bool = False,
     station_command: bool = False,
 ) -> str:
-    """Return the full mission ID for an ID, a unique ID prefix, or the current folder.
+    """Return the full mission ID for an ID, a unique ID prefix, a unique name (exact text), or the current folder.
 
     With no ``ref`` the single unfinished mission whose folder equals or
     contains the current directory is used. A live mission (created, running,
     paused or stopping) wins over stopped or failed ones in the same folder.
+    A mission in its own worktree is also found from the folder it was created
+    from, when no mission that works in this folder itself qualifies.
     ``prefer_station`` narrows several matches to the ones with a running
     station (attach and detach). ``read_only`` lets a folder whose only
     missions are finished resolve to the finished one, so ``status`` and
@@ -159,16 +164,22 @@ def resolve_mission_ref(
         exact = store.mission_id_if_exists(ref)
         if exact is not None:
             return exact
-        if len(ref) < MIN_MISSION_PREFIX:
-            raise ValueError(f"mission ID prefix {ref!r} is too short (use at least {MIN_MISSION_PREFIX} characters); run llm-bridge mission list")
-        rows = store.missions_with_id_prefix(ref)
+        named = store.missions_named(ref)
+        if len(ref) < MIN_MISSION_PREFIX and not named:
+            raise ValueError(f"mission ID prefix {ref!r} is too short, and no mission has this name (use at least {MIN_MISSION_PREFIX} characters); run llm-bridge mission list")
+        rows = store.missions_with_id_prefix(ref) if len(ref) >= MIN_MISSION_PREFIX else []
+        known = {str(row["id"]) for row in rows}
+        rows = [*rows, *(row for row in named if str(row["id"]) not in known)]
         if not rows:
             raise MissionNotFound(f"no mission matches {ref!r}; run llm-bridge mission list")
         if len(rows) > 1:
-            raise MissionAmbiguous(f"mission ID prefix {ref!r} is ambiguous; matches:\n{mission_choices(rows)}")
+            raise MissionAmbiguous(f"mission {'name or ID prefix' if named else 'ID prefix'} {ref!r} is ambiguous; pass the ID; matches:\n{mission_choices(rows)}")
         return str(rows[0]["id"])
     here = Path(cwd if cwd is not None else Path.cwd()).expanduser().resolve()
     in_folder = missions_in_folder(store, here)
+    created_here = missions_in_folder(store, here, column="origin_cwd")
+    if not any(row["status"] not in FINISHED_MISSION_STATUSES for row in in_folder) and (not in_folder or any(row["status"] not in FINISHED_MISSION_STATUSES for row in created_here)):
+        in_folder = created_here
     candidates = [row for row in in_folder if row["status"] not in FINISHED_MISSION_STATUSES]
     live = [row for row in candidates if row["status"] in LIVE_MISSION_STATUSES]
     pool = live or candidates

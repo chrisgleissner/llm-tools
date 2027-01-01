@@ -72,7 +72,7 @@ def _operation_tool(spec: bridge_commands.OperationSpec) -> dict[str, Any]:
     properties: dict[str, Any] = {}
     required: list[str] = []
     if spec.needs_mission:
-        properties["mission_id"] = {"type": "string", "description": "mission ID or unique prefix"}
+        properties["mission_id"] = {"type": "string", "description": "mission ID, unique prefix or unique name"}
         required.append("mission_id")
     for name, param in spec.params.items():
         if name in EXCLUDED_PARAMS:
@@ -100,7 +100,7 @@ _WAIT_TOOL: dict[str, Any] = {
     "inputSchema": {
         "type": "object",
         "properties": {
-            "mission_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "mission IDs or unique prefixes"},
+            "mission_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "mission IDs, unique prefixes or unique names"},
             "for": {"type": "array", "items": {"type": "string"},
                     "description": "needs-you, finished or mission statuses (default: needs-you, finished)"},
             "any": {"type": "boolean", "description": "return when one mission meets a condition"},

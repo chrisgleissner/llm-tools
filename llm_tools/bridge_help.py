@@ -104,8 +104,8 @@ pause or stop says the mission is already paused or stopped.
 
 More help topics: @@TOPIC_LIST@@ (llm-bridge help lists them with descriptions).
 Every public command also has --help. ID and task numbers are placeholders.
---mission accepts a unique ID prefix (3+ characters) and may be omitted when you
-run the command inside the mission's folder.""",
+--mission accepts a unique ID prefix (3+ characters) or a unique name, and may be
+omitted when you run the command inside the mission's folder.""",
     "terms": """Words Bridge uses
 
 Mission      One piece of work in one folder: your objective plus an ordered list of

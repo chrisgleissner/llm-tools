@@ -158,7 +158,7 @@ def _console_parser_class() -> type[argparse.ArgumentParser]:
 
 
 def _add_mission_arg(parser: argparse.ArgumentParser, default_mission: str | None, *, required: bool = False, inferred: bool = True) -> None:
-    help_text = f"mission ID or a unique prefix of {MIN_MISSION_PREFIX}+ characters"
+    help_text = f"mission ID, unique prefix of {MIN_MISSION_PREFIX}+ characters or unique name"
     if inferred:
         help_text += "; omit it inside a mission's folder to use that mission"
     parser.add_argument("--mission", "-m", metavar="ID", required=required and default_mission is None, default=default_mission, help=help_text)
@@ -367,7 +367,7 @@ def _build_parser(
         description="Delete a mission that never started or has ended or been stopped: its tasks, events, operations, logs and verifier files, "
                     "and (with a worker connected to a coordinator) the coordinator's copy. A running, paused or stopping mission is refused (exit status 4). "
                     "This cannot be undone. The mission must be named; the current folder is not used.")
-    mission_delete.add_argument("--mission", "-m", metavar="ID", default=None, help=f"mission ID or a unique prefix of {MIN_MISSION_PREFIX}+ characters (required; never inferred from the folder)")
+    mission_delete.add_argument("--mission", "-m", metavar="ID", default=None, help=f"mission ID, unique prefix of {MIN_MISSION_PREFIX}+ characters or unique name (required; never inferred from the folder)")
     mission_delete.add_argument("mission_ref", nargs="?", metavar="ID", action=_positional_into("mission"), help="the same as --mission ID")
     mission_delete.add_argument("--yes", action="store_true", help="delete without asking; required when there is no terminal to ask on (scripts). Deleting cannot be undone")
     mission_delete.add_argument("--force", action="store_true", help="delete a mission whose isolated worktree holds uncommitted or unmerged work; the mission is removed, the worktree and branch are kept")
@@ -407,7 +407,7 @@ def _build_parser(
     _add_json_arg(status)
 
     wait = sub.add_parser("wait", help="block until missions need you or finish")
-    wait.add_argument("mission_refs", nargs="+", metavar="MISSION", help=f"mission IDs or unique prefixes of {MIN_MISSION_PREFIX}+ characters")
+    wait.add_argument("mission_refs", nargs="*", metavar="MISSION", help=f"mission IDs, unique prefixes of {MIN_MISSION_PREFIX}+ characters or unique names; omit them inside a mission's folder to use that mission")
     wait.add_argument("--for", dest="conditions", metavar="STATE[,STATE]", default=None, help="conditions to wait for: needs-you, finished or a mission status (default: needs-you,finished)")
     wait.add_argument("--any", action="store_true", help="return when one mission meets a condition instead of all of them")
     wait.add_argument("--timeout", metavar="SECONDS", type=float, default=None, help="give up after SECONDS with exit status 124; 0 checks once (default: no limit)")

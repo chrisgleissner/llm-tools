@@ -731,9 +731,13 @@ class BridgeStore:
             "SELECT id,name,status,updated_at FROM missions WHERE substr(id,1,?)=?", (len(prefix), prefix)
         ).fetchall()
 
+    def missions_named(self, name: str) -> list[sqlite3.Row]:
+        """Missions (id, name, status, updated_at) with exactly this name."""
+        return self.db.execute("SELECT id,name,status,updated_at FROM missions WHERE name=?", (name,)).fetchall()
+
     def missions_newest_first(self) -> list[sqlite3.Row]:
-        """Every mission (id, name, status, cwd, updated_at), most recently updated first."""
-        return self.db.execute("SELECT id,name,status,cwd,updated_at FROM missions ORDER BY updated_at DESC,id").fetchall()
+        """Every mission (id, name, status, cwd, origin_cwd, updated_at), most recently updated first."""
+        return self.db.execute("SELECT id,name,status,cwd,origin_cwd,updated_at FROM missions ORDER BY updated_at DESC,id").fetchall()
 
     def _mission_row(self, mission_id: str) -> sqlite3.Row:
         row = self.db.execute("SELECT * FROM missions WHERE id=?", (mission_id,)).fetchone()

@@ -187,7 +187,7 @@ option.
 
 ### mission-not-found
 
-Exit 3. No mission matches the ID prefix you gave, or there is no mission for
+Exit 3. No mission matches the ID prefix or name you gave, or there is no mission for
 the current folder.
 
 List missions with `llm-bridge mission list` and pass `--mission ID` (three or
@@ -214,7 +214,8 @@ first: see `llm-bridge task list`.
 
 ### mission-ambiguous
 
-Exit 3. The ID prefix matches more than one mission.
+Exit 3. The ID prefix, name or folder matches more than one mission; the message
+lists them.
 
 Use more characters of the ID, copied from `llm-bridge mission list`.
 

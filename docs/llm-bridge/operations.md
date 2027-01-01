@@ -237,11 +237,13 @@ listed under [Local state and config](#local-state-and-config).
 
 ### Resolving `--mission`
 
-- `--mission` (short `-m`) accepts a full mission ID or a unique prefix of 3 or
-  more characters.
+- `--mission` (short `-m`) accepts a full mission ID, a unique prefix of 3 or
+  more characters, or the mission's name when only one mission has it. The name
+  must match exactly.
 - When it is omitted, Bridge uses the one unfinished mission whose folder is the
   current folder or a parent of it. A live mission wins over stopped or failed
-  ones.
+  ones. A mission created with `--isolate worktree` is also found from the folder
+  it was created from, unless an unfinished mission works in that folder itself.
 - With no match, or several, the error lists candidates.
 - CLI commands print human-readable text. Add `--json` (short `-j`) for the
   stable machine-readable form.
@@ -1701,7 +1703,7 @@ llm-bridge mission delete ID
 ```
 
 `llm-bridge mission delete ID` permanently removes a mission from this computer.
-`ID` is the mission ID or a unique prefix of three or more characters. The current
+`ID` is the mission ID, a unique prefix of three or more characters or a unique name. The current
 folder is never used, so the mission must be named (`llm-bridge mission delete
 --mission ID` is the same command).
 
