@@ -3,6 +3,10 @@ import { h, hooks } from "./dom";
 import { eventClass } from "./event-class";
 import { icon, type IconName } from "./icons";
 
+// These two are only imported so that they land in this module's chunk: a chunk of its own is compressed on its own and adds its imports and exports.
+import "./menu";
+import "./store";
+
 let liveRegion: HTMLElement | null = null;
 let toastBox: HTMLElement | null = null;
 
@@ -27,13 +31,16 @@ export function reportOutcome(r: { outcome: string; message: string }, did: stri
   return ok;
 }
 
+// One observer for the life of the document: observing the same element again replaces the options and adds nothing.
+const watcher = new MutationObserver(lift);
+
 export function mountFeedback(root: HTMLElement): void {
   // The same elements on every page, so a toast that stays until dismissed does so over a change of page.
   liveRegion ??= h("div", { id: "live-status", class: "sr-only", role: "status", "aria-live": "polite", "aria-atomic": "true" });
   toastBox ??= h("div", { id: "toasts", class: "toasts", role: "status", "aria-label": "Notifications", "aria-atomic": "false" });
   root.append(liveRegion, toastBox);
   // A toast that stayed over a change of page moves above the new page's bars once they are drawn.
-  new MutationObserver(lift).observe(root, { childList: true, subtree: true });
+  watcher.observe(root, { childList: true, subtree: true });
 }
 
 /** Speak a message to screen readers without showing anything (copy confirmations, routine changes). */

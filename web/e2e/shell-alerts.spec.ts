@@ -341,3 +341,35 @@ test("the notification command says so when its chunk cannot be loaded", async (
   await page.locator("#menu-notifications").click();
   await expect(page.locator("#toasts")).toContainText("Notifications did not load. Reload the page.");
 });
+
+test("on a phone, one change of the page repositions a toast once, however many pages were visited", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __floors: number };
+    w.__floors = 0;
+    const set = CSSStyleDeclaration.prototype.setProperty;
+    CSSStyleDeclaration.prototype.setProperty = function (name, ...rest) {
+      if (name === "--toast-floor") w.__floors++;
+      return set.call(this, name, ...rest);
+    };
+  });
+  const app = await mockApp(page, { ...IN, fakeClock: true });
+  await page.goto("/");
+  await live(page);
+  dropAlpha(app);
+  await page.clock.runFor(7 * 60_000);
+  await expect(page.locator("#toasts")).toContainText("Worker alpha has been offline");
+  for (let i = 0; i < 20; i++) {
+    const name = i % 2 ? "Inbox" : "Missions";
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name, exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  }
+  const moves = await page.evaluate(async () => {
+    const w = window as unknown as { __floors: number };
+    const before = w.__floors;
+    document.getElementById("main")?.append(document.createElement("span"));
+    await Promise.resolve();
+    return w.__floors - before;
+  });
+  expect(moves).toBe(1);
+});
