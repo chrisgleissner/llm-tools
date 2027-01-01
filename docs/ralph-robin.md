@@ -113,3 +113,10 @@ Use `--gap SECONDS` to set the awake time between cycles (default 15s) and `--mi
 Each cycle suspends the machine, wakes it via the same verified RTC path Ralph uses, measures wake drift, scrapes the kernel log for resume errors, and records the cycle in the durable ledger. It prints a `PASS`/`FAIL` summary and exits non-zero if any cycle resumed late or logged an error — or if an earlier run left a cycle unfinished (the fingerprint of a past wedged resume).
 
 This is a **real-hardware test**: it genuinely suspends the machine and cannot run in CI. `LLM_SCHEDULER_NO_ACTUAL_SUSPEND=1` runs the whole loop in simulation (no real sleep) if you just want to see the flow.
+
+## Failure backoff
+
+A provider that fails for a reason other than a rate limit (non-zero exit, crash, autonomy abort) is backed off. The n-th consecutive failure of the same provider or route delays its next launch by `min(max, base * 2^(n-1))` seconds, default base 30 and max 900. Set `LLM_TOOLS_FAILURE_BACKOFF_BASE` and `LLM_TOOLS_FAILURE_BACKOFF_MAX`, or `failure_backoff_base` and `failure_backoff_max` under `[ralph]`; a base of 0 disables it. Other ready providers are not delayed, and a known rate-limit reset keeps its own wait. Bridge missions use the same loop and record the wait as a `provider-wait` event.
+
+A USB keyboard with wakeup enabled can wake the machine before the alarm. That is logged as an early wake, not as a failed resume. Only a machine that rebooted during a suspend triggers the wedged-resume warning.
+
