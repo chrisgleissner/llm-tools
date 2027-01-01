@@ -297,6 +297,12 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `mission color` | Alias of `mission colour`; same typed settings field. |
 | `status` | Typed `mission.status`; resource `GET /api/v1/missions/{id}`. |
 | `screen` | Exclusion: raw pane snapshot is intentionally not exposed; replacement is scoped `GET /api/v1/terminal` WebSocket. |
+| `group create` | Exclusion: creates local git worktrees; `--target` is refused. No REST operation. |
+| `group start` | Exclusion: local controllers only. A REST client starts each mission. |
+| `group status` | Exclusion: reads the local database. A REST client lists missions. |
+| `group stop` | Exclusion: local only. A REST client stops each mission. |
+| `group cancel` | Exclusion: local only. A REST client cancels each mission. |
+| `group delete` | Exclusion: removes local worktrees. No REST operation. |
 | `wait` | Exclusion: blocks on the local database; a REST client follows the mission events instead. |
 | `mcp` | Exclusion: local MCP server on standard input and output; not a coordinator operation. |
 | `skill` | Exclusion: prints or installs a file on this computer. |
@@ -375,6 +381,10 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `--json` | Client-side output format; applies to typed command/resource responses, not a request field. |
 | `--log-max-bytes` | `mission.create` body `log_max_bytes` (1024 to 1073741824). |
 | `--log-retained-runs` | `mission.create` body `log_retained_runs` (1 to 1000). |
+| `--setup` | Local only, like a verifier: remote mission creation returns `unsupported-remote-option`, and no MCP tool accepts it. |
+| `--setup-timeout` | Local only, with `--setup`. |
+| `--group` | `wait` only; exclusion, as `wait` is. |
+| `--at-once` | `group create` only; exclusion, as `group` is. |
 | `--isolate` | Local worktree isolation (ORCH-001); remote mission creation returns `unsupported-remote-option`. The worker's typed `mission.create` accepts `isolate`, but the coordinator does not forward it yet. |
 | `--log-rotations` | `mission.create` body `log_rotations` (0 to 20). |
 | `--commit` | `mission.settings.patch` field `commit` (`none`, `per-task`; ORCH-003); on `mission create` local only, remote create returns `unsupported-remote-option`. |

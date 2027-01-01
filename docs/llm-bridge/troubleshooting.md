@@ -256,6 +256,11 @@ Upgrade llm-tools, or restore the backup that was made before the upgrade: the
 message names it, and `llm-bridge restore --input FILE` or copying it over the
 database restores it. Bridge never downgrades a database.
 
+### group-incomplete
+
+`llm-bridge group create` was interrupted before every mission was saved, so `group start` refuses. Delete the group with the
+`llm-bridge group delete` command in the message, then create it again.
+
 ### refused-in-managed-session
 
 Exit 2. The command ran inside a provider session that Bridge manages

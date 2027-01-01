@@ -1,0 +1,90 @@
+# Groups of missions
+
+A group runs several issues, or several parts of a plan, at the same time. Each one is an ordinary mission in its own git worktree and on its own
+branch. The group adds a shared limit on provider runs and one view. There is no group process: each mission's controller takes a place before it
+starts a provider.
+
+## Three issues at once
+
+```text
+$ llm-bridge group create --issue 12,13,14 --verifier "python -m pytest -q"
+Created group 7c1e22ab · 3 missions · 3 at once
+Next  llm-bridge group start 7c1e22ab
+$ llm-bridge group start 7c1e22ab
+Group 7c1e22ab: started
+  1  5824e214  Issue 12  started
+  2  ff233a12  Issue 13  started
+  3  debd9508  Issue 14  started
+Next  llm-bridge group status 7c1e22ab
+$ llm-bridge wait --group 7c1e22ab --for finished
+$ llm-bridge group status 7c1e22ab
+Group 7c1e22ab · finished · 3 of 3 passed the verifier
+  1  5824e214  Issue 12  COMPLETED  claude  done
+  2  ff233a12  Issue 13  COMPLETED  claude  done
+  3  debd9508  Issue 14  COMPLETED  codex   done
+Next  git merge bridge/issue-12-5824e214
+      git merge bridge/issue-13-ff233a12
+      git merge bridge/issue-14-debd9508
+```
+
+Bridge does not merge. Merge the branches yourself, or add `--push per-mission --pr draft` to `create` to get one draft pull request per mission.
+`--push` needs a push remote for new branches (`git config remote.pushDefault origin`); `create` checks this before it saves anything.
+
+## Create
+
+`llm-bridge group create` takes exactly one of:
+
+- `--issue 12,13,14`: the same references as `mission create --issue`, read with `gh` before anything is saved.
+- `--file PLAN.md`: each `## ` heading outside a code block starts a mission (the heading is its name, the text its objective). Text before the first
+  heading is added to every objective. `-` reads standard input.
+
+A group has 2 to 8 missions. `--at-once N` (1 to 8, default 3) is the number of provider runs at the same time. All other options are those of
+`mission create` and apply to every mission. Three are fixed: each mission has its own worktree, commits per task, and needs a verifier (`--verifier`
+or `--verifier-name`). A budget applies to each mission, so three missions may use three times the budget.
+
+If any step fails, `create` removes what it made. If the process is killed, `group status` shows for example `2 of 3 created`; `group start` refuses
+and `llm-bridge group delete GROUP` removes the rest.
+
+## A new worktree needs setup
+
+A worktree has no git-ignored files, so `node_modules`, `.venv` or `.env` are missing. `--setup COMMAND` runs once in each new worktree before its
+first provider run:
+
+```bash
+llm-bridge group create --issue 12,13 --setup "npm ci" --verifier "npm test"
+llm-bridge mission create --isolate worktree --setup "uv sync" --prompt "Fix the parser"
+```
+
+The command is split into words and not run through a shell (use `sh -c '...'` for a shell). It has 600 seconds (`--setup-timeout`), and its output
+is in `runtime/mission-<id>/setup.log` under the Bridge state directory. When it fails, the mission is held: `status` shows the command, the exit
+status and the log path. Fix the cause and run `llm-bridge resume --mission ID`, which runs the command again. Setup uses no place of the group, so
+several can run at the same time. Like a verifier it can only be set by the local operator, not through a coordinator or MCP.
+
+A setup command usually creates git-ignored files. `group delete` and `mission delete` keep a worktree that holds them, as for any ignored file;
+`llm-bridge mission delete ID --force` deletes the mission and keeps the worktree, which `git worktree remove --force` then removes.
+
+## Status, stop and delete
+
+| Command | Effect |
+|---|---|
+| `llm-bridge group start GROUP` | Starts every mission that is not running or finished. It does not attach. |
+| `llm-bridge group status [GROUP]` | One line per mission, what needs you, the next command. Without an ID: the only unfinished group of this repository. |
+| `llm-bridge group stop GROUP` | Stops every mission. Safe to repeat; `group start` continues. |
+| `llm-bridge group cancel GROUP` | Cancels the unfinished missions (asks first, or `--yes`). |
+| `llm-bridge group delete GROUP` | Deletes the missions (asks first, or `--yes`). A mission with unmerged work is kept and named; exit status 4. |
+| `llm-bridge wait --group GROUP` | Waits for every mission, with the same options as `wait`. |
+
+`GROUP` is an ID or a unique prefix. The mission commands (`status --mission`, `attach`, `task approve`, `mission delete`) work on each member.
+`mission list --json` shows `group` for each mission. `group status --json` returns `group`, `counts` and `members`.
+
+A mission that waits for a place shows `waiting for a place`; the one that waited longest is next. A mission that is blocked, failed, paused or
+watching its pull request uses no place, and the others continue. If a controller is killed while its provider runs, the place stays taken until the
+provider ends.
+
+Exit status: 0 success, 1 a mission could not be started or stopped, 2 usage, 3 no such group, 4 wrong state or a mission was kept.
+
+## Limits of this version
+
+- Missions can choose the same provider at the same time, and a rate limit found by one is not shared with the others in Background mode.
+- An older llm-bridge opens the same database and ignores groups, including the limit.
+- Remote (`--target`) and MCP clients cannot create or control groups.

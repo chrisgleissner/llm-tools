@@ -379,6 +379,25 @@ with a dash). Default verifier timeout is 300 seconds. A verifier may use {conte
 {mission_id}, {task_id}, {revision}. No verifier is added implicitly. Verification
 may execute the configured local command; task verify itself does not start a
 paid provider. Inspect failed evidence and correct the task before retrying.""",
+    "groups": """Groups: several missions at once
+
+llm-bridge group create --issue 12,13,14 --verifier "python -m pytest -q"
+llm-bridge group start GROUP
+llm-bridge group status          # one line per mission and the next command
+llm-bridge wait --group GROUP
+
+Each issue (or each '## ' heading of --file PLAN.md) becomes an ordinary mission
+in its own git worktree and branch, with a commit per task once the verifier
+passes. At most --at-once providers (default 3) run at a time; the others wait.
+A member that waits for you uses no place. Budgets apply to each mission.
+
+A new worktree has no git-ignored files (node_modules, .venv, .env). Give
+--setup "npm ci" to prepare each worktree before its first provider run.
+
+group stop, cancel and delete apply to every member and can be repeated.
+delete keeps a mission whose branch is not merged and names it. Bridge does not
+merge: merge the branches yourself, or use --push per-mission --pr draft.
+""",
     "templates": """Mission templates
 
 A template is a TOML file with a mission's objective, tasks, dependencies, verifier,
@@ -536,6 +555,7 @@ TOPIC_SUMMARIES: dict[str, str] = {
     "providers": "providers, routes and native stations",
     "states": "what paused, running, blocked and active mean",
     "verification": "check finished work, set a verifier, approve or reject",
+    "groups": "run several missions at once with one limit on provider runs",
     "templates": "create a mission from a TOML template, or export one",
     "github": "start from an issue, open a pull request, act on CI and review feedback",
     "recovery": "what to do after an error, a lost terminal or an unknown result",
@@ -596,6 +616,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("mission create", "save a mission and its first task"),
         ("mission list", "list saved missions"),
         ("mission set", "change a mission setting"),
+        ("group", "run several missions at once (help groups)"),
         ("missions", "every mission, live ones first; switch between them"),
         ("status", "what the mission is doing and what needs you"),
     )),
@@ -650,7 +671,6 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     )),
     ("Appearance", (
         ("theme", "show the colour theme and a swatch per role"),
-        ("mission colour", "pin the mission's colour, or return to automatic"),
     )),
 )
 
@@ -763,6 +783,13 @@ def console_help() -> str:
 COMMANDS: dict[str, tuple[str, str]] = {
     "mission": ("Save and inspect durable missions", "mission list"),
     "mission create": ("Save an objective and its first task; no provider starts", "mission create --name demo --mode native --file prompt.md --cwd ."),
+    "group": ("Run several isolated missions as one group with a limit on provider runs; see help groups", "group status"),
+    "group create": ("Save one isolated mission per issue or plan heading; starts nothing", "group create --issue 12,13,14 --verifier 'python -m pytest -q'"),
+    "group start": ("Start every mission of the group that is not running or finished, without attaching", "group start 7c1e22ab"),
+    "group status": ("One line per mission of a group, what needs you and the next command; no state changes", "group status"),
+    "group stop": ("Stop every mission of the group; safe to repeat", "group stop 7c1e22ab"),
+    "group cancel": ("Cancel every unfinished mission of the group; asks first", "group cancel 7c1e22ab --yes"),
+    "group delete": ("Delete the group's missions; a mission with unmerged work is kept and named; asks first", "group delete 7c1e22ab --yes"),
     "mission export": ("Write a mission's objective, tasks, verifier, rotation and policy as a TOML template; an existing file is never overwritten without --force", "mission export ID --template rel.toml"),
     "mission list": ("List every mission, live ones first (the same listing as missions); no state changes or provider work", "mission list --json"),
     "mission settings": ("Show a mission's saved execution settings; no state changes or provider work", "mission settings --mission ID"),
@@ -856,6 +883,11 @@ _PAID = "starts provider work (uses paid capacity)"
 EFFECTS: dict[str, str] = {
     "mission create": "saves a new mission in Bridge's database; starts no provider.",
     "mission export": "writes the template file you name (owner-readable; it contains task prompts and the verifier command); an existing file is refused unless --force.",
+    "group create": "saves missions, git worktrees and branches; starts no provider.",
+    "group start": "starts a controller per mission; providers use paid capacity, at most --at-once at a time.",
+    "group stop": "stops the controller of every mission of the group.",
+    "group cancel": "cancels the unfinished tasks of every mission of the group. This cannot be undone.",
+    "group delete": "permanently removes the merged missions, their worktrees and branches. This cannot be undone.",
     "mission set": "changes a saved setting of the mission.",
     "mission colour": "changes the mission's saved colour.",
     "mission delete": "permanently removes the mission from this computer, and from a coordinator the worker is connected to. This cannot be undone.",

@@ -10,6 +10,8 @@ Release notes for each tag are also published on the
 
 Changes on `main` since 1.4.0.
 
+- `llm-bridge group create|start|status|stop|cancel|delete` runs several issues or plan sections at once, each as a mission in its own worktree, with a limit on simultaneous provider runs; `wait --group` waits for them.
+- `--setup COMMAND` on `mission create --isolate worktree` and `group create` prepares a new worktree before the first provider run.
 - Distributed Bridge: an optional Rust coordinator (`bridge-coordinator`) lets several machines run missions that are managed from one place.
 - Worker service: `llm-bridge worker enroll|status|run|unenroll|install-service` enrols a machine with a coordinator and runs missions on it. Creation, restore, power and root access are separate opt-in enrolment flags that default off.
 - Web console: a browser interface served by the coordinator shows missions, tasks, events and remote terminals, with password login and `reset-password` recovery.
