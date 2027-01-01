@@ -15,9 +15,9 @@ A person with a coordinator token could otherwise change missions, type into ter
 - A worker is read-only for remote clients. Control, terminal view, mission creation, power operations and restore have a separate enrolment flag each. The worker itself enforces them.
 - A command line is never accepted over the network. A remote client can only name a verifier that the worker's own configuration declares.
 - The tools add no provider flag that skips permission prompts or the sandbox.
-- Committing and pushing by Bridge are off by default. `group create` is the explicit request for commits: a group exists to combine the branches of its missions, and its help says that it commits. The commits go only to the branch that Bridge made for each mission, in its own worktree. They are pushed only with `--push`. Bridge never uses a force push. It pushes to the default branch of a repository only when the mission was created with `--push-default-branch`.
+- Committing and pushing by Bridge are off by default. `group create` is the explicit request for commits: a group exists to combine the branches of its missions, and its help says that it commits. The commits belong on the branch that Bridge made for each mission, in its own worktree, and `group merge` combines them on a branch of the group. They are pushed only with `--push`. Bridge never uses a force push. It pushes to the default branch of a repository only when the mission was created with `--push-default-branch`.
 - Suspending and waking the machine are off by default in `llm-scheduler` and Bridge. `ralph-robin` is the exception that 0014 describes.
-- A tool answers a folder-trust question of a provider only when the operator turned that on, because trust lets files of the folder run commands.
+- A tool answers a folder-trust question of a provider only when the operator turned that on, because trust lets files of the folder run commands. Where a tool still does it by default, the default changes, with a transition for unattended use (0004).
 
 ## Consequences
 
@@ -26,7 +26,9 @@ A person with a coordinator token could otherwise change missions, type into ter
 
 Not met yet:
 
-- `llm-scheduler` and `ralph-robin` answer a recognised folder-trust question of a provider by default. `--no-auto-confirm` turns this off. The default has to change, with a transition for unattended use (0004). A Bridge mission already does it only with `--trust-folder`. ([#148](https://github.com/chrisgleissner/llm-tools/issues/148))
+- `llm-scheduler` and `ralph-robin` answer a recognised folder-trust question of a provider by default. `--no-auto-confirm` turns this off. A Bridge mission already does it only with `--trust-folder`. ([#148](https://github.com/chrisgleissner/llm-tools/issues/148))
+- `commit_task` commits to the branch that is checked out in the worktree. It does not check that this is the mission's own branch. ([#162](https://github.com/chrisgleissner/llm-tools/issues/162))
+- A remote client that may create missions can set `trust_folder`. No separate worker flag covers this. ([#163](https://github.com/chrisgleissner/llm-tools/issues/163))
 
 ## How it is checked
 

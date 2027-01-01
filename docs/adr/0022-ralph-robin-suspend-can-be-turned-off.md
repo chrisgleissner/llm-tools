@@ -8,7 +8,7 @@ Status: Accepted
 
 ## Context
 
-`ralph-robin` suspends the machine when every provider in its rotation is rate-limited (0014). On a machine that also does other work, such as a download, a server or a remote session, this interrupts that work. The only way to avoid it is not to use the tool.
+`ralph-robin` suspends the machine when every provider in its rotation is rate-limited (0014). On a machine that also does other work, such as a download, a server or a remote session, this interrupts that work. No option or setting turns it off. `LLM_RALPH_MAX_SUSPENDS` only limits how often it happens.
 
 ## Decision
 

@@ -33,7 +33,7 @@ These records hold the decisions that apply to the whole project. Read all of th
 | [0012](0012-risky-abilities-are-opt-in.md) | Risky abilities are off until the operator turns them on | 2026-12-31 | Accepted |
 | [0013](0013-unknown-stays-unknown.md) | A value that is not known is shown as unknown | 2026-12-31 | Accepted |
 | [0014](0014-no-suspend-without-wake.md) | The machine is never suspended without a wake timer | 2026-12-31 | Accepted |
-| [0021](0021-provider-questions-are-shown-everywhere.md) | A provider's question is shown everywhere, and Bridge does not answer it by typing | 2027-01-01 | Accepted |
+| [0021](0021-provider-questions-are-shown-everywhere.md) | A provider's question is shown everywhere, and the operator answers it | 2027-01-01 | Accepted |
 | [0022](0022-ralph-robin-suspend-can-be-turned-off.md) | The suspend of ralph-robin can be turned off | 2027-01-01 | Accepted |
 
 ### Project
@@ -45,6 +45,7 @@ These records hold the decisions that apply to the whole project. Read all of th
 | [0017](0017-tests-use-no-live-provider.md) | Tests use no live provider, no credentials and no real operator state | 2026-12-31 | Accepted |
 | [0018](0018-interfaces-grow-by-record.md) | A new interface element needs an accepted record | 2026-12-31 | Accepted |
 | [0019](0019-decisions-are-binding-records.md) | Important decisions are written as records, and every language model follows them | 2026-12-31 | Accepted |
+| [0023](0023-state-notes-stay-current.md) | The notes about the state of the project in an accepted record are kept current | 2027-01-01 | Accepted |
 
 ## Check a change
 
@@ -73,11 +74,7 @@ Copy [_TEMPLATE.md](_TEMPLATE.md) to `NNNN-short-name.md`.
 - **Known gaps:** list them under "Not met yet:".
 - **Overview:** add the record to the table of its topic.
 
-An accepted record is not rewritten. To change a decision, write a new record that names the old one. When the maintainer accepts it, the old record gets the status `Superseded by NNNN`. These parts of an accepted record are kept up to date, because they describe the state of the project and not the decision:
-
-- the list under "Not met yet:" and the section "How it is checked";
-- links to files that were moved;
-- a `Covers` line in place of a `Planned` line, in the change that builds the named element. A planned name is approved, but the interface check counts only `Covers` lines and expects their elements in the code.
+An accepted record is not rewritten. To change a decision, write a new record that names the old one. When the maintainer accepts it, the old record gets the status `Superseded by NNNN`. Record 0023 names the few notes that are kept current.
 
 If two branches took the same number, the one that merges later takes the next free number. The number was not on `main` yet, so nothing that was published changes.
 

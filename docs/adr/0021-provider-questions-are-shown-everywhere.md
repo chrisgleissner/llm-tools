@@ -1,4 +1,4 @@
-# 0021. A provider's question is shown everywhere, and Bridge does not answer it by typing
+# 0021. A provider's question is shown everywhere, and the operator answers it
 
 Date: 2027-01-01
 
@@ -18,11 +18,11 @@ Typing an answer into a dialog from outside is not safe. Reading the screen and 
 - A setting limits this to the current project. The number of questions in other projects stays visible, because a hidden question would leave a run waiting unseen.
 - A new question rings the terminal bell once. This is on by default and can be turned off.
 - One key sequence opens the terminal that waits and leads back. The operator answers in the provider's own dialog.
-- Bridge does not answer by typing into a dialog. An answer that is bound to the provider's own request needs a new record.
+- Bridge does not answer a permission request or a question by typing into the dialog. The only dialog it answers is the folder-trust question, and only when the operator turned that on (0012). An answer that is bound to the provider's own request needs a new record.
 - The text of a permission request is not stored and not sent anywhere.
 - A dialog counts as recognised only after one capture from the real provider CLI. A person makes the captures in an empty test folder, with their own sign-in and a small amount of paid usage. A mission that cannot be checked is named as such and is not reported as having no question.
 
-These names are approved for it. The change that builds them adds the `Covers` lines:
+These names are approved for it. The change that builds them adds the `Covers` lines and extends the interface inventory to the keys below `bridge.questions`:
 
 - Planned: `event provider-dialog`
 - Planned: `setting bridge.questions`

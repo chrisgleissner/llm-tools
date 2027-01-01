@@ -28,6 +28,7 @@ Not met yet:
 
 - The process in a tmux pane is a child of the tmux server. When recording it fails or a forced stop comes first, `_record_spawned_process` in `scheduler.py` and `_record_process` in `bridge_runtime.py` end it by number without comparing the start time. ([#143](https://github.com/chrisgleissner/llm-tools/issues/143))
 - `run_pty_capture` in `common.py` still signals its child by number after it has waited for it, when the child itself ended with status 124 or 75. ([#143](https://github.com/chrisgleissner/llm-tools/issues/143))
+- `_run_bounded_verifier` in `bridge_runtime.py` can signal the process group of a verifier by number after it has waited for the verifier. ([#143](https://github.com/chrisgleissner/llm-tools/issues/143))
 
 ## How it is checked
 
