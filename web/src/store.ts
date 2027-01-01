@@ -143,8 +143,8 @@ function setConn(c: ConnState): void {
 }
 
 function scheduleRefresh(): void {
-  window.clearTimeout(refreshTimer);
-  refreshTimer = window.setTimeout(() => void refresh().catch(() => {}), 400);
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => void refresh().catch(() => {}), 400);
 }
 
 function connect(): void {
@@ -183,7 +183,7 @@ function connect(): void {
     if (!wanted) return;
     attempts += 1;
     setConn(attempts > 4 || navigator.onLine === false ? "offline" : "reconnecting");
-    timer = window.setTimeout(connect, Math.min(15000, 500 * 2 ** attempts));
+    timer = setTimeout(connect, Math.min(15000, 500 * 2 ** attempts));
     void api.authState().then((s) => !s.authenticated && api.onUnauthorizedNow()).catch(() => {});
   };
 }
@@ -192,22 +192,22 @@ export function startLive(): void {
   if (wanted) return;
   wanted = true;
   connect();
-  poll = window.setInterval(() => void refresh().catch(() => {}), 30000);
-  window.addEventListener("online", reconnectNow);
+  poll = setInterval(() => void refresh().catch(() => {}), 30000);
+  addEventListener("online", reconnectNow);
 }
 
 function reconnectNow(): void {
   if (!wanted || ws) return;
-  window.clearTimeout(timer);
+  clearTimeout(timer);
   connect();
 }
 
 export function stopLive(): void {
   wanted = false;
-  window.clearTimeout(timer);
-  window.clearTimeout(refreshTimer);
-  window.clearInterval(poll);
-  window.removeEventListener("online", reconnectNow);
+  clearTimeout(timer);
+  clearTimeout(refreshTimer);
+  clearInterval(poll);
+  removeEventListener("online", reconnectNow);
   ws?.close();
   ws = null;
   attempts = 0;

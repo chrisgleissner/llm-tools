@@ -29,7 +29,7 @@ async fn tls13_is_the_default_and_tls12_requires_explicit_opt_in() {
             roots.add(cert.unwrap()).unwrap();
         }
         Arc::new(
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            ClientConfig::builder_with_provider(Arc::new(bridge_coordinator::certs::ring_provider()))
                 .with_protocol_versions(versions)
                 .unwrap()
                 .with_root_certificates(roots)

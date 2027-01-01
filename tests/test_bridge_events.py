@@ -87,3 +87,16 @@ def test_derived_sets_match_the_registry_and_the_status_projection() -> None:
     assert bridge_events.collapsed_kinds() <= bridge_events.plumbing_kinds()
     for kind in bridge_events.EVENTS:
         assert type(kind) is str
+
+
+def test_the_web_console_phrases_match_the_console_ones() -> None:
+    """`web/build.mjs` regenerates the file on Linux and macOS only, so a stale one reaches the Windows build and the container image."""
+    import importlib.util
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parents[1] / "web"
+    spec = importlib.util.spec_from_file_location("generate_event_phrases", web / "generate_event_phrases.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert (web / "src" / "event-phrases.generated.ts").read_text(encoding="utf-8") == module.artifact(), "run: python web/generate_event_phrases.py"

@@ -371,7 +371,18 @@ def project_snapshot(
     if params is not None:
         task_limit, task_offset, search = params.task_limit, params.task_offset, params.search
         event_offset, event_anchor, prompt_chars = params.event_offset, params.event_anchor, params.prompt_chars
-    snapshot = _project_snapshot(store, mission_id, task_limit, task_offset, search, event_offset, event_anchor, prompt_chars)
+    # The tasks and the verifier state must come from one point in time, or a verifier that finishes in
+    # between leaves a task that looks ready for the operator. The lock is probed before that point.
+    owner = store.controller_owner(mission_id)
+    reading = not store.db.in_transaction
+    if reading:
+        store.db.execute("BEGIN")
+    try:
+        snapshot = _project_snapshot(store, mission_id, task_limit, task_offset, search, event_offset, event_anchor, prompt_chars)
+        checking = [int(row["ordinal"]) for row in store.verifier_running_tasks(mission_id, earlier_owner=owner)]
+    finally:
+        if reading:
+            store.db.execute("COMMIT")
     hold = store.review_hold(mission_id)
     # ``hold`` is set while the controller waits for the operator's decision on a
     # reviewed task before it starts the next one: {"reason": "review",
@@ -416,6 +427,8 @@ def project_snapshot(
         if provider_wait is not None:
             snapshot["provider_wait"] = provider_wait
     snapshot["budget"] = budget_projection(store, mission_id, mission)
+    if checking:
+        snapshot["verifying"] = checking  # tasks no one is asked to approve yet
     snapshot["needs_you"] = needs_attention(cast("dict[str, Any]", snapshot))  # a TypedDict is a plain dict at run time
     return snapshot
 
