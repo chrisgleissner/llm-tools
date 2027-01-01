@@ -73,7 +73,9 @@ async fn tls13_is_the_default_and_tls12_requires_explicit_opt_in() {
 #[test]
 fn internal_server_certificate_validity_stays_below_398_days() {
     if !matches!(Command::new("openssl").arg("version").output(), Ok(o) if o.status.success()) {
-        assert!(!cfg!(target_os = "linux"), "the openssl command line tool is needed for this test on Linux");
+        if cfg!(target_os = "linux") {
+            panic!("the openssl command line tool is needed for this test on Linux");
+        }
         eprintln!("skipped: no OpenSSL command line tool on this platform");
         return;
     }
