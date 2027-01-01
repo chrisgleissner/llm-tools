@@ -553,7 +553,7 @@ async fn a_recovery_code_has_80_bits_and_costs_no_password_hashing() {
     let stored = db.recovery_code_hashes(&principal).unwrap();
     assert!(stored.iter().all(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())), "{stored:?}");
 
-    // Every refused sign-in costs exactly one password hash, with or without a recovery code. Counted, not timed: a time depends on the load of the host.
+    // A refused sign-in costs one password hash, with or without a recovery code, because the stored codes are SHA-256. Counted, not timed: a time depends on the load of the host.
     let hashes = || env.srv.state.argon_runs.load(std::sync::atomic::Ordering::Relaxed);
     let code = "AAAA-AAAA-AAAA-AAAA-AAAA";
     let wrong = "not the password at all";
@@ -583,6 +583,15 @@ async fn a_recovery_code_stored_as_argon2id_by_an_earlier_build_still_works() {
         [old],
     )
     .unwrap();
+    // One Argon2id code is left: a wrong code costs its check as well, whether or not the password is right.
+    let hashes = || env.srv.state.argon_runs.load(std::sync::atomic::Ordering::Relaxed);
+    for password in ["not the password at all", PASSWORD] {
+        let before = hashes();
+        let body = json!({"username": "admin", "password": password, "recovery_code": "AAAA-AAAA-AAAA-AAAA"});
+        let anon = env.api();
+        assert_eq!(anon.send(anon.bare(Method::POST, "/api/v1/auth/login").json(&body)).await.0, 401, "{password}");
+        assert_eq!(hashes() - before, 2, "{password}");
+    }
     drop(raw);
     assert_eq!(sign_in(&env, json!({"recovery_code": "0123-4567-89ab-cdef"})).await.0, 200);
     assert_eq!(sign_in(&env, json!({"recovery_code": "0123-4567-89ab-cdef"})).await.0, 401, "once");

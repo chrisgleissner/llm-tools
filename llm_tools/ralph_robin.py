@@ -2025,14 +2025,15 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
         delay = backoff.record_failure(key, common.now_epoch())
         common.log_event(logs, "failure_backoff", {"key": key, "consecutive_failures": backoff.failures.get(key, 0), "delay_seconds": delay})
 
-    def backoff_only_wait(key: str) -> bool:
+    def backoff_only_wait(key: str, *, failed: bool = True) -> bool:
         """True when failure backoff, not a capacity limit, is what the rotation waits for.
 
         A re-read of capacity that shows the failed provider unusable, or any
         known reset, means the failure was a rate limit: its backoff is cleared
-        and the existing capacity wait applies.
+        and the existing capacity wait applies. ``failed`` is False when this run
+        of ``key`` recorded no failure, so an older entry does not count.
         """
-        if key not in backoff.not_before and not backoff.blocked(common.now_epoch()):
+        if not (failed and key in backoff.not_before) and not backoff.blocked(common.now_epoch()):
             return False  # no delay applies; a delay that has already expired still counts as a failure backoff
         try:
             fresh = refresh_blocked_selection()
@@ -2318,7 +2319,7 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
             rotation_size = len(cfg.routes) if cfg.routes else len(cfg.providers)
             if len(skipped) >= rotation_size:
                 # All providers aborted this pass. Do not stop: wait and retry.
-                if backoff_only_wait(selected_route_id if selected_route_id else selected_provider):
+                if backoff_only_wait(selected_route_id if selected_route_id else selected_provider, failed=not limited):
                     skipped = set()
                     continue
                 if not suspend_until_available(cfg, logs, selection, start_monotonic, max_duration, "all-providers-autonomy-abort", bridge_wait_interrupted if bridge_hooks is not None else None, **suspend_kwargs()):
