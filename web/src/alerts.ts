@@ -94,10 +94,18 @@ function notify(key: string, text: string, path: string, go: (path: string) => v
   }
 }
 
-/** The "needs you" entries (key, title, page) that were not there before. */
-export function notifyNew(list: Array<[string, string, string]>, seen: Set<string> | null, go: (path: string) => void): void {
-  for (const [key, title, path] of list) if (seen && !seen.has(key)) notify(key, title, path, go);
-}
+// The opt-in panel under the header: a button the operator presses, never a prompt on load. It follows the first "needs you" entry that arrives while
+// the console is open; the user menu always has the same choice.
+const DISMISSED_KEY = "bridge-notify-dismissed";
+let offer: HTMLElement | undefined;
+
+const dismissed = (): boolean => {
+  try {
+    return localStorage.getItem(DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
 
 export async function askNotify(): Promise<void> {
   if (!("Notification" in window) || Notification.permission !== "default") return;
@@ -106,16 +114,34 @@ export async function askNotify(): Promise<void> {
   } catch {
     /* a browser without the promise form: nothing to do */
   }
+  if (offer) offer.hidden = true; // answered or dismissed: the user menu still offers it again
 }
 
-/** The opt-in panel under the header: a button the operator presses, never a prompt on load. */
-export function fillOffer(offer: HTMLElement, ask: () => void, dismiss: () => void): void {
-  offer.className = "panel notify-offer";
-  offer.setAttribute("aria-label", "Browser notifications");
-  offer.replaceChildren(
+export function fillOffer(panel: HTMLElement): void {
+  offer = panel;
+  const dismiss = (): void => {
+    try {
+      localStorage.setItem(DISMISSED_KEY, "1");
+    } catch {
+      /* the choice lasts until the next item */
+    }
+    panel.hidden = true;
+  };
+  panel.className = "panel notify-offer";
+  panel.setAttribute("aria-label", "Browser notifications");
+  panel.replaceChildren(
     h("p", {}, "Get a browser notification when something needs you and this tab is in the background."),
-    hc("div", "actions", h("button", { type: "button", class: "btn primary small", onclick: ask }, "Turn on notifications"), h("button", { type: "button", class: "btn small", onclick: dismiss }, "Not now")),
+    hc("div", "actions", h("button", { type: "button", class: "btn primary small", onclick: () => void askNotify() }, "Turn on notifications"), h("button", { type: "button", class: "btn small", onclick: dismiss }, "Not now")),
   );
+}
+
+/** The "needs you" entries (key, title, page): those that were not there before (`seen` is null on the first read) raise the offer and a notification. */
+export function attention(list: Array<[string, string, string]>, seen: Set<string> | null, go: (path: string) => void): void {
+  for (const [key, title, path] of list) {
+    if (!seen || seen.has(key)) continue;
+    if (offer && "Notification" in window && Notification.permission === "default" && !dismissed()) offer.hidden = false;
+    notify(key, title, path, go);
+  }
 }
 
 export function mountAlerts(go: (path: string) => void): () => void {

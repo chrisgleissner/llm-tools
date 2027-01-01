@@ -9,14 +9,13 @@ const PLUMBING = new Set([
   "task-status-transition", "events-pruned", "operation-prepared", "suspend-decision", "suspend-provider-started",
   "operation-log-pruned", "managed-process-prepared", "controller-ownership",
   "station-observation", "station-stopped", "native-session-restoration", "task-provider-continuation",
-  "steering-handoff-consumed", "steering-pause-applied", "steering-stop-task-applied", "steering-verify-applied",
-  "steering-verify-drained", "after-verification-result",
+  "after-verification-result",
   "command-applied", "command-queued", "provider-selection", "provider-spend", "spend-baseline", "pull-request-updated", "pull-request-checked",
   "verifier-due", "verifier-done",
 ]);
 
 export function isPlumbing(kind: string): boolean {
-  return PLUMBING.has(kind) || (kind.startsWith("steering-") && ["applied", "drained", "consumed"].includes(kind.split("-").at(-1) ?? ""));
+  return PLUMBING.has(kind) || /^steering-(.*-)?(applied|drained|consumed)$/.test(kind);
 }
 
 /**

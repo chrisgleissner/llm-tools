@@ -231,7 +231,7 @@ test("mission activity humanizes events, counts background events and shows only
   await page.goto(MISSION_PATH);
   await showTab(page, "Activity");
   const events = page.locator("#events-list");
-  // Milestones by default: lifecycle and task changes; commands, terminal and provider selection are detail.
+  // Milestones by default: lifecycle and task changes; the terminal is detail; queued commands and provider selection are background events.
   await expect(events).toContainText("Mission created");
   await expect(events).toContainText("Task updated · Task 2 · RUNNING → VERIFYING");
   await expect(events).not.toContainText("Terminal opened");
@@ -246,14 +246,15 @@ test("mission activity humanizes events, counts background events and shows only
   await page.getByRole("button", { name: "All activity" }).click();
   await expect(events).toContainText("Terminal opened");
   await expect(events).toContainText("Terminal closed · Terminal closed by test");
-  await expect(events).toContainText("Command queued: task.verify");
-  await expect(events).toContainText("Selected codex (gpt-5)");
   await expect(events).toContainText("Started provider · codex · Task 2 · gpt-5");
   await expect(events).toContainText("Task added · Task 3 · Write a regression test");
   // Background events stay hidden until asked for.
   await expect(events).not.toContainText("controller alive");
   await page.getByRole("button", { name: "Show background events" }).click();
   await expect(page.locator('[data-event-class="plumbing"]').first()).toBeVisible();
+  const background = page.getByRole("list", { name: "Background events" });
+  await expect(background).toContainText("Command queued: task.verify");
+  await expect(background).toContainText("Selected codex (gpt-5)");
   // The Raw block of every event holds allowlisted fields only.
   for (const summary of await page.locator("summary", { hasText: /^Raw$/ }).all()) await summary.click();
   expect(await page.locator("main").innerText()).not.toContain("do-not-render-this");

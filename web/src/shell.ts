@@ -384,9 +384,9 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   };
 
   // browser notification opt-in (a button the operator presses; never on load)
-  // The alerts chunk is loaded by the time this is pressed, so the permission prompt still opens within the click. After an answer or a dismissal the user menu offers it again.
+  // The alerts chunk is loaded by the time this is pressed, so the permission prompt still opens within the click.
   function askNotify(): void {
-    void alerts?.askNotify().then(() => ((offered = false), paintAttention()));
+    void alerts?.askNotify();
   }
   // Filled by the alerts chunk: the offer is only shown for an item that arrives later.
   const offer = h("section", { hidden: true });
@@ -397,7 +397,6 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   const prefix = /^\(\d+\) /;
   let count = 0;
   let seen: Set<string> | null = null;
-  let offered = false;
   const syncTitle = (): void => {
     const base = document.title.replace(prefix, "");
     const want = count > 0 ? `(${count}) ${base}` : base;
@@ -416,11 +415,8 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
     if (iconLink) iconLink.href = faviconHref(count > 0);
     if (!store.loaded) return;
     const keys = new Set(list.map((n) => n[0]));
-    // The offer follows the first needs-you item that arrives while the console is open; the user menu always has the same choice.
-    if (seen && [...keys].some((k) => !seen?.has(k)) && count > 0 && getStored("bridge-notify-dismissed") !== "1") offered = true;
-    offer.hidden = !(offered && canAsk());
-    alerts?.notifyNew(list, seen, hooks.go);
-    seen = keys;
+    alerts?.attention(list, seen, hooks.go);
+    if (alerts || !seen) seen = keys; // until the alerts chunk is there, what arrives stays new for it
   }
   const mo = titleEl ? new MutationObserver(syncTitle) : null;
   mo?.observe(titleEl as Element, { childList: true, characterData: true, subtree: true });
@@ -460,7 +456,8 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   // After the first paint: a request before it delayed the largest contentful paint of a mission page by about 200 ms (T37).
   setTimeout(() => void import("./alerts").then((m) => {
     alerts = m;
-    m.fillOffer(offer, askNotify, () => (setStored("bridge-notify-dismissed", "1"), (offered = false), paintAttention()));
+    m.fillOffer(offer);
+    paintAttention();
     if (!shellDisposed) stopAlerts = m.mountAlerts(hooks.go);
   }).catch(() => {}), 1000);
 
