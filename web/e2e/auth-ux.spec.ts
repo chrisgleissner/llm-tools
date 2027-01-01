@@ -455,13 +455,13 @@ test.describe("account menu and password change", () => {
 
   // The coordinator closes the live stream before it answers the request that ends the session. The answer is held back here until the page
   // has asked for its sign-in state because of the closed stream, which is the order a slow machine shows.
-  for (const how of ["password", "logout"] as const) {
+  for (const how of ["password", "logout", "this session"] as const) {
     test(`${how}: the notice names the operator's own action when the stream closes before the answer`, async ({ page, coord }) => {
       await setupViaUi(page, coord);
       await navTo(page, "Diagnostics");
       await expect(page.locator("dt", { hasText: "Live stream" }).locator("+ dd")).toHaveText("live");
       await navTo(page, "Account");
-      await page.route(`**/api/v1/auth/${how}`, async (route) => {
+      await page.route(how === "password" ? "**/api/v1/auth/password" : /\/api\/v1\/auth\/(logout|sessions\/)/, async (route) => {
         const noticed = page.waitForResponse(async (r) => r.url().endsWith("/api/v1/auth/state") && !((await r.json()) as { authenticated: boolean }).authenticated);
         const response = await route.fetch();
         await noticed;
@@ -473,6 +473,8 @@ test.describe("account menu and password change", () => {
         await page.getByLabel("New password", { exact: true }).fill("another long passphrase");
         await page.getByLabel("Repeat new password", { exact: true }).fill("another long passphrase");
         await page.getByRole("button", { name: "Change password" }).click();
+      } else if (how === "this session") {
+        await page.getByRole("button", { name: "End this session" }).click();
       } else {
         await signOutViaUi(page);
       }
