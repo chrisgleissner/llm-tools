@@ -11,7 +11,7 @@ const PLUMBING = new Set([
   "station-observation", "station-stopped", "native-session-restoration", "task-provider-continuation",
   "after-verification-result",
   "command-applied", "command-queued", "provider-selection", "provider-spend", "spend-baseline", "pull-request-updated", "pull-request-checked",
-  "verifier-due", "verifier-done", "setup-finished",
+  "verifier-due", "verifier-done", "setup-finished", "unknown-limit-time",
 ]);
 
 export function isPlumbing(kind: string): boolean {
