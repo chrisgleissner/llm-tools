@@ -274,7 +274,19 @@ def format_mission_created(result: dict[str, Any]) -> str:
     argv = verifier.get("argv") if isinstance(verifier, dict) else None
     checks = f" · verifier {json.dumps([str(item) for item in argv])}" if argv else ""
     folder = f" in {home_relative(mission['cwd'])}" if mission.get("cwd") else ""
-    return f"Created mission {mid} \"{_clip(mission.get('name', ''), _NAME_LIMIT)}\"{folder} · task {task_number(task) or 1}{suffix}{checks} · start with: llm-bridge start --mission {mid}"
+    return f"Created mission {mid} \"{_clip(mission.get('name', ''), _NAME_LIMIT)}\"{folder} · task {task_number(task) or 1}{suffix}{checks} · start with: llm-bridge start --mission {mid}" + uncommitted_notice(mission, "\n")
+
+
+def uncommitted_notice(mission: dict[str, Any], before: str = "") -> str:
+    """What becomes of an isolated mission's work that Bridge does not commit, after ``before``; empty for any other mission."""
+    if mission.get("isolation") != "worktree":
+        return ""
+    from . import bridge_isolation
+
+    if not bridge_isolation.stays_uncommitted(mission):
+        return ""
+    return (f"{before}{bridge_isolation.back_text(mission)}\n"
+            "To have Bridge commit each verified task, create the mission with a verifier and --commit per-task")
 
 
 def format_mission_settings(value: dict[str, Any]) -> str:
@@ -312,14 +324,13 @@ def _hold_text(budget: dict[str, Any], mission_id: str) -> tuple[str, str]:
 def budget_lines(snapshot: dict[str, Any], mission_id: str) -> list[str]:
     """Status lines for commit/push policy, budget usage and a Bridge hold; empty when none applies."""
     from .bridge_budget import summary
-    from .bridge_publish import policy_of, uncommitted_text
+    from .bridge_publish import policy_of
 
     mission = snapshot.get("mission") or {}
     policy = policy_of(mission.get("config"))
     lines: list[str] = []
-    uncommitted = uncommitted_text(mission.get("config"))
-    if policy["commit"] != "none" or uncommitted:
-        lines.append(f"Commit      {policy['commit']} · push {policy['push']}" + (f" · {printable(uncommitted)}" if uncommitted else ""))
+    if policy["commit"] != "none":
+        lines.append(f"Commit      {policy['commit']} · push {policy['push']}")
     budget = snapshot.get("budget")
     if isinstance(budget, dict):
         if budget.get("limits"):
@@ -977,11 +988,12 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
         f"Folder      {home_relative(mission.get('cwd', ''))}",
         f"Controller  {controller_text}",
     ]
+    uncommitted = False
     if mission.get("isolation") == "worktree":
         from . import bridge_isolation
 
-        work = "merge it back" if state in FINISHED_MISSION_STATUSES else "when it is done, merge it back"
-        lines.insert(2, f"Isolation   worktree on branch {mission.get('branch')} from {str(mission.get('base_commit') or '')[:10]} in {home_relative(mission.get('origin_cwd') or '')} · {work} with: {bridge_isolation.merge_command(mission)}")
+        uncommitted = state in FINISHED_MISSION_STATUSES and bridge_isolation.is_uncommitted(mission)
+        lines.insert(2, f"Isolation   worktree on branch {mission.get('branch')} from {str(mission.get('base_commit') or '')[:10]} in {home_relative(mission.get('origin_cwd') or '')} · {bridge_isolation.back_text(mission)}")
     pr = config.get("pr") if isinstance(config.get("pr"), dict) else None
     if pr:
         watch = config.get("pr_watch") or {}
@@ -1020,7 +1032,7 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     else:
         lines.append("Current     none")
     upcoming = next((task for task in snapshot.get("tasks", []) if task.get("status") in {"READY", "QUEUED"} and (not current or task.get("id") != current.get("id")) and task.get("origin", "operator") == "operator"), None)
-    lines.append(f"Next        {format_task_line(upcoming)}" if upcoming else f"Next        {finished_next(state, current_surface(), mid) or NEXT_NOTHING}")
+    lines.append(f"Next        {format_task_line(upcoming)}" if upcoming else f"Next        {finished_next(state, current_surface(), mid, 'the Isolation row has the command that brings it in' if uncommitted else '') or NEXT_NOTHING}")
     counts = snapshot.get("task_counts") or {}
     total = sum(int(value) for value in counts.values())
     lines.append(f"Tasks       {total} total" + (": " + ", ".join(f"{count} {name}" for name, count in sorted((status_label(key), value) for key, value in counts.items())) if counts else ""))
@@ -1051,7 +1063,7 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
         lines.append(f"Waiting     for a place in group {short_id(place['group'])} ({place['at_once']} at once)")
     elif isinstance(waiting, dict):
         lines.append(f"Waiting     {format_waiting(waiting, mid, now)}")
-    elif isinstance(eligible, (int, float)):
+    elif isinstance(eligible, (int, float)) and not context.get("executing_operation"):
         lines.append(f"Waiting     next provider capacity in {duration(eligible - (time.time() if now is None else now))}")
     warning = (snapshot.get("health") or {}).get("stall_warning")
     if warning:

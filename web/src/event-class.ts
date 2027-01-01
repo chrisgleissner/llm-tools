@@ -12,6 +12,7 @@ const PLUMBING = new Set([
   "after-verification-result",
   "command-applied", "command-queued", "provider-selection", "provider-spend", "spend-baseline", "pull-request-updated", "pull-request-checked",
   "verifier-due", "verifier-done", "setup-finished", "unknown-limit-time",
+  "group-place-wait", "group-place-wait-ended",
 ]);
 
 export function isPlumbing(kind: string): boolean {
@@ -32,7 +33,7 @@ const MILESTONES = new Set([
   "task-proposal-accepted", "task-proposal-rejected", "task-evidence-recorded",
   "provider-wait", "provider-retry-wait", "provider-usage-unknown", "provider-usage-limit", "provider-switched", "provider-handoff", "provider-handoff-exhausted", "provider-handoff-selected",
   "operation-uncertain", "operation-aborted-before-launch", "controller-exited-unexpectedly", "controller-failed",
-  "review-hold", "review-hold-released", "suspend-outcome", "pull-request-failed", "pull-request-foreign-head",
+  "review-hold", "review-hold-released", "suspend-outcome", "group-merged", "group-merge-failed", "group-merge-held", "pull-request-failed", "pull-request-foreign-head",
 ]);
 
 export function eventClass(kind: string): EventClass {

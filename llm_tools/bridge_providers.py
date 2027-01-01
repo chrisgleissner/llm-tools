@@ -62,6 +62,11 @@ _CODEX_LIMIT = re.compile(
 )
 
 
+# The work may print the same words, so these match only from the first column, in the full form the provider uses.
+_CLAUDE_429 = re.compile(r'(?:[■●⎿✗⚠] ?)?API Error: (?:Request rejected \(429\)|429 (?:\{"type":"error"|This request would exceed))')
+_CODEX_429 = re.compile(r"(?:[■●⎿✗⚠] ?)?(?:(?:ERROR|error|stream error): )?exceeded retry limit, last status: 429 Too Many Requests\b")
+
+
 def _flag(flag: str) -> re.Pattern[str]:
     return re.compile(r"(?<!\S)" + re.escape(flag) + r"(?:\s|[=<]|$)")
 
@@ -131,6 +136,7 @@ class ProviderSpec:
     idle_prompt: IdlePrompt | None = None  # how a native screen shows "waiting at the input prompt"; None: not detectable
     finish_idle_prompt: IdlePrompt | None = None  # input prompt used only by finish when ``idle_prompt`` is None (Copilot's is not trusted for notices)
     limit_notice_pattern: re.Pattern[str] | None = None
+    http_429_pattern: re.Pattern[str] | None = None  # the provider's own error line for an HTTP 429, from its first column
     question_detector: str = QUESTION_NONE
     notice_delivery: bool = False
     version_flag: str = "--version"
@@ -152,7 +158,7 @@ REGISTRY: dict[str, ProviderSpec] = {
         headless_argv=("codex", "exec", "{model}", "-C", "{cwd}", "{prompt}"),
         session_sources=frozenset({"codex:session_meta"}),
         resume_syntax=("resume",), resume_help_pattern=re.compile(r"(?im)^\s*resume(?:\s|$)"),
-        exit_command="/quit", idle_prompt=_CODEX_IDLE, limit_notice_pattern=_CODEX_LIMIT,
+        exit_command="/quit", idle_prompt=_CODEX_IDLE, limit_notice_pattern=_CODEX_LIMIT, http_429_pattern=_CODEX_429,
         question_detector=QUESTION_CODEX_QUEUED, notice_delivery=True,
     ),
     "claude": ProviderSpec(
@@ -163,7 +169,7 @@ REGISTRY: dict[str, ProviderSpec] = {
         session_sources=frozenset({"claude:system.init", "claude:transcript"}),
         resume_syntax=("--resume",), resume_help_pattern=_flag("--resume"),
         new_session_syntax=("--session-id",), new_session_pattern=_flag("--session-id"),
-        exit_command="/exit", idle_prompt=_CLAUDE_IDLE, limit_notice_pattern=_CLAUDE_LIMIT,
+        exit_command="/exit", idle_prompt=_CLAUDE_IDLE, limit_notice_pattern=_CLAUDE_LIMIT, http_429_pattern=_CLAUDE_429,
         question_detector=QUESTION_CLAUDE_IDLE, notice_delivery=True,
     ),
     "copilot": ProviderSpec(

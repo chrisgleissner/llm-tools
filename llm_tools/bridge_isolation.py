@@ -23,6 +23,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from .bridge_states import FINISHED_MISSION_STATUSES
+
 ISOLATION_NONE = "none"
 ISOLATION_WORKTREE = "worktree"
 ISOLATION_CHOICES = (ISOLATION_NONE, ISOLATION_WORKTREE)
@@ -325,25 +327,50 @@ def _with_setup_files(mission: dict[str, Any]) -> str:
     return f", also removing the git-ignored {', '.join(names)}" if names else ""
 
 
-def merge_command(mission: dict[str, Any]) -> str:
-    """The shell line that brings an isolated mission's work into its source repository, run from any folder.
+def stays_uncommitted(mission: dict[str, Any]) -> bool:
+    """Whether Bridge leaves the work of this isolated mission uncommitted: the default, unless ``--commit per-task`` was given."""
+    return mission.get("isolation") == "worktree" and (mission.get("config") or {}).get("commit") != "per-task"
 
-    Work that is still uncommitted in the worktree is not on the branch, and merging the branch alone would
-    report "Already up to date", so the line commits it first. While the mission runs, the worktree belongs
-    to the provider and only the merge is named.
-    """
-    path, branch = str(mission.get("worktree_path") or ""), str(mission.get("branch") or "")
-    merge = f"git -C {shlex.quote(str(mission.get('origin_cwd') or '.'))} merge {shlex.quote(branch)}"
+
+def is_uncommitted(mission: dict[str, Any]) -> bool:
+    """Whether the worktree holds uncommitted work now; unknown counts as no, and so does the worktree of a running provider."""
+    path = str(mission.get("worktree_path") or "")
     if str(mission.get("status")) in {"RUNNING", "STOPPING"} or not path or not Path(path).is_dir():
-        return merge
+        return False
     try:
         state = _git(path, "status", "--porcelain")
     except IsolationError:
+        return False
+    return state.returncode == 0 and bool(state.stdout.strip())
+
+
+def merge_command(mission: dict[str, Any], commit: bool) -> str:
+    """The shell line that brings an isolated mission's work into its source repository, run from any folder.
+
+    Uncommitted work is not on the branch, and merging the branch alone would report "Already up to date",
+    so with ``commit`` the line commits it first.
+    """
+    merge = f"git -C {shlex.quote(str(mission.get('origin_cwd') or '.'))} merge {shlex.quote(str(mission.get('branch') or ''))}"
+    if not commit:
         return merge
-    if state.returncode != 0 or not state.stdout.strip():
-        return merge
-    worktree, title = shlex.quote(path), shlex.quote(" ".join(str(mission.get("name") or "Bridge mission").split()))
+    worktree, title = shlex.quote(str(mission.get("worktree_path") or "")), shlex.quote(" ".join(str(mission.get("name") or "Bridge mission").split()))
     return f"git -C {worktree} add -A && git -C {worktree} commit -m {title} && {merge}"
+
+
+def bring_in(mission: dict[str, Any]) -> str:
+    """``commit and merge it with: COMMAND`` when the worktree holds uncommitted work, else an empty string."""
+    return f"commit and merge it with: {merge_command(mission, True)}" if is_uncommitted(mission) else ""
+
+
+def back_text(mission: dict[str, Any]) -> str:
+    """Where the work of an isolated mission is and the one command that brings it back."""
+    done = "" if str(mission.get("status")) in FINISHED_MISSION_STATUSES else "when it is done, "
+    now = bring_in(mission)
+    if now:
+        return f"the work is uncommitted in the worktree; {done}{now}"
+    if done and stays_uncommitted(mission):
+        return f"Bridge leaves the work uncommitted in the worktree; {done}commit and merge it with: {merge_command(mission, True)}"
+    return f"{done}merge it back with: {merge_command(mission, False)}"
 
 
 def release(mission: dict[str, Any]) -> dict[str, Any]:
@@ -356,7 +383,8 @@ def release(mission: dict[str, Any]) -> dict[str, Any]:
     origin = str(mission.get("origin_cwd") or "")
     result: dict[str, Any] = {"removed": False, "path": str(path), "branch": branch}
     reason = unmerged_reason(mission)
-    result["merge_command"] = merge_command(mission)
+    result["uncommitted"] = is_uncommitted(mission)
+    result["merge_command"] = merge_command(mission, result["uncommitted"])
     if reason:
         result["reason"] = reason
         return result
@@ -371,5 +399,5 @@ def release(mission: dict[str, Any]) -> dict[str, Any]:
         result["reason"] = shown(str(exc))
         return result
     result["removed"] = True
-    del result["merge_command"]
+    del result["merge_command"], result["uncommitted"]
     return result

@@ -252,6 +252,11 @@ def console_snapshot(
 
         with open_store(readonly=True) as store:
             result["agent_map"] = build_agent_map(store)
+    mission = result["mission"]
+    if mission.get("isolation") == "worktree" and mission.get("status") in FINISHED_MISSION_STATUSES:
+        from .bridge_isolation import is_uncommitted
+
+        result["uncommitted_work"] = is_uncommitted(mission)
     return result
 
 
@@ -1670,21 +1675,13 @@ def _orchestration_config(args: argparse.Namespace, config: dict[str, Any] | Non
     config = config or {}
     commit, push = getattr(args, "commit", None), getattr(args, "push", None)
     out: dict[str, Any] = {}
-    if commit is None and getattr(args, "isolate", "none") == "worktree" and (config.get("verifier") or {}).get("argv"):
-        # Otherwise the work stays uncommitted in the worktree and merging the branch brings nothing.
-        missing = bridge_publish.missing_identity(args.cwd) if push is None else ""
-        if missing:
-            out["uncommitted_reason"] = missing
-            print(f"note: Bridge will not commit the tasks of this mission: {missing}. Set them, then use: llm-bridge mission set --commit per-task", file=sys.stderr)
-        else:
-            commit = "per-task"
-            out["commit_by_default"] = push is None
     if commit is not None or push is not None:
         out["commit"], out["push"] = bridge_publish.validate_policy(commit, push)
     if getattr(args, "push_default_branch", False):
         out["push_default_branch"] = True
     if out.get("commit", "none") != "none" or out.get("push", "never") != "never" or out.get("push_default_branch"):
         _publish_requirements(getattr(args, "isolate", "none") == "worktree", bool((config.get("verifier") or {}).get("argv")))
+        bridge_publish.check_identity(args.cwd, "--commit per-task")
     limits: dict[str, Any] = {key: getattr(args, name, None) for key, name in (("runs", "budget_runs"), ("wall_seconds", "budget_minutes"), ("provider_changes", "budget_provider_changes"), ("spend", "budget_spend"), ("currency", "budget_currency"))}
     budget: dict[str, Any] = {}
     for key, value in limits.items():
@@ -1771,6 +1768,10 @@ def _legacy_prompt_mode(argv: list[str]) -> int:
     if args.no_start:
         print(fmt.format_mission_created(result))
         return 0
+    from .bridge_isolation import stays_uncommitted
+
+    if stays_uncommitted(mission):
+        print(fmt.uncommitted_notice(mission), file=sys.stderr)
     return start_mission(mission["id"], headless=args.headless, native_tui=args.native_tui, providers=args.providers, routes=args.routes)
 
 
@@ -2012,7 +2013,7 @@ def validated_orchestration_patch(mission_id: str, params: dict[str, Any]) -> tu
         commit, push = bridge_publish.validate_policy(
             params["commit"] if params.get("commit") is not None else config.get("commit"),
             params["push"] if params.get("push") is not None else config.get("push"))
-        policy = {"commit": commit, "push": push, "commit_by_default": False, "uncommitted_reason": None}
+        policy = {"commit": commit, "push": push}
         if commit != "none" or push != "never":
             _publish_requirements(row.get("isolation") == "worktree", bool((config.get("verifier") or {}).get("argv")))
     budget: dict[str, Any] | None = None

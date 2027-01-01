@@ -375,6 +375,12 @@ def test_format_helpers_cover_edge_cases() -> None:
     }, now=1000)
     assert "kilo" in waiting and "balance $4.5" in waiting and "x unknown" in waiting and "rate-limited" in waiting
     assert "next provider capacity in 10m" in waiting and "heartbeat idle 3s ago" in waiting
+    running = bridge_format.format_status({
+        "mission": {"id": "b" * 32, "name": "n", "status": "RUNNING", "cwd": "/x", "config": {}},
+        "capacity": {"next_eligible_epoch": 1000 + 600}, "station_context": {"executing_operation": "op", "operation_status": "RUNNING"},
+        "current_task": {"id": 16, "ordinal": 1, "title": "T", "status": "RUNNING"}, "task_counts": {}, "tasks": [],
+    }, now=1000)
+    assert "next provider capacity" not in running  # its provider runs now, nothing waits
     assert "Pending     1 command(s)" in waiting and "Warning     3 consecutive" in waiting
 
 

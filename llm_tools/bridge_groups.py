@@ -25,13 +25,14 @@ from . import bridge_format as fmt
 from . import bridge_group_store as store_ops
 from . import bridge_isolation
 from .bridge_missions import controller_running
-from .bridge_states import FINISHED_MISSION_STATUSES
+from .bridge_states import DELETABLE_MISSION_STATUSES, FINISHED_MISSION_STATUSES
 from .bridge_store import TransitionError, utc_now
 
 MIN_MEMBERS, MAX_MEMBERS = 2, 8
 DEFAULT_AT_ONCE = 3
 _STOPPED = "stopped,finished,failed,created,paused"  # every status a member can be in when `group stop` is over
 _WIDTH = 80
+_EXIT_WAIT_SECONDS = 10
 
 
 def _bridge() -> Any:
@@ -382,6 +383,7 @@ def create(args: argparse.Namespace) -> dict[str, Any]:
         origin, root, _head = bridge_isolation.source_facts(args.cwd, in_place="")  # a group cannot run in place
     except bridge_isolation.IsolationError as exc:
         raise TransitionError(str(exc)) from None
+    _check_identity(str(root))
     if args.push not in (None, "never"):
         _check_push(root)
     notes = io.StringIO()
@@ -401,6 +403,16 @@ def create(args: argparse.Namespace) -> dict[str, Any]:
     return report(group_id)
 
 
+def _check_identity(cwd: str) -> None:
+    """Refuse before any provider runs: without an author every member would be held when its first task is committed."""
+    from .bridge_publish import check_identity
+
+    try:
+        check_identity(cwd, "a group")
+    except ValueError as exc:
+        raise TransitionError(str(exc)) from None
+
+
 def _check_push(root: Path) -> None:
     from .bridge_publish import push_target
 
@@ -417,17 +429,17 @@ def _save(args: argparse.Namespace, origin: Path, prepared: list[tuple[argparse.
     branch = bridge_isolation._git(origin, "symbolic-ref", "--short", "-q", "HEAD")
     created: list[dict[str, Any]] = []
     with bridge.open_store() as store:
-        store_ops.create_group(store, group_id=group_id, name=name, at_once=args.at_once, expected=len(prepared), origin_cwd=str(origin),
-                               origin_branch=branch.stdout.strip() or None, created_at=utc_now())
+        store.create_group(group_id=group_id, name=name, at_once=args.at_once, expected=len(prepared), origin_cwd=str(origin),
+                           origin_branch=branch.stdout.strip() or None, created_at=utc_now())
         try:
             for position, (member, prompt, config) in enumerate(prepared, 1):
                 member.group_member = (group_id, position)  # saved in the same transaction as the mission
                 created.append(bridge._create_mission_with_task(store, member, prompt, config)["mission"])
-            store_ops.mark_complete(store, group_id)
+            store.complete_group(group_id)
         except BaseException:
             _discard(created)
             with contextlib.suppress(sqlite3.Error):  # `group delete` removes it; the first error is the one to report
-                store_ops.remove_group(store, group_id)
+                store.remove_group(group_id)
             raise
     return group_id
 
@@ -460,6 +472,7 @@ def format_created(value: dict[str, Any], config: dict[str, Any]) -> str:
         from .bridge_budget import summary
 
         lines.append(_wrap(f"Budgets apply to each mission ({summary(budget, None)}); the group may use {count} times that."))
+    lines.append(_wrap("Bridge commits each task on its mission's own branch after the verifier passes; group merge combines the branches."))
     lines.append(f"Next  llm-bridge group start {short}")
     return "\n".join(lines)
 
@@ -527,11 +540,24 @@ def _cancel_member(mission: dict[str, Any]) -> str:
     return "cancelled"
 
 
+def _cancel_pending(mission_id: str) -> bool:
+    with _bridge().open_store(readonly=True) as store:
+        return any((command.get("payload") or {}).get("action") == "cancel" for command in store.pending_commands(mission_id))
+
+
 def _delete_member(mission: dict[str, Any]) -> str:
     from .bridge_delete import delete_mission
 
     if controller_running(str(mission["id"])):
-        raise TransitionError("still running")
+        status = str(mission["status"])
+        cancelled = status == "CANCELLED" or _cancel_pending(str(mission["id"]))
+        if not cancelled and status not in DELETABLE_MISSION_STATUSES:
+            raise TransitionError("still running")
+        deadline = time.monotonic() + _EXIT_WAIT_SECONDS  # a controller needs a moment to end
+        while controller_running(str(mission["id"])):
+            if time.monotonic() >= deadline:
+                raise TransitionError(f"{'it is cancelled, but its' if cancelled else 'its'} controller has not ended yet; if a provider session is still open, exit it")
+            time.sleep(0.1)
     result = delete_mission(str(mission["id"]))
     worktree = result.get("worktree") or {}
     if not worktree:
@@ -656,6 +682,11 @@ def run_group(args: argparse.Namespace) -> int:
         return run(group, args.approve_verifier, as_json)
     if action in {"cancel", "delete"} and not _confirm(args, action, short):
         return 2
+    if action == "delete":
+        with bridge.open_store() as store:
+            store.request_group_delete(group["id"])
+    if action == "start":
+        _check_identity(str(group["origin_cwd"]))
     results = _apply(action, group)
     if action == "delete":
         from .bridge_delete import sweep_interrupted
@@ -669,7 +700,7 @@ def run_group(args: argparse.Namespace) -> int:
         ok, cleaned = cleanup(group)
         if ok:
             with bridge.open_store() as store:
-                store_ops.remove_group(store, group["id"])
+                store.remove_group(group["id"])
     _print({"schema_version": 1, "group": {"id": group["id"], "name": group["name"]}, "ok": ok, "results": results},
            as_json, "\n".join(filter(None, [format_results(action, group["id"], results), cleaned])))
     if ok:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -232,6 +233,19 @@ def test_delete_does_not_take_a_name_that_reads_like_the_id_of_a_deleted_mission
     assert bridge.main(["mission", "delete", "--mission", "abcdef", "--yes"]) != 0
     assert named[:8] in capsys.readouterr().err
     assert bridge.main(["mission", "delete", "--mission", named, "--yes"]) == 0
+
+
+def test_status_accepts_a_mission_without_the_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("LLM_BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    with BridgeStore(bridge.store_path()) as store:
+        ids = []
+        for name in ("demo", "other"):
+            (tmp_path / name).mkdir()
+            ids.append(store.create_mission(name, "o", cwd=tmp_path / name, initial_prompt="t", config={})["id"])
+    monkeypatch.chdir(tmp_path / "other")
+    for argv, expected in ((["demo"], ids[0]), ([ids[0][:8]], ids[0]), (["--mission", "demo"], ids[0]), ([], ids[1])):
+        assert bridge.main(["status", *argv, "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["mission"]["id"] == expected
 
 
 def test_wait_without_a_mission_uses_the_folder_like_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

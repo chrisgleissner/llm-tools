@@ -136,6 +136,8 @@ class _ViewRows:
             row("Controller", _controller_line(data)),
             row("Now", ("task " + _task_label(current_task) + (_SEP + _idle_phrase(data) if _idle_phrase(data) else "")) if current_task else "idle"),
             row("Next", "task " + _task_label(next_task) if next_task else finished_next(str(_mission(data).get("status") or "").upper(), "console") or NEXT_NOTHING),
+            *([row("", "the work is uncommitted in the worktree; to bring it in, see:"),
+               row("", f"llm-bridge status --mission {str(_mission(data).get('id') or '')[:8]}")] if data.get("uncommitted_work") else []),
             row("Tasks", orders),
         ]
         policy = _dict(_dict(data.get("mission")).get("execution_policy"))

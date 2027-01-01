@@ -16,7 +16,7 @@ Group 7c1e22ab: started
   2  ff233a12  Issue 13  started
   3  debd9508  Issue 14  started
 Next  llm-bridge group status 7c1e22ab
-$ llm-bridge wait --group 7c1e22ab --for finished
+$ llm-bridge wait --group 7c1e22ab
 $ llm-bridge group status 7c1e22ab
 Group 7c1e22ab · finished · 3 of 3 passed the verifier
   1  5824e214  Issue 12  COMPLETED  claude  done
@@ -31,6 +31,9 @@ Group 7c1e22ab · merging into bridge/issues-12-13-14-7c1e22ab
 Next  git -C /home/you/project merge --no-edit bridge/issues-12-13-14-7c1e22ab
 ```
 
+`wait` without `--for` ends when every mission is finished or needs you. `--for finished` alone keeps waiting while a mission is held or waits for
+your review; `group status` names what it needs.
+
 When the group is finished, `group status` names `llm-bridge group merge GROUP` instead of the separate branches (see [Merge](#merge)). Add
 `--push per-mission --pr draft` to `create` to get one draft pull request per mission instead. `--push` needs a push remote for new branches (`git config remote.pushDefault origin`); `create` checks this before it saves anything.
 
@@ -44,7 +47,9 @@ When the group is finished, `group status` names `llm-bridge group merge GROUP` 
 
 A group has 2 to 8 missions. `--at-once N` (1 to 8, default 3) is the number of provider runs at the same time. All other options are those of
 `mission create` and apply to every mission. Three are fixed: each mission has its own worktree, commits per task, and needs a verifier (`--verifier`
-or `--verifier-name`). A budget applies to each mission, so three missions may use three times the budget.
+or `--verifier-name`). Git needs a `user.name` and `user.email` for the commits: `group create` and `group start` refuse without them, before any
+provider runs. A single `mission create` commits only with `--commit per-task`; a group always does, because `group merge` combines the branches, and
+`group create --commit none` is refused. A budget applies to each mission, so three missions may use three times the budget.
 
 If any step fails, `create` removes what it made. If the process is killed, `group status` shows for example `2 of 3 created`; `group start` refuses
 and `llm-bridge group delete GROUP` removes the rest. That includes the worktree and branch of a member whose creation was cut off, unless they
@@ -107,6 +112,9 @@ A mission that waits for a place shows `waiting for a place`; the one that waite
 watching its pull request uses no place, and the others continue. If a controller is killed while its provider runs, the place stays taken until the
 provider ends.
 
+Each mission's events (`llm-bridge events --mission ID`) record that it joined the group, that its merge started and how it ended, and that the group was
+deleted.
+
 Exit status: 0 success, 1 a mission could not be started or stopped, 2 usage, 3 no such group, 4 wrong state or a mission was kept.
 
 ## Capacity
@@ -117,9 +125,11 @@ The missions of a group share what they learn about the providers:
   ready provider. If there is none, it waits awake until that run ends; `group status` shows for example `claude is low and in use`. Missions outside
   a group keep their selection, but their runs count. `llm-bridge steer --kind handoff --to PROVIDER` overrides the rule once.
 - **Limit.** When a provider reports its usage limit, or a member's run ends with an HTTP 429, the usage is read again. If it confirms the limit, no
-  mission of this machine starts the provider until the reset; if it cannot be read, the pause is 5 minutes, and longer when the limit repeats. Usage
-  that shows more than 5 % left contradicts the limit, and nothing is blocked. A member's failed run is not repeated inside the same run as for a single
-  mission: the mission selects again, with a delay of 30 seconds to 15 minutes for the provider that failed.
+  mission of this machine starts that rotation entry until the reset. An entry is the provider name or a declared route: a limit found by plain
+  `claude` does not hold back a declared route on the same account, nor the other way round. If it cannot be read, the pause is 5 minutes, and longer when the limit repeats. Usage
+  that shows more than 5 % left contradicts the limit, and nothing is blocked. After any other failure
+  the mission selects again, and the provider that failed waits 30 seconds, then twice as long each time, up to 15 minutes. A task fails after 6 failed
+  runs with one provider (about 15 minutes), 11 with two; a single mission makes its retries inside one run instead.
 - **Reset.** After a reset that several members waited for, `--at-once` of them start and the others wait for a place. Until then `group status` shows
   `usage limit until 16:40`.
 - **Suspend.** With `mission set --suspend-when-rate-limited on`, the machine sleeps only when every other running mission only waits for a reset too, and it wakes for the
@@ -156,6 +166,7 @@ keeps it on another branch. If your branch moved on, the output says so, and the
 
 ## Limits of this version
 
-- With unreadable usage, no provider counts as low. Two routes on one provider count as the same capacity only inside one rotation.
-- An older llm-bridge opens the same database and ignores groups, including the limit.
+- With unreadable usage, no provider counts as low. The rule compares rotation entries, so a run that
+  uses a declared route does not hold back a member that selects plain `claude` on the same account.
+- llm-bridge 1.4.0 and older cannot open the database of this version, with or without groups.
 - Remote (`--target`) and MCP clients cannot create or control groups.

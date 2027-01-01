@@ -93,7 +93,8 @@ The same flow from a script:
 ```bash
 llm-bridge mission create --file task.md --name demo --mode native
 llm-bridge start                       # the mission is inferred from the folder
-llm-bridge status                      # "Needs you" shows the approve command
+llm-bridge finish                      # when the provider is done: asks it to exit (or type /exit in its session)
+llm-bridge status                      # "Needs you" now shows the approve command
 llm-bridge task output --task 1        # what the provider did (--verifier: what the verifier printed)
 llm-bridge task diff --task 1          # the files it changed
 llm-bridge task approve --task 1
@@ -135,7 +136,7 @@ Bridge owns the saved mission and decides which provider runs next. The provider
 - **You approve, not the exit code.** Finished work waits in `REVIEW` until you approve it, or a verifier you configured passes. A failed verifier shows as `verifier failed (exit 1)`; you can still approve.
 - **Limits hand over.** When a provider reports its usage limit, Bridge reads the usage again and continues with the next ready provider. A provider is blocked until its reset only if the usage confirms the limit. A crash is retried after 60, 180 and 600 seconds, and `status` shows the next try.
 - **Several agents at once.** `llm-bridge group create --issue 12,13,14 --verifier "python -m pytest -q"`, then `llm-bridge group start ID`: each issue gets its own agent, git worktree and branch, and at most three run at the same time. `llm-bridge group merge ID` combines the results on a new branch, runs the verifier after each merge, and prints the `git merge` command for you to run. See [groups of missions](./docs/llm-bridge/groups.md).
-- **Worktree isolation:** with `--isolate worktree`, a verifier and a git identity, Bridge commits each task after the verifier passes (`--commit none` turns that off).
+- **Worktree isolation:** `--isolate worktree` runs a mission in its own git worktree and branch. Bridge leaves the work there uncommitted, and `status` prints the command that commits and merges it. With a verifier and `--commit per-task`, Bridge commits each task after the verifier passes.
 - **Capacity stays visible:** `claude · 5h 77% left, resets 4h 43m · weekly 56% left, resets 6d 5h`.
 - **Capacity waits stay awake by default.** A mission can opt in to [sleeping until credits recover](./docs/llm-bridge/operations.md#suspend-until-credits-recover).
 - **Reusable missions** from [TOML templates](./docs/llm-bridge/templates.md).

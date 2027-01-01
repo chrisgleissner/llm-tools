@@ -23,10 +23,7 @@ Rules that hold for every git call made here:
   ``--push-default-branch``. The default branch is the one ``git ls-remote --symref REMOTE HEAD`` names; when
   that cannot be determined the push is refused.
 * A commit with nothing to commit is not an error.
-* ``commit = per-task`` that the operator did not ask for (the default of an isolated mission with a verifier,
-  ``commit_by_default`` in the config) never holds the mission: a failed commit leaves the work in the worktree and
-  saves why in ``uncommitted_reason``. The next commit that works takes that work with it.
-* Any other failed commit, and any failed push, holds the mission (status ``PAUSED``, ``hold_reason`` in its config, saved in one
+* A failed commit or push holds the mission (status ``PAUSED``, ``hold_reason`` in its config, saved in one
   transaction) and records an event. The task keeps its verified status. The pending step is saved as
   ``pending_publish``; when the operator resumes, the controller retries it, with the failed task's own commit
   message, before the next task starts, so one task's changes never go into another task's commit.
@@ -76,19 +73,6 @@ def policy_of(config: dict[str, Any] | None) -> dict[str, Any]:
     return {"commit": commit, "push": push, "push_default_branch": bool(config.get("push_default_branch", False))}
 
 
-def missing_identity(cwd: str | Path) -> str:
-    """Why git cannot commit in ``cwd`` for want of an author, or an empty string when it can."""
-    if all(git(cwd, "var", name).code == 0 for name in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
-        return ""
-    return "git has no user.name and user.email here"
-
-
-def uncommitted_text(config: dict[str, Any] | None) -> str | None:
-    """`not committed: REASON · the work is in the worktree` when Bridge's default commit could not be made."""
-    reason = " ".join(str((config or {}).get("uncommitted_reason") or "").split())
-    return f"not committed: {reason[:200]} \u00b7 the work is in the worktree" if reason else None
-
-
 def policy_prompt(config: dict[str, Any] | None) -> str:
     """The sentence block that tells the provider what Bridge does with its work."""
     policy = policy_of(config)
@@ -126,6 +110,14 @@ def git(cwd: str | Path, *args: str, timeout: float = GIT_TIMEOUT_SECONDS) -> Gi
     except OSError as exc:
         return GitResult(127, "", f"git could not run: {exc}")
     return GitResult(done.returncode, done.stdout.strip(), done.stderr.strip())
+
+
+def check_identity(cwd: str | Path, who: str) -> None:
+    """Raise ``ValueError`` when git has no author for ``who``'s commits here: the first verified task would be held."""
+    if all(git(cwd, "var", name).code == 0 for name in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
+        return
+    raise ValueError(f"{who} commits each verified task, but git has no name and email for the commits here. Set them, then run this command again:\n"
+                     '  git config --global user.name "Your Name"\n  git config --global user.email you@example.com')
 
 
 def commit_message(mission: dict[str, Any], task: dict[str, Any], summary: str) -> str:
@@ -180,13 +172,7 @@ def commit_task(store: Any, mission: dict[str, Any], task: dict[str, Any], summa
     cwd = work_tree(mission)
     task_id = int(task["id"])
 
-    config = mission.get("config") or {}
-
     def fail(reason: str) -> bool:
-        if config.get("commit_by_default"):
-            _event(store, mission_id, "task-commit-failed", {"task_id": task_id, "reason": reason[:500], "held": False})
-            store.set_mission_config_value(mission_id, "uncommitted_reason", reason[:500], event_kind="mission-commit-policy-changed")
-            return True
         _event(store, mission_id, "task-commit-failed", {"task_id": task_id, "reason": reason[:500]})
         hold_mission(store, mission_id, HOLD_COMMIT_FAILED, reason, pending_publish={"task_id": task_id, "stage": "commit"})
         return False
@@ -209,8 +195,6 @@ def commit_task(store: Any, mission: dict[str, Any], task: dict[str, Any], summa
         sha = git(cwd, "rev-parse", "HEAD").out
         files = [line for line in git(cwd, "show", "--name-only", "--pretty=format:", "HEAD").out.splitlines() if line][:50]
         _event(store, mission_id, "task-committed", {"task_id": task_id, "committed": True, "sha": sha, "branch": branch, "files": files})
-    if config.get("uncommitted_reason"):
-        store.set_mission_config_value(mission_id, "uncommitted_reason", None, event_kind="mission-commit-policy-changed")
     if policy["push"] == "per-task":
         return push_branch(store, mission, task_id=task_id)
     return True

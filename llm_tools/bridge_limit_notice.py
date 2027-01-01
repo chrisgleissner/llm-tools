@@ -53,8 +53,6 @@ _NOT_NOTICE = re.compile(r"^\s*(?:[╭│╰─━┃]|llm-scheduler:)")  # the 
 _INPUT_PROMPT = re.compile(r"^[\s│┃|]*[›❯>▌](?:\s|$)")
 _WORKING = re.compile(r"\besc to interrupt\b|^\s*[•·] working\b", re.IGNORECASE)
 
-_BARE_429 = re.compile(r"\b(?:api error|http|status(?: code)?|error)\W{1,3}429\b|\b429 too many requests\b|\brate_limit_error\b", re.IGNORECASE)
-
 _UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
 _DURATION = re.compile(
     r"\b(?:try again|retry|resets?)\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)",
@@ -201,6 +199,8 @@ def _last_lines(output: str) -> list[str]:
 
 
 def bare_429_at_exit(provider: str, output: str, *, now: float) -> UsageLimitNotice | None:
-    """An HTTP 429 that a provider reported just before it exited with a failure, as a notice for the same comparison."""
-    line = next((line for line in reversed(_last_lines(output)) if _BARE_429.search(line)), None)
+    """An HTTP 429 in the provider's own words just before it exited with a failure, as a notice for the same comparison."""
+    spec = bridge_providers.REGISTRY.get(provider)
+    pattern = spec.http_429_pattern if spec is not None else None
+    line = next((line for line in reversed(_last_lines(output)) if pattern.match(line)), None) if pattern is not None else None
     return UsageLimitNotice(provider, line.strip()[:NOTICE_CHARS], *parse_reset(line, now)) if line is not None else None
