@@ -1946,7 +1946,8 @@ def limits_preroll(world: DemoWorld, session: TmuxSession) -> None:
     attached = False
     while time.monotonic() < deadline:
         text = strip_ansi(session.capture()[0])
-        if "claude \u00b7 scripted" in text and "Ctrl-] then B" in text:
+        # a narrow terminal drops the key hints from the station status line and keeps the triangle marker
+        if "claude \u00b7 scripted" in text and ("Ctrl-] then B" in text or "\u25b6 Provider" in text):
             attached = True
             break
         if any(tab in text for tab in OVERVIEW_TAB):
