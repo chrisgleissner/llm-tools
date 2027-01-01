@@ -47,12 +47,12 @@ export function mountSecurityNotice(button: HTMLElement): () => void {
     panel.addEventListener("close", () => (panel = null));
   };
   button.addEventListener("click", open);
-  window.addEventListener("bridge-security-notification", refresh);
-  const timer = window.setInterval(refresh, 60_000);
+  addEventListener("bridge-security-notification", refresh);
+  const timer = setInterval(refresh, 60_000);
   refresh();
   return () => {
     button.removeEventListener("click", open);
-    window.removeEventListener("bridge-security-notification", refresh);
-    window.clearInterval(timer);
+    removeEventListener("bridge-security-notification", refresh);
+    clearInterval(timer);
   };
 }

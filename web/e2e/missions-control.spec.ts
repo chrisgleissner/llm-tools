@@ -68,7 +68,9 @@ test.beforeEach(async ({ page }) => {
       window.fetch = async (input, init) => {
         const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
         if (url.pathname !== "/api/v1/missions" || (init?.method ?? "GET") !== "GET") return original(input, init);
-        return new Response(JSON.stringify({ missions: entries, total, offset: 0, statuses: {} }), { status: 200, headers: { "content-type": "application/json" } });
+        const q = (url.searchParams.get("q") ?? "").toLowerCase(); // the coordinator filters, not the page
+        const found = entries.filter((e) => e.mission.name.toLowerCase().includes(q));
+        return new Response(JSON.stringify({ missions: found, total: found.length, offset: 0, statuses: {} }), { status: 200, headers: { "content-type": "application/json" } });
       };
     },
     { total: TOTAL, mix: [...MIX] },
@@ -174,18 +176,20 @@ test("500 missions: a move of the page while the list gets shorter is kept", asy
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect(page.locator('[data-section="active"] .mrow[aria-posinset]').last()).toHaveAttribute("aria-posinset", "400");
   await page.evaluate(() => {
-    const insert = Node.prototype.insertBefore;
-    Node.prototype.insertBefore = function <T extends Node>(this: Node, node: T, before: Node | null): T {
-      const out = insert.call(this, node, before) as T;
-      if ((this as Node as Element).closest?.('[data-section="active"]')) {
-        Node.prototype.insertBefore = insert;
+    // A shorter list keeps most rows where they are and removes the others, so the move is made with the first removal.
+    const remove = Element.prototype.remove;
+    Element.prototype.remove = function (this: Element) {
+      const ours = this.parentElement?.matches('[data-section="active"]');
+      remove.call(this);
+      if (ours) {
+        Element.prototype.remove = remove;
         window.scrollTo(0, 0);
       }
-      return out;
     };
-    const search = document.querySelector<HTMLInputElement>("[data-search]")!;
-    search.value = "Mission 1";
-    search.dispatchEvent(new Event("input", { bubbles: true }));
+    // The state filter is applied in the page, so the window gets the shorter list at once.
+    const filter = document.querySelector<HTMLSelectElement>("#state-filter")!;
+    filter.value = "needs-you";
+    filter.dispatchEvent(new Event("change"));
   });
   await expect.poll(() => page.locator('[data-section="active"] .mrow[aria-setsize="400"]').count()).toBe(0);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
