@@ -417,7 +417,7 @@ cost modeling implementation. Found and fixed:
 check (`~/.agents/skills/agent-bridge/scripts/bridge inbox codex`)
 completed with no messages. Checkout was `1871a69f32cd4036e2169e5f56e35a05fcebe2af`
 on `fix/bridge-startup-theme`; the supplied UX plan remains preserved as an
-untracked input at `docs/llm-bridge/ux-implementation-plan.md`.
+untracked input at `docs/archive/ux-implementation-plan.md`.
 
 Implemented a focused command-editing improvement in `bridge_tui.py`: command
 input now tracks an insertion cursor, supports Left/Right, Home/End, Backspace,
@@ -636,7 +636,7 @@ Python3.11/3.15 jobs andCodeCovchecks green. Finalindependentre-review foundno
 newblockingdefect; GitHub unresolvedthreads empty. Installedwheel verifiesall
 8offline topics, Rich/sourcefallback, exactUTF8/CRLFartifactview andnoDBcreation;
 16hermeticCLIchecks pass. RealrenderedRUNNING/PAUSING/COMPLETEDcaptures recorded.
-See docs/llm-bridge/release-1.2.0-verification.md for complete evidence/limitations.
+See docs/archive/release-1.2.0-verification.md for complete evidence/limitations.
 Next: documentation-onlyCI head, markPR27ready, merge normally, tagmergedbase1.2.0,
 verifyremote tag/release workflow andartifacts. No sourcechanges remain.
 

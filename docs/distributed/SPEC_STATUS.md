@@ -14,7 +14,7 @@ The original 169 implementation IDs are covered by CI run 42181869238 on c81ccde
 | AGENT-006 | [x] | Each delegation was briefed with the goal, the files to read, what was already ruled out, explicit scope and the checks to run; WORKLOG.md records each delegation's scope and outcome. |
 | AGENT-007 | [x] | Tool output was filtered to decisive lines (grep/tail of test summaries, coverage totals), and long logs were written to files outside the repository and read selectively. CI run 42181869238 on c81ccde. |
 | AGENT-008 | [x] | Every CONV-001 step 1-10 was pushed only after the full suite and coverage gates passed (WORKLOG.md verification column); no check was dropped to save tokens. CI run 42181869238 on c81ccde. |
-| AGENT-009 | [x] | The work ran without questions to the user; the only external blocker (pi-sim SSH timeout) was recorded in WORKLOG.md and other work continued. |
+| AGENT-009 | [x] | The work ran without questions to the user; the only external blocker (emulated Pi SSH timeout) was recorded in WORKLOG.md and other work continued. |
 | TRACK-001 | [x] | This register; checked by tests/test_distributed_spec_status.py. CI run 42181869238 on c81ccde. |
 | TRACK-002 | [x] | tests/test_distributed_spec_status.py fails on a missing, duplicate or unknown ID. CI run 42181869238 on c81ccde. |
 | TRACK-003 | [x] | WORKLOG.md entries use the five-field format (UTC, IDs, Changes, Verification, Next action) for every work unit, including the security review and hardening. |
@@ -176,7 +176,7 @@ The original 169 implementation IDs are covered by CI run 42181869238 on c81ccde
 | CONV-007 | [x] | Architecture decisions D1-D7 were kept; no accepted decision was reversed. |
 | CONV-008 | [x] | WORKLOG.md and the register are updated in batches after work units, with the next action recorded. |
 | CONV-009 | [x] | Steps were pushed only after the full suite and coverage gates passed (step 10 push at 0952c13 after a green gate: 92% total, 94% Bridge). CI run 42181869238 on c81ccde. |
-| CONV-010 | [x] | Blocked pi-sim and hardware work was recorded in WORKLOG.md (18:46Z) and independent work continued. |
+| CONV-010 | [x] | Blocked emulated Pi and hardware work was recorded in WORKLOG.md (18:46Z) and independent work continued. |
 | CONV-011 | [x] | No mandatory requirement was relaxed; unmet items stay open in this register. |
 | CONV-012 | [x] | All 169 specification IDs remain verified; CI run 42181869238 on c81ccde is green. The physical Pi measurement follow-up is closed with the dated results in benchmarks.md and install.md. Hardware endurance, optional Android checks and unattended kernel-upgrade edge cases remain private operational verification items, not unlabelled figures. |
 
@@ -357,7 +357,7 @@ Extends OPS-001, COORD-009, NET-003 and TEST-013/014/015; tracked here as A1-A5 
 - A1 [x] No Raspberry-Pi-specific code or configuration (checked: no Pi device checks or paths in coordinator/, deploy/, container/, llm_tools/); Pi Zero 2 W is a documented target profile in install.md.
 - A2 [x] Multi-arch (amd64/arm64) non-root OCI image, read-only root, health check, loopback-default compose; built and smoke-tested natively on the GitHub-hosted ARM64 runner and run on DietPi arm64 emulated (QEMU raspi3b TCG, mem=512M) (CI run 42181869238 on c81ccde green on every job).
 - A3 [x] DECISIONS.md D6: no worker image. Original item: Decision on an optional worker image recorded in DECISIONS.md; workers native by default.
-- A4 [x] ARM64 deployment and resource evidence on pi-sim (labelled emulated) and the physical Raspberry Pi Zero 2 W (benchmarks.md, install.md). Physical results are separately labelled.
+- A4 [x] ARM64 deployment and resource evidence on emulated Pi (labelled emulated) and the physical Raspberry Pi Zero 2 W (benchmarks.md, install.md). Physical results are separately labelled.
 - A5 [x] Generic deployment docs: install.md (container, native, Low-write host, Windows), operations.md; one marked section, install.md "Raspberry Pi Zero 2 W target profile", with emulated figures labelled as such.
 
 ## Operator addenda 2-7 (2026-11-05 and 2026-11-06)
@@ -539,7 +539,7 @@ Requirement text: `docs/distributed/spec/`. Decisions D40 to D47.
 | DOCS-002 | [x] | `AGENTS.md` names every `llm_tools/bridge*.py` module (13 were missing and are added). Revert: the previous `AGENTS.md` fails listing the missing modules. Tests: tests/test_distributed_spec_status.py::test_agents_md_names_every_bridge_module, tests/test_distributed_spec_status.py::test_unnamed_bridge_module_is_detected |
 | DOCS-003 | [x] | Tests: tests/test_bridge_capabilities.py::test_generated_document_matches_the_registry |
 | DOCS-004 | [ ] | Not started. |
-| LB-001 | [x] | The original directive's definition-of-done items 1 to 27 and scenarios A to S are frozen at 1.1.1: the final integrated disposition of 2026-10-27 and the 1.1.1 source approval in `spec-audit.md` close A1 to A27 with no open critical, high or medium finding; native provider capabilities stay bounded as that audit states. They are not re-registered; regressions are caught by the test suite and the golden screens. Evidence: docs/llm-bridge/spec-audit.md |
+| LB-001 | [x] | The original directive's definition-of-done items 1 to 27 and scenarios A to S are frozen at 1.1.1: the final integrated disposition of 2026-10-27 and the 1.1.1 source approval in `spec-audit.md` close A1 to A27 with no open critical, high or medium finding; native provider capabilities stay bounded as that audit states. They are not re-registered; regressions are caught by the test suite and the golden screens. Evidence: docs/archive/spec-audit.md |
 | LB-002 | [x] | README badge and Install section call macOS and Windows partial; suspend and wake are documented as Linux with systemd only and not exercised in CI; `first-run.md` states its walk-through ran on Linux. Break shown: a FreeBSD badge fails. Tests: tests/test_release_hygiene.py::test_readme_platform_badge_names_only_platforms_ci_runs, tests/test_release_hygiene.py::test_suspend_and_wake_are_documented_as_linux_with_systemd_only |
 | LB-003 | [w] | Mouse clicks inside native provider panes are not supported; the mouse wheel is. Waived by D46; the documentation statement is checked under LB-002. |
 | LB-004 | [x] | `bridge_tui.py` (6145 lines, now 2608) and `bridge.py` (3505, now 2729) are split into `bridge_composer`, `bridge_console_commands`, `bridge_console_snapshot`, `bridge_console_style`, `bridge_console_text`, `bridge_console_rows`, `bridge_console_draw` and `bridge_cli_parser`, `bridge_cli_worker`, `bridge_cli_print`; code moved verbatim, old names re-exported. Every golden screen passes without regeneration. The ceiling test holds 3000 lines per `bridge*.py` and tighter ceilings for the three largest files; set to 2000 it fails on five files. Tests: tests/test_module_size.py::test_bridge_module_stays_under_the_ceiling, tests/test_module_size.py::test_the_check_reports_a_module_over_the_ceiling |
