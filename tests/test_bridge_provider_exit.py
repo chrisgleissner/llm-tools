@@ -243,3 +243,25 @@ def test_a_run_that_was_ended_from_outside_is_no_usage_limit(world, status: int)
     world.run("claude,codex", hooks)
     assert "claude" in world.launched()
     assert not _events(world, mission_id, "provider-usage-limit") and not routes.is_locally_blocked("claude")
+
+
+def test_status_shows_a_block_and_rotation_ends_it(world, capsys) -> None:
+    mission_id, hooks = world.mission("claude,codex")
+    assert status_snapshot(mission_id)["provider_blocks"] == []
+    until = int(time.time()) + 3000
+    routes.record_local_block("claude", reason="rate-limited", blocked_until=until)
+    hooks.on_wait({"provider": "claude", "route": "", "rotation_reason": "all-unusable", "all_rate_limited": True, "decision": {}, "decisions": []}, until)
+    assert not hooks.wait_interrupted()
+    assert status_snapshot(mission_id)["provider_blocks"] == [{"name": "claude", "reason": "rate-limited", "until_epoch": until}]
+    assert main(["status", "--mission", mission_id]) == 0
+    line = next(row for row in capsys.readouterr().out.splitlines() if row.startswith("Blocked"))
+    command = f"llm-bridge rotation --mission {mission_id[:8]} --unblock claude"
+    assert line in (f"Blocked     claude for {left} · usage limit · end it now with: {command}" for left in ("49m", "50m"))
+
+    assert main(command.split()[1:]) == 0
+    assert "claude is no longer blocked" in capsys.readouterr().out
+    assert not routes.is_locally_blocked("claude") and hooks.wait_interrupted()  # a waiting controller selects again
+    assert main(command.split()[1:]) == 0
+    assert "claude was not blocked" in capsys.readouterr().out
+    assert main(["rotation", "--mission", mission_id, "--unblock", "kilo"]) != 0
+    assert "'kilo' is not in this mission's rotation (claude, codex)" in capsys.readouterr().err

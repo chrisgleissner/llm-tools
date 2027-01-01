@@ -223,3 +223,26 @@ def usable_entries(enabled: EnabledProviders, conf: dict[str, Any], providers: A
         keep = [name for name, cli in entries(conf, providers, routes) if cli in enabled.names]
         return str(providers or ""), ",".join(keep)
     return ",".join(name for name in _split(providers) if name in enabled.names), ""
+
+
+def provider_blocks(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """The entries of a mission's rotation that Bridge does not launch now, with the reason and the end of the block."""
+    from . import routes
+
+    found = []
+    for name in _split(config.get("routes")) or _split(config.get("providers")):
+        block = routes.read_local_block(name)
+        if block is not None:
+            found.append({"name": name, "reason": str(block.get("reason") or "blocked"), "until_epoch": block.get("blocked_until")})
+    return found
+
+
+def unblock(config: dict[str, Any], name: str) -> bool:
+    """End the block of one rotation entry; False when it had none. Every mission that uses the entry is affected."""
+    from . import routes
+
+    names = _split(config.get("routes")) or _split(config.get("providers"))
+    if name not in names:
+        raise ValueError(f"{name!r} is not in this mission's rotation ({', '.join(names) or 'none saved'})")
+    blocked = routes.is_locally_blocked(name)
+    return routes.clear_local_block(name) and blocked

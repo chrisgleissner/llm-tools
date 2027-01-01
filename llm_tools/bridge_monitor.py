@@ -9,11 +9,12 @@ from collections import OrderedDict
 from datetime import datetime
 from typing import Any, cast
 
+from . import bridge_rotation
 from .bridge_format import countdown, needs_attention, plain_capacity_reason, retry_text
 from .bridge_store import BridgeStore
 from .bridge_events import recent_hidden_kinds
 from .bridge_projection import ProjectionParams, Snapshot
-from .bridge_states import ACTIVE_OPERATION_STATUSES
+from .bridge_states import ACTIVE_OPERATION_STATUSES, FINISHED_MISSION_STATUSES
 from .bridge_vocab import mission_mode
 from .bridge_vocab import normalize_event_data
 
@@ -726,6 +727,7 @@ def _project_snapshot(
         },
         "waiting": waiting,
         "retry_wait": retry_wait,
+        "provider_blocks": [] if mission["status"] in FINISHED_MISSION_STATUSES else bridge_rotation.provider_blocks(mission["config"]),
         "lifecycle": {
             "status": mission["status"],
             "failure_reason": failure_data.get("reason") if isinstance(failure_data, dict) else None,

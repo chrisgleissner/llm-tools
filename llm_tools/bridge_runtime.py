@@ -256,10 +256,12 @@ class BridgeMissionHooks:
     _wait_baseline: tuple[Any, ...] | None = None
 
     def _wait_signature(self) -> tuple[Any, ...]:
-        """What an operator can change during a capacity wait: the rotation and the runnable tasks."""
+        """What an operator can change during a capacity wait: the rotation, its blocks and the runnable tasks."""
         config = self.store.get_mission(self.mission_id)["config"]
         ready = tuple(self.store.runnable_task_ids(self.mission_id, limit=50))  # read-only: a wait must not promote tasks or write
-        return (str(config.get("providers", "")), str(config.get("routes", "")), ready)
+        from .bridge_rotation import provider_blocks
+
+        return (str(config.get("providers", "")), str(config.get("routes", "")), ready, tuple(block["name"] for block in provider_blocks(config)))
 
     def on_wait(self, selection: dict[str, Any], target_epoch: int | None) -> None:
         self.operator_start = False  # a launch after a wait is an unattended one
@@ -591,7 +593,7 @@ class BridgeMissionHooks:
         mission = self.store.get_mission(self.mission_id)
         preferred = str(mission["config"].get("handoff_preference", ""))
         if not preferred:
-            return selection
+            return self._first_startable(selection) if self.operator_start else selection
         decisions = selection.get("decisions")
         if not isinstance(decisions, list):
             return selection
@@ -660,22 +662,38 @@ class BridgeMissionHooks:
         finally:
             self._wait_baseline = None  # the wait is over; the scheduler's waits must not compare against it
 
+    def _first_startable(self, selection: dict[str, Any]) -> dict[str, Any]:
+        """For the operator's start with no usable provider: the first one that is signed in, although its usage is unknown."""
+        from .scheduler import is_undetermined_reason
+
+        decision = selection.get("decision") or {}
+        if decision.get("usable") is not False or not is_undetermined_reason(str(decision.get("reason") or "")) or self._startable(str(selection.get("provider")), decision):
+            return selection
+        for index, other in enumerate(selection.get("decisions") or []):
+            if self._startable(str(other.get("provider")), other):
+                return {**selection, "index": index, "route": str(other.get("route") or ""), "provider": str(other["provider"]), "decision": other}
+        return selection
+
+    def _startable(self, provider: str, decision: dict[str, Any], template: str = "") -> bool:
+        """Whether an installed and signed-in provider lacks nothing but readable usage data."""
+        from . import bridge_doctor
+
+        if str(decision.get("reason") or "") not in UNKNOWN_USAGE_REASONS:
+            return False
+        if template:  # it launches its own command
+            return True
+        check = bridge_doctor.provider_check(provider)
+        return bool(check["installed"]) and check["logged_in"] is not False
+
     def _starts_with_unknown_usage(self, decision: dict[str, Any], scheduler_config: Any) -> bool:
         """Whether the operator's start launches this provider although its usage cannot be read; records it when so.
 
         The operator is there and asked for the run, so an installed and signed-in provider starts at
         once. A later launch of the same controller waits for the data as before.
         """
-        from . import bridge_doctor
-
-        reason = str(decision.get("reason") or "")
-        if reason not in UNKNOWN_USAGE_REASONS:
+        provider, reason = str(scheduler_config.provider), str(decision.get("reason") or "")
+        if not self._startable(provider, decision, getattr(scheduler_config, "command_template", "")):
             return False
-        provider = str(scheduler_config.provider)
-        if not getattr(scheduler_config, "command_template", ""):  # a template launches its own command
-            check = bridge_doctor.provider_check(provider)
-            if not check["installed"] or check["logged_in"] is False:
-                return False
         self.store.record_runtime_event(self.mission_id, "provider-usage-unknown", {
             "provider": provider, "route": str(getattr(scheduler_config, "route_id", "") or ""), "reason": reason,
         })

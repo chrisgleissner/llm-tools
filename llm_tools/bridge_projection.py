@@ -90,6 +90,7 @@ class Snapshot(TypedDict, total=False):
     capacity: dict[str, Any]
     waiting: dict[str, Any] | None
     retry_wait: dict[str, Any] | None
+    provider_blocks: list[dict[str, Any]]
     lifecycle: dict[str, Any]
     suspend: dict[str, Any]
     health: dict[str, Any]

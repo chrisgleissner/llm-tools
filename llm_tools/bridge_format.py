@@ -519,6 +519,8 @@ def format_rotation_change(before: str, after: str) -> str:
 
 def format_rotation(result: dict[str, Any]) -> str:
     """Saved rotation table, or the receipt for a rotation change."""
+    if result.get("unblocked"):
+        return f"{result['unblocked']} " + ("is no longer blocked; Bridge can launch it again, in every mission that uses it" if result.get("was_blocked") else "was not blocked")
     mid = short_id(result.get("mission_id", ""))
     lines: list[str] = []
     if result.get("changed"):
@@ -964,6 +966,10 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     rotation = rotation_names(config)
     if rotation:
         lines.append(f"Rotation    {' → '.join(rotation)}")
+    for block in snapshot.get("provider_blocks") or []:
+        why = {"rate-limited": "usage limit"}.get(str(block.get("reason")), str(block.get("reason")))
+        left = duration(float(block.get("until_epoch") or 0) - (time.time() if now is None else now))
+        lines.append(f"Blocked     {block.get('name')} for {left} · {why} · end it now with: llm-bridge rotation --mission {mid} --unblock {block.get('name')}")
     policy = mission.get("execution_policy")
     if not isinstance(policy, dict):
         from .bridge_policy import effective_settings

@@ -663,6 +663,7 @@ def _build_parser(
     _add_mission_arg(rotation, default_mission)
     rotation_change = rotation.add_mutually_exclusive_group()
     rotation_change.add_argument("--set", dest="set_list", metavar="LIST", help="comma-separated provider or route names, tried in this order, for example claude,codex; provider names replace the saved rotation, and a route name from the config saved with the mission switches the mission to routes")
+    rotation_change.add_argument("--unblock", metavar="NAME", help="end the block that a usage limit or a failure put on this provider or route; status shows blocks")
     rotation_change.add_argument("--routes", metavar="LIST", help=argparse.SUPPRESS)  # older form of --set with route names
     rotation_change.add_argument("--providers", metavar="LIST", help=argparse.SUPPRESS)  # older form of --set with provider names; clears saved routes
     _add_json_arg(rotation)

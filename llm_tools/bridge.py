@@ -372,7 +372,7 @@ def _is_read_only(args: argparse.Namespace) -> bool:
     if command == "proposal":
         return getattr(args, "proposal_action", "") == "list"
     if command == "rotation":
-        return not any(getattr(args, key, None) is not None for key in ("set_list", "routes", "providers"))
+        return not any(getattr(args, key, None) is not None for key in ("set_list", "routes", "providers", "unblock"))
     return False
 
 
@@ -2907,6 +2907,13 @@ def _main(argv: list[str] | None = None) -> int:
             if result.get("status") == "REJECTED":
                 return _fail_rejected(result, "station update rejected", args.json)
             _print_result(result, args.json, lambda value: fmt.format_command_receipt("station", value, args.mission))
+            return 0
+        if args.command == "rotation" and args.unblock is not None:
+            from . import bridge_rotation
+
+            with open_store(readonly=True) as store:
+                was_blocked = bridge_rotation.unblock(store.get_mission(args.mission)["config"], args.unblock)
+            _print_result({"schema_version": 1, "mission_id": args.mission, "unblocked": args.unblock, "was_blocked": was_blocked}, args.json, fmt.format_rotation)
             return 0
         if args.command == "rotation":
             params = {"set": args.set_list, "routes": args.routes, "providers": args.providers}
