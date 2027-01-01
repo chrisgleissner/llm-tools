@@ -1,10 +1,11 @@
 // End-to-end with the real Python worker (repo .venv) against the real coordinator and a real Bridge mission database.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { showTab } from "./redesign/harness";
 import { expect, expectAccessible, expectNoHorizontalScroll, navTo, setupViaUi, test, type Coordinator } from "./fixtures";
+import { removeTree } from "./cleanup";
 
 const repo = resolve(import.meta.dirname, "../..");
 const python = join(repo, ".venv", "bin", "python");
@@ -42,7 +43,7 @@ async function startFakeWorker(coord: Coordinator): Promise<Fake> {
     },
     cleanup: () => {
       child.kill("SIGKILL");
-      rmSync(state, { recursive: true, force: true });
+      removeTree(state);
     },
   };
 }

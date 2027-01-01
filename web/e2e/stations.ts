@@ -1,9 +1,10 @@
 // A real tmux station with an echo loop as the "provider", plus a real Python worker enrolled for it.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Coordinator } from "./fixtures";
+import { removeTree } from "./cleanup";
 
 const repo = resolve(import.meta.dirname, "../..");
 const python = join(repo, ".venv", "bin", "python");
@@ -69,8 +70,8 @@ export async function startStation(coord: Coordinator, access: Access): Promise<
     cleanup: () => {
       child.kill("SIGKILL");
       killStation();
-      rmSync(state, { recursive: true, force: true });
-      rmSync(runtime, { recursive: true, force: true });
+      removeTree(state);
+      removeTree(runtime);
     },
   };
 }

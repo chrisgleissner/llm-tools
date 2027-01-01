@@ -1,10 +1,11 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { removeTree } from "./cleanup";
 
 const repo = resolve(import.meta.dirname, "../..");
 const targetDir = process.env.CARGO_TARGET_DIR ?? join(repo, "coordinator", "target");
@@ -103,7 +104,7 @@ async function startCoordinator(): Promise<{ coord: Coordinator; stop: () => Pro
       const exited = new Promise<void>((r) => child.once("exit", () => r()));
       child.kill("SIGTERM");
       await Promise.race([exited, new Promise((r) => setTimeout(r, 12_000))]);
-      rmSync(dir, { recursive: true, force: true });
+      removeTree(dir);
     },
   };
 }

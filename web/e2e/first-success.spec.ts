@@ -1,9 +1,10 @@
 // End-to-end with a real fake provider, worker, coordinator and Bridge mission database.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, navTo, setupViaUi, test, type Coordinator } from "./fixtures";
+import { removeTree } from "./cleanup";
 
 const repo = resolve(import.meta.dirname, "../..");
 const python = join(repo, ".venv", "bin", "python");
@@ -49,7 +50,8 @@ async function startFakeWorker(coord: Coordinator): Promise<Fake> {
   let missionId = "";
   const stopMission = () => {
     try {
-      if (missionId) bridge(["stop", "--mission", missionId]);
+      // Forced: a plain stop returns while the provider still runs and writes into the directory that is removed next.
+      if (missionId) bridge(["stop", "--force", "--mission", missionId]);
     } catch {
       // the mission already ended
     }
@@ -78,13 +80,13 @@ async function startFakeWorker(coord: Coordinator): Promise<Fake> {
       cleanup: () => {
         stopMission();
         child.kill("SIGKILL");
-        rmSync(state, { recursive: true, force: true });
+        removeTree(state);
       },
     };
   } catch (error) {
     stopMission();
     started?.kill("SIGKILL");
-    rmSync(state, { recursive: true, force: true });
+    removeTree(state);
     throw error;
   }
 }

@@ -1,9 +1,10 @@
 // A real Python worker with a seeded Bridge database: many missions, and one mission with tasks in several states.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Coordinator } from "./fixtures";
+import { removeTree } from "./cleanup";
 
 const repo = resolve(import.meta.dirname, "../..");
 export const python = join(repo, ".venv", "bin", "python");
@@ -66,7 +67,7 @@ export async function startSeededWorker(coord: Coordinator, opts: { name?: strin
     },
     cleanup: () => {
       child.kill("SIGKILL");
-      rmSync(state, { recursive: true, force: true });
+      removeTree(state);
     },
   };
 }
