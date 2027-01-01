@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import curses
 import fcntl
 import os
@@ -423,3 +424,49 @@ def test_the_console_still_handles_input_and_then_exits_on_hangup(pty_child) -> 
     assert child.process.poll() is None
     child.hang_up()
     assert child.process.wait(timeout=scaled(10)) == EXIT_TERMINAL_GONE
+
+
+_ECHO_KEYS = """
+import curses
+from llm_tools import bridge_hangup
+def loop(window):
+    bridge_hangup.set_timeout(window, 300)
+    keys = []
+    while not keys or keys[-1] != "q":
+        try:
+            keys.append(bridge_hangup.read_wch(window))
+        except curses.error:
+            pass
+    return keys
+keys = curses.wrapper(loop)
+print("KEYS", ascii(keys), "END", flush=True)
+"""
+
+
+@pytest.mark.parametrize("environment", [{"LC_ALL": "C"}, {"LC_ALL": "POSIX"}, {"LC_ALL": "C.UTF-8"}])
+def test_typed_utf8_reaches_the_form_in_every_locale(environment: dict[str, str]) -> None:
+    """LC_ALL=C used to drop a non-ASCII character together with everything typed after it."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("LC_") and key != "LANG"}
+    env.update(environment, TERM="xterm", PYTHONPATH=str(Path(__file__).resolve().parent.parent))
+    main_fd, child_fd = pty.openpty()
+    child = subprocess.Popen([sys.executable, "-c", _ECHO_KEYS], stdin=child_fd, stdout=child_fd, stderr=child_fd, env=env, start_new_session=True)
+    os.close(child_fd)
+    output = bytearray()
+
+    def read(until: bytes) -> bool:
+        if select.select([main_fd], [], [], 0.05)[0]:
+            try:
+                output.extend(os.read(main_fd, 65536))
+            except OSError:  # the child closed the terminal
+                pass
+        return until in output
+
+    try:
+        wait_for(lambda: read(b"\x1b["), timeout=20, interval=0.01, message="curses did not start")
+        os.write(main_fd, "caf\u00e9 \u00fc \u4e2d \U0001f600 x\x1bOAq".encode())
+        wait_for(lambda: read(b" END"), timeout=20, interval=0.01, message="the keys were not read")
+    finally:
+        terminate_process_tree(child)
+        os.close(main_fd)
+    shown = output.decode("utf-8", "replace").partition("KEYS ")[2].partition(" END")[0]
+    assert ast.literal_eval(shown) == [*"caf\u00e9 \u00fc \u4e2d \U0001f600 x", curses.KEY_UP, "q"]
