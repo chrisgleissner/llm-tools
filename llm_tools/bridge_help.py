@@ -395,8 +395,11 @@ A new worktree has no git-ignored files (node_modules, .venv, .env). Give
 --setup "npm ci" to prepare each worktree before its first provider run.
 
 group stop, cancel and delete apply to every member and can be repeated.
-delete keeps a mission whose branch is not merged and names it. Bridge does not
-merge: merge the branches yourself, or use --push per-mission --pr draft.
+delete keeps a mission whose branch is not merged and names it.
+
+group merge GROUP combines the finished missions on one new branch, in its own
+worktree, runs the verifier after each merge and stops at a conflict or failure.
+Your checkout is not changed: it ends with the git merge command for you to run.
 """,
     "templates": """Mission templates
 
@@ -787,6 +790,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "group create": ("Save one isolated mission per issue or plan heading; starts nothing", "group create --issue 12,13,14 --verifier 'python -m pytest -q'"),
     "group start": ("Start every mission of the group that is not running or finished, without attaching", "group start 7c1e22ab"),
     "group status": ("One line per mission of a group, what needs you and the next command; no state changes", "group status"),
+    "group merge": ("Combine the finished missions on one branch and verify after each merge; never touches your checkout", "group merge 7c1e22ab"),
     "group stop": ("Stop every mission of the group; safe to repeat", "group stop 7c1e22ab"),
     "group cancel": ("Cancel every unfinished mission of the group; asks first", "group cancel 7c1e22ab --yes"),
     "group delete": ("Delete the group's missions; a mission with unmerged work is kept and named; asks first", "group delete 7c1e22ab --yes"),
@@ -885,6 +889,7 @@ EFFECTS: dict[str, str] = {
     "mission export": "writes the template file you name (owner-readable; it contains task prompts and the verifier command); an existing file is refused unless --force.",
     "group create": "saves missions, git worktrees and branches; starts no provider.",
     "group start": "starts a controller per mission; providers use paid capacity, at most --at-once at a time.",
+    "group merge": "creates or advances the group's branch and worktree and runs --setup and the verifier there; your checkout and the mission branches are not changed.",
     "group stop": "stops the controller of every mission of the group.",
     "group cancel": "cancels the unfinished tasks of every mission of the group. This cannot be undone.",
     "group delete": "permanently removes the merged missions, their worktrees and branches. This cannot be undone.",

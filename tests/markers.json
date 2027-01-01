@@ -691,6 +691,56 @@
    "subprocess"
   ]
  },
+ "tests/test_bridge_group_merge.py": {
+  "test_a_changed_verifier_file_needs_approval": [
+   "subprocess"
+  ],
+  "test_a_commit_of_a_person_on_the_group_branch_is_refused_and_named": [
+   "subprocess"
+  ],
+  "test_a_failing_commit_says_why_and_the_next_call_continues": [
+   "subprocess"
+  ],
+  "test_a_sigkill_after_the_users_branch_moved_on_is_continued": [
+   "subprocess"
+  ],
+  "test_a_verifier_that_changes_files_and_an_unfinished_member": [
+   "subprocess"
+  ],
+  "test_ctrl_c_ends_the_verifier_and_keeps_the_verified_commit": [
+   "subprocess"
+  ],
+  "test_delete_before_the_final_merge_keeps_the_group_branch_when_members_are_gone": [
+   "subprocess"
+  ],
+  "test_origin_moved_is_said_and_a_fix_on_main_is_picked_up_while_nothing_is_merged": [
+   "subprocess"
+  ],
+  "test_sigkill_right_after_the_merge_and_before_the_state_is_saved": [
+   "subprocess"
+  ],
+  "test_status_names_group_merge_then_delete_cleans_up_everything": [
+   "subprocess"
+  ],
+  "test_t13_conflict_is_reported_and_the_printed_commands_solve_it": [
+   "subprocess"
+  ],
+  "test_t14_a_failed_verifier_leaves_the_group_branch_at_the_verified_commit": [
+   "subprocess"
+  ],
+  "test_t15_sigkill_during_a_run_and_the_next_call_repeats_the_member": [
+   "subprocess"
+  ],
+  "test_t16_a_dirty_checkout_on_another_branch_is_not_changed": [
+   "subprocess"
+  ],
+  "test_three_real_members_end_to_end": [
+   "subprocess"
+  ],
+  "test_uncommitted_work_in_the_group_worktree_and_a_checked_out_group_branch_are_refused": [
+   "subprocess"
+  ]
+ },
  "tests/test_bridge_groups.py": {
   "test_a_managed_provider_may_read_group_status_only": [
    "subprocess"

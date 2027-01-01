@@ -22,13 +22,17 @@ Group 7c1e22ab · finished · 3 of 3 passed the verifier
   1  5824e214  Issue 12  COMPLETED  claude  done
   2  ff233a12  Issue 13  COMPLETED  claude  done
   3  debd9508  Issue 14  COMPLETED  codex   done
-Next  git merge bridge/issue-12-5824e214
-      git merge bridge/issue-13-ff233a12
-      git merge bridge/issue-14-debd9508
+Next  llm-bridge group merge 7c1e22ab
+$ llm-bridge group merge 7c1e22ab
+Group 7c1e22ab · merging into bridge/issues-12-13-14-7c1e22ab
+  1  Issue 12  merged, verifier passed
+  2  Issue 13  merged, verifier passed
+  3  Issue 14  merged, verifier passed
+Next  git -C /home/you/project merge --no-edit bridge/issues-12-13-14-7c1e22ab
 ```
 
-Bridge does not merge. Merge the branches yourself, or add `--push per-mission --pr draft` to `create` to get one draft pull request per mission.
-`--push` needs a push remote for new branches (`git config remote.pushDefault origin`); `create` checks this before it saves anything.
+When the group is finished, `group status` names `llm-bridge group merge GROUP` instead of the separate branches (see [Merge](#merge)). Add
+`--push per-mission --pr draft` to `create` to get one draft pull request per mission instead. `--push` needs a push remote for new branches (`git config remote.pushDefault origin`); `create` checks this before it saves anything.
 
 ## Create
 
@@ -80,6 +84,7 @@ is removed. `mission export` does not save the setup command.
 |---|---|
 | `llm-bridge group start GROUP` | Starts every mission that is not running or finished. It does not attach. |
 | `llm-bridge group status [GROUP]` | One line per mission, what needs you, the next command. Without an ID: the only unfinished group of this repository. |
+| `llm-bridge group merge GROUP` | Combines the finished missions on one branch and verifies each merge. |
 | `llm-bridge group stop GROUP` | Stops every mission. Safe to repeat; `group start` continues. |
 | `llm-bridge group cancel GROUP` | Cancels the unfinished missions (asks first, or `--yes`). |
 | `llm-bridge group delete GROUP` | Deletes the missions (asks first, or `--yes`). A mission with unmerged work is kept and named; exit status 4. |
@@ -103,6 +108,27 @@ watching its pull request uses no place, and the others continue. If a controlle
 provider ends.
 
 Exit status: 0 success, 1 a mission could not be started or stopped, 2 usage, 3 no such group, 4 wrong state or a mission was kept.
+
+## Merge
+
+`llm-bridge group merge GROUP` creates the branch `bridge/<name>-<id>` at the tip of the branch the missions came from, in its own worktree under
+the Bridge state directory. For each completed mission with commits, in order, it runs `git merge --no-ff` and then the verifier; `--setup` runs there
+once before. The group branch moves only when the verifier passed. Missions that are not completed or have no commit are named and skipped. Your
+checkout, index, branch and stash, and the mission branches, are not changed, and nothing is pushed. It ends with the `git merge` command that brings
+the group branch into your branch; run it, then `llm-bridge group delete GROUP` removes the missions, the group branch and its worktree.
+
+It stops at the first mission that fails, with exit status 1, and prints the next commands:
+
+- Conflict, or a failing verifier: merge the group branch into the mission's worktree, fix and commit there, and run `group merge` again.
+- A commit that git refuses (hook, signing, missing `user.name` or `user.email`): fix what git names and run it again.
+- Verifier files that differ from those recorded at `create`: the verifier is not run. Read the diff, then add `--approve-verifier TOKEN` with the
+  printed token, which is valid for that file content only.
+
+Running the command again continues from the last verified commit, also after Ctrl-C (exit status 130), a killed process or a reboot. Files that
+the verifier changes are discarded. It refuses, with exit status 4, while another `group merge` runs, when the group worktree has uncommitted
+changes, when the group branch is checked out elsewhere, or when the group branch has a commit that `group merge` did not make; the message names
+it and the command that keeps it on another branch. If your branch moved on, the output says so, and the final `git merge` combines both or reports
+the conflicts.
 
 ## Limits of this version
 

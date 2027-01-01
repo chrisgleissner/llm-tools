@@ -127,6 +127,31 @@ def _merged(mission: dict[str, Any]) -> bool:
         return False
 
 
+def _head(mission: dict[str, Any]) -> str:
+    """The member's branch tip when it has commits of its own, else an empty string."""
+    try:
+        head = bridge_isolation._git(str(mission.get("origin_cwd") or ""), "rev-parse", "--verify", "--quiet",
+                                     f"refs/heads/{mission.get('branch')}").stdout.strip()
+    except bridge_isolation.IsolationError:
+        return ""
+    return "" if head == str(mission.get("base_commit")) else head
+
+
+def _merge_branch(group: dict[str, Any], members: list[dict[str, Any]]) -> dict[str, Any]:
+    """The group branch, and the command that brings it in when every open member is in it."""
+    state = json.loads(group["merge_json"]) if group.get("merge_json") else None
+    if state is None:
+        return {"branch": None, "_line": None}
+    from .bridge_group_merge import Stop, _ancestor, merge_line
+
+    open_heads = [m["_head"] for m in members if m["status"] == "COMPLETED" and m["_head"] and not m["merged"]]
+    try:
+        ready = all(_ancestor(group["origin_cwd"], head, f"refs/heads/{state['branch']}") for head in open_heads)
+        return {"branch": state["branch"], "_line": merge_line(group, state["branch"]) if ready and open_heads else None}
+    except Stop:
+        return {"branch": state["branch"], "_line": None}
+
+
 def _snapshots(mission_ids: list[str]) -> dict[str, dict[str, Any]]:
     snapshots = {mission_id: _bridge().status_snapshot(mission_id, prompt_chars=200) for mission_id in mission_ids}
     dead = [m for m, snapshot in snapshots.items() if (fmt.operator_attention(snapshot) or {}).get("kind") == "controller"]
@@ -160,7 +185,7 @@ def _observe(mission_id: str, position: int, snapshot: dict[str, Any]) -> dict[s
         "position": position, "mission": mission_id, "name": str(saved.get("name") or ""), "status": status,
         "provider": str(operation["station"]) if operation is not None else None,
         "waiting_for": waiting_for, "needs_you": str(attention["message"]) if attention else None,
-        "branch": saved.get("branch"), "merged": _merged(saved), "pull_request": (config.get("pr") or {}).get("url"),
+        "_head": _head(saved), "branch": saved.get("branch"), "merged": _merged(saved), "pull_request": (config.get("pr") or {}).get("url"),
         # for the text output only
         "_live": live, "_task": int(operation["ordinal"]) if operation is not None else None, "_tasks": total,
         "_since": operation["created_at"] if active else None, "_until": until, "_setup": snapshot.get("setting_up_since"),
@@ -194,14 +219,14 @@ def report(group_id: str) -> dict[str, Any]:
         state = "stopped"
     return {
         "schema_version": 1,
-        "group": {"id": group_id, "name": group["name"], "at_once": group["at_once"], "expected": group["expected"], "state": state, "branch": None},
+        "group": {"id": group_id, "name": group["name"], "at_once": group["at_once"], "expected": group["expected"], "state": state, **_merge_branch(group, members)},
         "counts": {"running": len(running), "waiting": len(waiting), "needs_you": len(needs), "finished": len(finished)},
         "members": members,
     }
 
 
 def _public(value: dict[str, Any]) -> dict[str, Any]:
-    return {**value, "members": [{k: v for k, v in member.items() if not k.startswith("_")} for member in value["members"]]}
+    return {**value, "group": {k: v for k, v in value["group"].items() if not k.startswith("_")}, "members": [{k: v for k, v in member.items() if not k.startswith("_")} for member in value["members"]]}
 
 
 def _detail(member: dict[str, Any], at_once: int) -> str:
@@ -276,10 +301,9 @@ def _next_lines(value: dict[str, Any], incomplete: bool) -> list[str]:
         return [f"Next  llm-bridge wait --group {short}", *watch]
     if state == "stopped":
         return [f"Next  llm-bridge group start {short}"]
-    open_branches = [m for m in members if m["status"] == "COMPLETED" and not m["merged"] and not m["pull_request"]]
-    if not open_branches:
+    if not any(m["status"] == "COMPLETED" and m["_head"] and not m["merged"] and not m["pull_request"] for m in members):
         return [f"Next  llm-bridge group delete {short}"]
-    return [("Next  " if index == 0 else "      ") + f"git merge {m['branch']}" for index, m in enumerate(open_branches)]
+    return [f"Next  {group['_line'] or f'llm-bridge group merge {short}'}"]
 
 
 # -- create ---------------------------------------------------------------------------------------
@@ -609,12 +633,16 @@ def run_group(args: argparse.Namespace) -> int:
         value = report(group["id"])
         _print(_public(value), as_json, format_status(value))
         return 0
-    if action == "start":
+    if action in {"start", "merge"}:
         created = len(member_ids(group["id"]))
         if _incomplete(group, created):
             return int(bridge._fail(
                 f"group {short} is incomplete: {created} of {group['expected']} created; delete it and create it again: llm-bridge group delete {short}",
                 "group-incomplete", 4, as_json))
+    if action == "merge":
+        from .bridge_group_merge import run
+
+        return run(group, args.approve_verifier, as_json)
     if action in {"cancel", "delete"} and not _confirm(args, action, short):
         return 2
     results = _apply(action, group)
@@ -622,12 +650,17 @@ def run_group(args: argparse.Namespace) -> int:
         from .bridge_delete import sweep_interrupted
 
         sweep_interrupted()
-        if not results:  # otherwise deleting the last member removes the group
+    ok = all(item["ok"] for item in results)
+    cleaned = ""
+    if action == "delete" and ok:  # no member is left: the merge branch and worktree go next, then the group
+        from .bridge_group_merge import cleanup
+
+        ok, cleaned = cleanup(group)
+        if ok:
             with bridge.open_store() as store:
                 store_ops.remove_group(store, group["id"])
-    ok = all(item["ok"] for item in results)
     _print({"schema_version": 1, "group": {"id": group["id"], "name": group["name"]}, "ok": ok, "results": results},
-           as_json, format_results(action, group["id"], results))
+           as_json, "\n".join(filter(None, [format_results(action, group["id"], results), cleaned])))
     if ok:
         return 0
     return 4 if action == "delete" else 1

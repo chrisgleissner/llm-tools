@@ -423,11 +423,13 @@ def _build_parser(
     group_create.add_argument("extra", nargs="*", help=argparse.SUPPRESS)  # `--issue 12 13`: say that commas separate them
     _add_json_arg(group_create)
     for action_name, action_help in (("start", "start every mission of the group that is not running or finished"), ("status", "one line per mission and the next command"),
-                                     ("stop", "stop every mission of the group"), ("cancel", "cancel every unfinished mission of the group"),
+                                     ("merge", "combine the finished missions on one branch and verify each merge"), ("stop", "stop every mission of the group"), ("cancel", "cancel every unfinished mission of the group"),
                                      ("delete", "delete the group and its merged missions")):
         action_parser = group_sub.add_parser(action_name, help=action_help)
         action_parser.add_argument("group", metavar="GROUP", nargs="?" if action_name == "status" else None,
                                    help="group ID or unique prefix" + (" (default: the only unfinished group of this repository)" if action_name == "status" else ""))
+        if action_name == "merge":
+            action_parser.add_argument("--approve-verifier", metavar="TOKEN", help="run the verifier although its files changed; TOKEN is the one group merge printed")
         if action_name in {"cancel", "delete"}:
             action_parser.add_argument("--yes", action="store_true", help="do not ask for confirmation")
         _add_json_arg(action_parser)

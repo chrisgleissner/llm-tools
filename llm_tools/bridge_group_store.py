@@ -17,7 +17,7 @@ _ACTIVE = "('INTENT','PREPARED','RUNNING')"
 _TABLES = (
     "CREATE TABLE IF NOT EXISTS mission_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, at_once INTEGER NOT NULL, "
     "expected INTEGER NOT NULL, origin_cwd TEXT NOT NULL, origin_branch TEXT, created_at TEXT NOT NULL, "
-    "complete INTEGER NOT NULL DEFAULT 0)",
+    "complete INTEGER NOT NULL DEFAULT 0, merge_json TEXT)",
     "CREATE TABLE IF NOT EXISTS mission_group_members (mission_id TEXT PRIMARY KEY REFERENCES missions(id) ON DELETE CASCADE, "
     "group_id TEXT NOT NULL, position INTEGER NOT NULL, waiting_since REAL)",
 )
@@ -82,7 +82,10 @@ def memberships(db: sqlite3.Connection) -> dict[str, dict[str, Any]]:
 
 
 def forget(db: sqlite3.Connection, mission_id: str) -> None:
-    """A member is being deleted (inside the caller's transaction); the last one takes the group with it."""
+    """A member is being deleted (inside the caller's transaction); the last one takes the group with it.
+
+    A group with a merge branch stays until ``group delete`` has removed that branch.
+    """
     if not exists(db):
         return
     row = db.execute("SELECT group_id FROM mission_group_members WHERE mission_id=?", (mission_id,)).fetchone()
@@ -91,7 +94,7 @@ def forget(db: sqlite3.Connection, mission_id: str) -> None:
     group_id = row["group_id"]
     db.execute("DELETE FROM mission_group_members WHERE mission_id=?", (mission_id,))
     db.execute("UPDATE mission_groups SET expected=expected-1 WHERE id=?", (group_id,))
-    db.execute("DELETE FROM mission_groups WHERE id=? AND NOT EXISTS (SELECT 1 FROM mission_group_members WHERE group_id=?)", (group_id, group_id))
+    db.execute("DELETE FROM mission_groups WHERE id=? AND merge_json IS NULL AND NOT EXISTS (SELECT 1 FROM mission_group_members WHERE group_id=?)", (group_id, group_id))
 
 
 def _member(db: sqlite3.Connection, mission_id: str) -> sqlite3.Row | None:

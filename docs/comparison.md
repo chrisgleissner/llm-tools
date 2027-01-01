@@ -15,7 +15,7 @@ none of them was run. "Not found" means that the review did not find it, not tha
 | Task dependencies | yes | not found | not found | tracked, not enforced |
 | Limits on runs, time and spend | yes | not found | token budget for Codex goals | not found; shows session cost |
 | Suspend the computer until capacity returns | yes (Linux) | not found | not found | not found |
-| Several agents in one unit of work | yes, groups of missions | yes | yes | yes |
+| Several agents in one unit of work | yes, groups of missions with a verified merge | yes | yes | yes |
 | Git worktree isolation | per mission | yes | per worker | per task |
 | Issue to pull request | yes, GitHub | not found | yes, GitHub and GitLab | pull request tools for the user |
 | CI failures and reviews sent to the agent | yes, opt-in | not found | yes | not found |

@@ -72,8 +72,8 @@ def change(args: argparse.Namespace) -> dict[str, Any]:
     return {"schema_version": 1, "mission_id": mission_id, "detail": "Setup command changed"}
 
 
-def _record_paths(store: Any, mission_id: str, before: dict[str, Any], after: dict[str, Any]) -> None:
-    """Keep the ignored paths that this run made; only those may be removed with the worktree.
+def made_paths(made: dict[str, Any], before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """The ignored paths a run of Bridge's made, added to ``made``; only those may be removed with a worktree.
 
     A path that was there before stays the operator's, unless an earlier run made it and nobody changed it since.
     A file is recorded with its size and mtime, a folder with the end of the run that made it.
@@ -81,10 +81,15 @@ def _record_paths(store: Any, mission_id: str, before: dict[str, Any], after: di
     from .bridge_isolation import stored
 
     ended = time.time()
-    made = dict(store.get_mission(mission_id)["config"].get("setup_paths") or {})
+    made = dict(made)
     for path, signature in after.items():
         if path not in before or (signature is not None and made.get(stored(path)) == before[path]):
             made[stored(path)] = ended if signature is None else signature
+    return made
+
+
+def _record_paths(store: Any, mission_id: str, before: dict[str, Any], after: dict[str, Any]) -> None:
+    made = made_paths(store.get_mission(mission_id)["config"].get("setup_paths") or {}, before, after)
     if made:
         store.set_mission_config_values(mission_id, {"setup_paths": made}, event_kind="")
 

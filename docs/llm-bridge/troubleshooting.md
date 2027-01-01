@@ -261,6 +261,20 @@ database restores it. Bridge never downgrades a database.
 `llm-bridge group create` was interrupted before every mission was saved, so `group start` refuses. Delete the group with the
 `llm-bridge group delete` command in the message, then create it again.
 
+### merge-conflict
+
+Exit 1. `llm-bridge group merge` could not merge a mission's branch into the group branch. Nothing of that merge is kept. Run the commands in the
+message: they merge the group branch in the mission's worktree, where you resolve the conflict and commit. Then run `group merge` again.
+
+### verifier-failed
+
+Exit 1. The verifier failed after a merge of `llm-bridge group merge`, or was not run because its files changed since `group create`. The group
+branch stays at the last verified commit. Read the log or the diff named in the message, then run the command the message gives.
+
+### setup-failed
+
+Exit 1. The `--setup` command failed in the worktree of `llm-bridge group merge`. Read the log, fix the cause and run `group merge` again.
+
 ### refused-in-managed-session
 
 Exit 2. The command ran inside a provider session that Bridge manages

@@ -24,7 +24,7 @@ COMMANDS = {
     "worker status", "worker run", "worker audit", "worker install-service", "worker uninstall-service", "worker rotate-token",
     "worker unenroll", "worker list", "remote login", "remote status", "remote logout", "finish", "doctor", "mission pr", "notify",
     "theme", "console", "control", "usage", "station", "rotation", "steer", "_station-gc", "_controller",
-    "wait", "mcp", "skill", "group create", "group start", "group status", "group stop", "group cancel", "group delete",
+    "wait", "mcp", "skill", "group create", "group start", "group status", "group merge", "group stop", "group cancel", "group delete",
 }
 
 

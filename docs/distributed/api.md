@@ -303,6 +303,7 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `group stop` | Exclusion: local only. A REST client stops each mission. |
 | `group cancel` | Exclusion: local only. A REST client cancels each mission. |
 | `group delete` | Exclusion: removes local worktrees. No REST operation. |
+| `group merge` | Exclusion: changes a local repository and runs the verifier. No REST operation. |
 | `wait` | Exclusion: blocks on the local database; a REST client follows the mission events instead. |
 | `mcp` | Exclusion: local MCP server on standard input and output; not a coordinator operation. |
 | `skill` | Exclusion: prints or installs a file on this computer. |
@@ -385,6 +386,7 @@ Each parser leaf and option has its own decision. “Typed command” means the 
 | `--setup-timeout` | Local only, with `--setup`. |
 | `--group` | `wait` only; exclusion, as `wait` is. |
 | `--at-once` | `group create` only; exclusion, as `group` is. |
+| `--approve-verifier` | `group merge` only; exclusion, as `group` is. |
 | `--isolate` | Local worktree isolation (ORCH-001); remote mission creation returns `unsupported-remote-option`. The worker's typed `mission.create` accepts `isolate`, but the coordinator does not forward it yet. |
 | `--log-rotations` | `mission.create` body `log_rotations` (0 to 20). |
 | `--commit` | `mission.settings.patch` field `commit` (`none`, `per-task`; ORCH-003); on `mission create` local only, remote create returns `unsupported-remote-option`. |

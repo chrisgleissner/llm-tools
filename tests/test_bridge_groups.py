@@ -379,7 +379,7 @@ def test_t1_start_runs_at_most_at_once_providers_and_every_member_finishes(world
              message="the group finishes")
     assert max(peak) <= 2 and _wait_cli(capsys, group_id) == 0
     code, out, _ = _run(capsys, "group", "status", group_id)
-    assert "3 of 3 passed the verifier" in out and out.count("git merge bridge/") == 3
+    assert "3 of 3 passed the verifier" in out and f"llm-bridge group merge {group_id[:8]}" in out
 
 
 def test_t5_a_killed_controller_keeps_its_place_while_its_provider_lives(world, capsys) -> None:
