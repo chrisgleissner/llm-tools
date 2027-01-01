@@ -21,7 +21,7 @@ The maintainer gave this instruction on 2026-12-31. The Decision section repeats
 
 Not met yet:
 
-- Not covered: fields of JSON output, fields of API schemas, values of options and settings, environment variables, settings whose allowed keys are declared outside `llm_tools/config.py` (except `bridge.retention`), MCP tools that are not shared operations, such as `wait`, and the coordinator database.
+- Not covered: fields of JSON output, fields of API schemas, values of options and settings, environment variables, settings whose allowed keys are declared outside `llm_tools/config.py` (except `bridge.retention`), MCP tools that are not shared operations, such as `wait`, and the coordinator database. ([#145](https://github.com/chrisgleissner/llm-tools/issues/145))
 
 ## How it is checked
 

@@ -4,7 +4,7 @@ Date: 2026-12-31
 
 Topic: Safety
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -26,7 +26,7 @@ A provider run can change files, push commits and use paid capacity. After a cra
 
 Not met yet:
 
-- A worker that crashes after an effect and before recording it can run a command a second time after its restart. D52 and `docs/distributed/protocol.md` state this window.
+- A worker that crashes after an effect and before recording it can run a command a second time after its restart. D52 and `docs/distributed/protocol.md` state this window. ([#142](https://github.com/chrisgleissner/llm-tools/issues/142))
 
 ## How it is checked
 

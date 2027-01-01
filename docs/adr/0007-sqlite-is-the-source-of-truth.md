@@ -4,7 +4,7 @@ Date: 2026-12-31
 
 Topic: Architecture
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -19,6 +19,8 @@ The Bridge database on the machine that runs the mission is the only source of t
 - The console, the CLI, the JSON output and the coordinator show projections. They do not keep state that the database lacks.
 - Mission data is in the state directory, not in the cache directory.
 
+Two exceptions are part of the decision. A restore writes the event sequence table directly, because it has to continue the numbering of the restored events. The worker keeps a small database of command outcomes of its own, because it has to know after a crash which commands it already carried out (0009).
+
 ## Consequences
 
 - Clients change a mission by a transition of the store or by a durable command, not by writing files.
@@ -26,8 +28,7 @@ The Bridge database on the machine that runs the mission is the only source of t
 
 Not met yet:
 
-- `bridge_backup.py` writes to the event sequence table directly during a restore. The worker keeps its own small database of command outcomes.
-- Creating an empty mission group and saving the progress of `group merge` write no event. Every change to a member mission writes one.
+- Creating an empty mission group and saving the progress of `group merge` write no event. Every change to a member mission writes one. ([#150](https://github.com/chrisgleissner/llm-tools/issues/150))
 
 ## How it is checked
 

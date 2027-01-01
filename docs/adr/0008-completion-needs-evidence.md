@@ -4,7 +4,7 @@ Date: 2026-12-31
 
 Topic: Safety
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -24,7 +24,7 @@ If a file of the verifier changed after the mission was created, a pass does not
 
 Not met yet:
 
-- The guard knows only files inside the mission folder that Bridge finds in the verifier command or that the operator names with `--verifier-file`. A change in another file that the verifier uses is not noticed.
+- The guard knows only files inside the mission folder that Bridge finds in the verifier command or that the operator names with `--verifier-file`. A change in another file that the verifier uses is not noticed. ([#146](https://github.com/chrisgleissner/llm-tools/issues/146))
 
 ## How it is checked
 

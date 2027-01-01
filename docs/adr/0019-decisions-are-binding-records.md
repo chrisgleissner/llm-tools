@@ -25,8 +25,7 @@ The maintainer gave this instruction on 2026-12-31: "Every important decision of
 
 Not met yet:
 
-- The records other than 0018, 0019 and 0020 wait for the maintainer's decision.
-- The documentation of Codex gives 32 KiB as the default limit for instruction files, and `AGENTS.md` is longer. How Codex cuts a longer file was not tested here. The section about the records is near the top for this reason.
+- The documentation of Codex gives 32 KiB as the default limit for instruction files, and `AGENTS.md` is longer. How Codex cuts a longer file was not tested here. The section about the records is near the top for this reason. ([#152](https://github.com/chrisgleissner/llm-tools/issues/152))
 
 ## How it is checked
 

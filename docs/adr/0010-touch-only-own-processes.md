@@ -4,7 +4,7 @@ Date: 2026-12-31
 
 Topic: Safety
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -13,8 +13,9 @@ The operator runs other tmux sessions and provider CLIs on the same machine. The
 ## Decision
 
 - Bridge runs its terminals in its own tmux server on a private socket for each mission.
-- It stores a process number together with the process start time. A process number alone never permits a signal.
+- It stores a process number together with the process start time. Except for the children named below, a process number alone never permits a signal.
 - It signals nothing when the identity does not match or cannot be read.
+- A child that the program started itself and has not yet waited for may be ended by its number alone. The kernel does not reuse that number before the program has waited for the child.
 - It removes a socket only in its private directory and only when no server answers on it.
 - Nothing is found or stopped by program name.
 
@@ -25,8 +26,8 @@ The operator runs other tmux sessions and provider CLIs on the same machine. The
 
 Not met yet:
 
-- When recording a new child process fails or a forced stop comes first, the program ends this child by number only, without comparing the start time. The places are `_record_process` in `bridge_runtime.py`, `_record_spawned_process` in `scheduler.py` and the terminal capture in `common.py`.
-- After a timeout, `run_gh` in `bridge_github.py` and `_run` in `bridge_notify.py` also end their own child by number without comparing the start time. The child has not been waited for at that moment, so its number cannot belong to another process, but the rule asks for the start time.
+- The process in a tmux pane is a child of the tmux server. When recording it fails or a forced stop comes first, `_record_spawned_process` in `scheduler.py` and `_record_process` in `bridge_runtime.py` end it by number without comparing the start time. ([#143](https://github.com/chrisgleissner/llm-tools/issues/143))
+- `run_pty_capture` in `common.py` still signals its child by number after it has waited for it, when the child itself ended with status 124 or 75. ([#143](https://github.com/chrisgleissner/llm-tools/issues/143))
 
 ## How it is checked
 

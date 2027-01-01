@@ -4,7 +4,7 @@ Date: 2026-12-31
 
 Topic: Project
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
