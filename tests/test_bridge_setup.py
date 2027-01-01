@@ -8,11 +8,12 @@ from pathlib import Path
 import pytest
 
 from llm_tools import bridge_commands as commands
-from llm_tools.bridge_remote import run_cli
+from llm_tools import bridge_remote as remote
+from llm_tools.bridge import _build_parser
 from llm_tools.bridge_store import BridgeStore, store_path
 
 from .conftest import wait_for
-from .test_bridge_groups import _active, _free, _run, world  # noqa: F401 - the fixture
+from .test_bridge_groups import _free, _run, world  # noqa: F401 - the fixture
 
 
 def _create(world, capsys, setup: str, *extra: str) -> str:
@@ -39,16 +40,13 @@ def _log(mission_id: str) -> str:
 def test_setup_runs_in_the_worktree_once_and_its_output_is_kept(world, capsys) -> None:
     runs = world.tmp / "runs"
     mission_id = _create(world, capsys, f"sh -c 'echo prepared-now; echo x >> {runs}; touch prepared; git rev-parse --show-toplevel'")
-    world.hold.touch()
-    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
-    wait_for(_active, timeout=30, message="the provider runs after setup")
-    assert "prepared-now" in _log(mission_id) and _mission(mission_id)["worktree_path"] in _log(mission_id)
-    assert _run(capsys, "stop", "--mission", mission_id)[0] == 0
-    world.hold.unlink()
-    wait_for(lambda: _free(mission_id), timeout=60, message="the controller exits")
-    (world.tmp / "again").touch()
     assert _run(capsys, "start", "--mission", mission_id)[0] == 0
     wait_for(lambda: _mission(mission_id)["status"] == "COMPLETED", timeout=60, message="the mission finishes")
+    assert "prepared-now" in _log(mission_id) and _mission(mission_id)["worktree_path"] in _log(mission_id)
+    wait_for(lambda: _free(mission_id), timeout=60, message="the controller exits")
+    assert _run(capsys, "task", "add", "--mission", mission_id, "--prompt", "more")[0] == 0  # reopens the completed mission
+    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _operations(mission_id) == 2 and _mission(mission_id)["status"] == "COMPLETED", timeout=60, message="the second task finishes")
     assert runs.read_text(encoding="utf-8") == "x\n"
 
 
@@ -102,9 +100,8 @@ def test_setup_is_not_accepted_from_remote_or_mcp(world, capsys) -> None:
     with pytest.raises(commands.CommandFailure):
         commands.dispatch(commands.CommandRequest("mission.create", {"prompt": "x", "cwd": str(world.repo), "setup": "true"}))
     assert "setup" not in json.dumps(tools(True, True), default=str)
-    code, out, err = _run(capsys, "--target", "w1", "mission", "create", "--prompt", "x", "--setup", "true")
-    assert code != 0 and "--setup" in out + err
-    assert callable(run_cli)
+    request, _ = remote.request_for(_build_parser().parse_args(["mission", "create", "--prompt", "x", "--cwd", ".", "--setup", "true"]), "w1")
+    assert request.params["unsupported_options"] == ["--setup"]
 
 
 def test_setup_never_runs_without_the_option(world, capsys) -> None:

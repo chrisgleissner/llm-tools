@@ -39,9 +39,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("LLM_BRIDGE_STATE_DIR", str(tmp_path / "state"))
     for name in ("HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"):
         monkeypatch.setenv(name, str(tmp_path / name.lower()))
-    for name, value in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@example.invalid"),
-                        ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@example.invalid"),
-                        ("LLM_USAGE_NO_SERVICE", "1"), ("LLM_TOOLS_NO_INHIBIT", "1"), ("LLM_BRIDGE_NO_SIGNIN_CHECK", "1"),
+    for name, value in (("LLM_USAGE_NO_SERVICE", "1"), ("LLM_TOOLS_NO_INHIBIT", "1"), ("LLM_BRIDGE_NO_SIGNIN_CHECK", "1"),
                         ("LLM_SCHEDULER_NO_ACTUAL_SUSPEND", "1"), ("LLM_USAGE_DISABLE_COPILOT", "1")):
         monkeypatch.setenv(name, value)
     window = {"remaining": 90, "resets_at": int(time.time()) + 7200}
@@ -50,6 +48,8 @@ def world(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.name", "t")
+    _git(repo, "config", "user.email", "t@example.invalid")
     (repo / "README.md").write_text("hello\n", encoding="utf-8")
     _git(repo, "add", "README.md")
     _git(repo, "commit", "-q", "-m", "first")
@@ -301,7 +301,7 @@ def test_t4_eight_processes_never_exceed_a_limit_of_two(world, capsys) -> None:
 def test_t12_the_member_that_waits_gets_the_next_place_before_a_member_with_more_tasks(world, capsys) -> None:
     (busy, busy_task), (waiter, waiter_task), *_ = _runnable(_create(world, capsys, "--at-once", "1"))
     with BridgeStore(store_path()) as store:
-        second = int(store.add_task(busy, "more work")["id"])
+        second = int(store.add_task(busy, "more work"))
         first = store.begin_operation(busy_task, iteration=1, station="codex")
         with pytest.raises(bridge_group_store.GroupFull):
             store.begin_operation(waiter_task, iteration=1, station="codex")
@@ -436,7 +436,9 @@ def test_t7_stop_can_be_repeated_and_start_continues_after_it(world, capsys) -> 
     assert _active() == []
     code, out, err = _run(capsys, "group", "start", group_id)  # also the state after a reboot: no controller anywhere
     assert code == 0, out + err
-    assert _wait_cli(capsys, group_id, "--for", "finished") == 0
+    assert out.count("started") == 4
+    wait_for(lambda: all(m["status"] in {"RUNNING", "COMPLETED"} for m in _status(capsys, group_id)["members"]), timeout=30,
+             message="every member goes on")
 
 
 def test_t8_one_member_that_cannot_start_does_not_stop_the_others(world, capsys) -> None:

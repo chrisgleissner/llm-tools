@@ -77,6 +77,9 @@ A setup command usually creates git-ignored files. `group delete` and `mission d
 `GROUP` is an ID or a unique prefix. The mission commands (`status --mission`, `attach`, `task approve`, `mission delete`) work on each member.
 `mission list --json` shows `group` for each mission. `group status --json` returns `group`, `counts` and `members`.
 
+`group stop` is the ordinary `stop` for every mission: a provider run in progress ends first, and its result then waits for you, as for a single
+mission (`task approve` or `task reject`).
+
 A mission that waits for a place shows `waiting for a place`; the one that waited longest is next. A mission that is blocked, failed, paused or
 watching its pull request uses no place, and the others continue. If a controller is killed while its provider runs, the place stays taken until the
 provider ends.
