@@ -116,15 +116,14 @@ test("Chromium virtual authenticator completes registration and passwordless sig
 
   const localUrl = await setupWithPasskey(page, coord);
 
-  await page.evaluate(async () => {
-    const state = await fetch("/api/v1/auth/state").then((response) => response.json()) as { csrf_token: string };
-    const response = await fetch("/api/v1/auth/logout", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": state.csrf_token },
-      body: "{}",
-    });
-    if (!response.ok) throw new Error(`sign-out failed: ${response.status}`);
+  const stateResponse = await page.request.get(`${localUrl}/api/v1/auth/state`);
+  expect(stateResponse.ok()).toBe(true);
+  const state = await stateResponse.json() as { csrf_token: string };
+  const logoutResponse = await page.request.post(`${localUrl}/api/v1/auth/logout`, {
+    data: {},
+    headers: { "X-CSRF-Token": state.csrf_token, Origin: localUrl },
   });
+  expect(logoutResponse.ok()).toBe(true);
   // Signing out closes the page's stream, so the console shows the sign-in page by itself.
   await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
   await page.goto(`${localUrl}/login`);

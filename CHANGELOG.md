@@ -8,6 +8,10 @@ Release notes for each tag are also published on the
 
 ## [Unreleased]
 
+### Fixed
+
+- `ralph-robin` and Bridge no longer wait 60 seconds before launching a failed provider again when its shorter delay ended while they were choosing a provider.
+
 ## [1.5.1] - 2027-01-01
 
 ```bash

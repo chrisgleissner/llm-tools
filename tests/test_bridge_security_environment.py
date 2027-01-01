@@ -8,13 +8,13 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
 
 from llm_tools import bridge_runtime, common, scheduler
 from llm_tools.terminal import TmuxTerminalBackend
+from tests.conftest import wait_for
 
 SECRETS = {
     "AWS_ACCESS_KEY_ID": "a", "AWS_SECRET_ACCESS_KEY": "b", "AWS_SESSION_TOKEN": "c",
@@ -95,15 +95,13 @@ def test_panes_do_not_inherit_what_the_server_environment_lacks(tmp_path: Path, 
     server_env = bridge_runtime.station_server_environment({"frozen_tool_config": '[usage]\nproviders = ["claude"]\n'})
     backend = TmuxTerminalBackend()
     handle = backend.start(
-        provider_argv=["/bin/sh", "-c", f"env > {dump}; exec sleep 30"],
+        provider_argv=["/bin/sh", "-c", f"env > {dump}.part && mv {dump}.part {dump}; exec sleep 30"],
         bridge_argv=["/bin/sh", "-c", "exec sleep 30"],
         cwd=tmp_path, socket_path=tmp_path / "s.sock", session_name="envcheck", size=(100, 30),
         server_env=server_env,
     )
     try:
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and not (dump.exists() and dump.stat().st_size):
-            time.sleep(0.05)
+        wait_for(dump.exists, timeout=5, message="the pane wrote its environment")
         text = dump.read_text(encoding="utf-8")
         names = {line.partition("=")[0] for line in text.splitlines()}
         assert "GH_TOKEN" not in names and "must-not-reach-the-pane" not in text

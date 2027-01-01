@@ -1,9 +1,10 @@
 // Sessions and Usage views against the real Python worker (read-only enrolment) and the real coordinator.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, expectAccessible, expectNoHorizontalScroll, navTo, setupViaUi, test, type Coordinator } from "./fixtures";
+import { removeTree } from "./cleanup";
 
 const repo = resolve(import.meta.dirname, "../..");
 const python = join(repo, ".venv", "bin", "python");
@@ -52,7 +53,7 @@ async function startWorker(coord: Coordinator): Promise<{ stop: () => void; clea
     stop: () => void child.kill("SIGKILL"),
     cleanup: () => {
       child.kill("SIGKILL");
-      rmSync(state, { recursive: true, force: true });
+      removeTree(state);
     },
   };
 }

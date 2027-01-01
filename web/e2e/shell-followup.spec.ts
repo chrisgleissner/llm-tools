@@ -36,8 +36,9 @@ test.describe("palette page actions", () => {
       const b = document.querySelector<HTMLElement>('#main [data-action="pause"]');
       (window as unknown as { __old: HTMLElement }).__old = b!;
       b!.remove();
+      // In the same step as the change: a redraw by the page in between would restore the single button.
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     });
-    await page.keyboard.press("Enter");
     await expect(page.locator("#toasts")).toContainText("That action is no longer available.");
     expect(app.operations(), "nothing was sent").not.toContain("mission.pause");
   });
@@ -52,8 +53,9 @@ test.describe("palette page actions", () => {
     await page.evaluate(() => {
       const b = document.querySelector<HTMLElement>('#main [data-action="pause"]')!;
       b.after(b.cloneNode(true));
+      // In the same step as the change: a redraw by the page in between would restore the single button.
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     });
-    await page.keyboard.press("Enter");
     await expect(page.locator("#toasts")).toContainText("no longer available");
     expect(app.operations()).not.toContain("mission.pause");
   });

@@ -213,6 +213,7 @@ pub async fn start_with(data_dir: &Path, web_dir: Option<&Path>) -> Result<Runni
         dummy_hash,
         cursor_key,
         argon_slots: Semaphore::new(2),
+        argon_runs: std::sync::atomic::AtomicU64::new(0),
         big_bodies: Arc::new(Semaphore::new(http::BIG_BODY_SLOTS)),
         shutdown: shutdown_rx.clone(),
         web_dir,

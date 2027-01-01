@@ -2,10 +2,11 @@
 // The action exists only for finished or never-started missions, asks for confirmation with the mission title, removes the
 // mission on the worker (SQLite rows) and from the coordinator's copy, and returns to the missions list with a toast.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, expectAccessible, navTo, setupViaUi, test, type Coordinator } from "./fixtures";
+import { removeTree } from "./cleanup";
 
 const repo = resolve(import.meta.dirname, "../..");
 const python = join(repo, ".venv", "bin", "python");
@@ -56,7 +57,7 @@ with BridgeStore(store_path()) as s: s.set_mission_status(${JSON.stringify(missi
     },
     cleanup: () => {
       child.kill("SIGKILL");
-      rmSync(state, { recursive: true, force: true });
+      removeTree(state);
     },
   };
 }
