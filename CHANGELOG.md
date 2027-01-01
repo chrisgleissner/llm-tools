@@ -8,6 +8,17 @@ Release notes for each tag are also published on the
 
 ## [Unreleased]
 
+## [1.5.1] - 2027-01-01
+
+```bash
+pipx install --force git+https://github.com/chrisgleissner/llm-tools.git@1.5.1
+```
+
+### Fixed
+
+- The worker service no longer loses its connection to the coordinator again and again after a mission was deleted on its computer. In 1.5.0 the log shows `attempt to write a readonly database`.
+- Web console: a password change or sign-out keeps its own message when the live connection closes first. "End this session" is covered as well.
+
 ## [1.5.0] - 2027-01-01
 
 Groups of missions, GitHub issues up to a pull request, notifications, an MCP server and agent skill, and an optional server with a web console.
