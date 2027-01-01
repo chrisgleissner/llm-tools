@@ -111,24 +111,30 @@ Exit status: 0 success, 1 a mission could not be started or stopped, 2 usage, 3 
 
 ## Merge
 
-`llm-bridge group merge GROUP` creates the branch `bridge/<name>-<id>` at the tip of the branch the missions came from, in its own worktree under
-the Bridge state directory. For each completed mission with commits, in order, it runs `git merge --no-ff` and then the verifier; `--setup` runs there
-once before. The group branch moves only when the verifier passed. Missions that are not completed or have no commit are named and skipped. Your
-checkout, index, branch and stash, and the mission branches, are not changed, and nothing is pushed. It ends with the `git merge` command that brings
-the group branch into your branch; run it, then `llm-bridge group delete GROUP` removes the missions, the group branch and its worktree.
+`llm-bridge group merge GROUP` creates the branch `bridge/<name>-<id>` at the tip of the branch the missions came from. Each call makes a fresh
+worktree under the Bridge state directory at the last verified commit and removes it at the end, also after an error; do not keep files in it. After
+a killed call, the next one removes that worktree. For each completed mission with commits, in order, the call runs `git merge --no-ff` and then the
+verifier. `--setup` runs once in each call, and once more when the verifier fails after a merge, before the verifier is tried a second time. Before
+every verifier run, git-ignored files that an earlier verifier run made are removed; dependency folders and what `--setup` made stay, including
+files a verifier adds inside a folder that `--setup` made. Initialised submodules are updated after the checkout and after each merge; if that fails
+or leaves changes, the call stops before the verifier. The group branch moves only when the verifier passed. Missions that are not completed or have
+no commit are named and skipped.
+
+Your checkout, index, branch and stash, your other worktrees, and the mission branches, are not changed, and nothing is pushed. The call ends with
+the `git merge` command that brings the group branch into your branch; run it, then `llm-bridge group delete GROUP` removes the missions and the
+group branch. A group branch with commits that are not in your branch is kept and named.
 
 It stops at the first mission that fails, with exit status 1, and prints the next commands:
 
 - Conflict, or a failing verifier: merge the group branch into the mission's worktree, fix and commit there, and run `group merge` again.
 - A commit that git refuses (hook, signing, missing `user.name` or `user.email`): fix what git names and run it again.
 - Verifier files that differ from those recorded at `create`: the verifier is not run. Read the diff, then add `--approve-verifier TOKEN` with the
-  printed token, which is valid for that file content only.
+  printed token (at least 16 characters), which is valid for that file content only.
 
-Running the command again continues from the last verified commit, also after Ctrl-C (exit status 130), a killed process or a reboot. Files that
-the verifier changes are discarded. It refuses, with exit status 4, while another `group merge` runs, when the group worktree has uncommitted
-changes, when the group branch is checked out elsewhere, or when the group branch has a commit that `group merge` did not make; the message names
-it and the command that keeps it on another branch. If your branch moved on, the output says so, and the final `git merge` combines both or reports
-the conflicts.
+Running the command again continues from the last verified commit, also after Ctrl-C (exit status 130), a killed process or a reboot. Ctrl-C lets a
+running git step end first. It refuses, with exit status 4, while another `group merge` runs, when the group branch is checked out, when the branch
+the missions came from is gone, or when the group branch has a commit that `group merge` did not make; the message names it and the command that
+keeps it on another branch. If your branch moved on, the output says so, and the final `git merge` combines both or reports the conflicts.
 
 ## Limits of this version
 

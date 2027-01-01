@@ -273,7 +273,7 @@ branch stays at the last verified commit. Read the log or the diff named in the 
 
 ### setup-failed
 
-Exit 1. The `--setup` command failed in the worktree of `llm-bridge group merge`. Read the log, fix the cause and run `group merge` again.
+Exit 1. The `--setup` command failed in the temporary worktree of `llm-bridge group merge`. Read the log, fix the cause and run `group merge` again.
 
 ### refused-in-managed-session
 

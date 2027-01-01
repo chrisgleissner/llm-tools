@@ -142,12 +142,14 @@ def _merge_branch(group: dict[str, Any], members: list[dict[str, Any]]) -> dict[
     state = json.loads(group["merge_json"]) if group.get("merge_json") else None
     if state is None:
         return {"branch": None, "_line": None}
-    from .bridge_group_merge import Stop, _ancestor, merge_line
+    from .bridge_group_merge import Stop, _ancestor, _commit, merge_line
 
+    into = f"refs/heads/{group['origin_branch']}" if group.get("origin_branch") else "HEAD"
     open_heads = [m["_head"] for m in members if m["status"] == "COMPLETED" and m["_head"] and not m["merged"]]
     try:
         ready = all(_ancestor(group["origin_cwd"], head, f"refs/heads/{state['branch']}") for head in open_heads)
-        return {"branch": state["branch"], "_line": merge_line(group, state["branch"]) if ready and open_heads else None}
+        pending = ready and _commit(group["origin_cwd"], f"refs/heads/{state['branch']}") and (open_heads or not _ancestor(group["origin_cwd"], f"refs/heads/{state['branch']}", into))
+        return {"branch": state["branch"], "_line": merge_line(group, state["branch"]) if pending else None}
     except Stop:
         return {"branch": state["branch"], "_line": None}
 
@@ -301,7 +303,7 @@ def _next_lines(value: dict[str, Any], incomplete: bool) -> list[str]:
         return [f"Next  llm-bridge wait --group {short}", *watch]
     if state == "stopped":
         return [f"Next  llm-bridge group start {short}"]
-    if not any(m["status"] == "COMPLETED" and m["_head"] and not m["merged"] and not m["pull_request"] for m in members):
+    if not group["_line"] and not any(m["status"] == "COMPLETED" and m["_head"] and not m["merged"] and not m["pull_request"] for m in members):
         return [f"Next  llm-bridge group delete {short}"]
     return [f"Next  {group['_line'] or f'llm-bridge group merge {short}'}"]
 
@@ -585,7 +587,9 @@ def _confirm(args: argparse.Namespace, action: str, short: str) -> bool:
     if action == "delete":
         with _bridge().open_store(readonly=True) as store:
             missions = [store.get_mission(mission_id) for mission_id in member_ids(short)]
-        question = "\n".join([bridge_isolation.removal_preview(mission) for mission in missions] + [question])
+        state = json.loads(resolve_group(short).get("merge_json") or "null")
+        extra = [f"Removes the group branch {state['branch']} if all of it is merged"] if state else []
+        question = "\n".join([bridge_isolation.removal_preview(mission) for mission in missions] + extra + [question])
     if sys.stdin.isatty() and sys.stderr.isatty():
         print(f"{question} Type y to go on, anything else keeps them: ", end="", file=sys.stderr, flush=True)
         try:

@@ -695,7 +695,13 @@
   "test_a_changed_verifier_file_needs_approval": [
    "subprocess"
   ],
+  "test_a_checked_out_group_branch_is_refused": [
+   "subprocess"
+  ],
   "test_a_commit_of_a_person_on_the_group_branch_is_refused_and_named": [
+   "subprocess"
+  ],
+  "test_a_failed_verifier_runs_setup_once_more": [
    "subprocess"
   ],
   "test_a_failing_commit_says_why_and_the_next_call_continues": [
@@ -704,7 +710,13 @@
   "test_a_sigkill_after_the_users_branch_moved_on_is_continued": [
    "subprocess"
   ],
+  "test_a_timed_out_verifier_that_exits_0_is_not_a_pass": [
+   "subprocess"
+  ],
   "test_a_verifier_that_changes_files_and_an_unfinished_member": [
+   "subprocess"
+  ],
+  "test_an_orphaned_git_merge_keeps_the_lock": [
    "subprocess"
   ],
   "test_ctrl_c_ends_the_verifier_and_keeps_the_verified_commit": [
@@ -713,7 +725,40 @@
   "test_delete_before_the_final_merge_keeps_the_group_branch_when_members_are_gone": [
    "subprocess"
   ],
+  "test_every_other_printed_command_works": [
+   "subprocess"
+  ],
+  "test_g10_the_delete_question_names_the_group_branch": [
+   "subprocess"
+  ],
+  "test_g1_mission_delete_of_a_vanished_worktree_keeps_the_others": [
+   "subprocess"
+  ],
+  "test_g1_other_absent_worktrees_of_the_user_stay_registered": [
+   "subprocess"
+  ],
+  "test_g3_the_verifier_sees_the_merged_submodule": [
+   "subprocess"
+  ],
+  "test_g4_the_diff_to_approve_is_never_empty": [
+   "subprocess"
+  ],
+  "test_g5_an_ignored_result_of_one_run_does_not_pass_the_next": [
+   "subprocess"
+  ],
+  "test_g8_a_deleted_origin_branch_names_a_command_that_works": [
+   "subprocess"
+  ],
+  "test_g8_a_verifier_may_leave_a_nested_repository_and_read_only_folders": [
+   "subprocess"
+  ],
+  "test_g9_a_member_reset_after_its_merge_is_said_to_be_merged": [
+   "subprocess"
+  ],
   "test_origin_moved_is_said_and_a_fix_on_main_is_picked_up_while_nothing_is_merged": [
+   "subprocess"
+  ],
+  "test_sigkill_right_after_the_branch_moved": [
    "subprocess"
   ],
   "test_sigkill_right_after_the_merge_and_before_the_state_is_saved": [
@@ -734,10 +779,10 @@
   "test_t16_a_dirty_checkout_on_another_branch_is_not_changed": [
    "subprocess"
   ],
-  "test_three_real_members_end_to_end": [
+  "test_the_no_finished_member_and_kept_branch_commands_work": [
    "subprocess"
   ],
-  "test_uncommitted_work_in_the_group_worktree_and_a_checked_out_group_branch_are_refused": [
+  "test_three_real_members_end_to_end": [
    "subprocess"
   ]
  },

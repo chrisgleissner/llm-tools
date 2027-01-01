@@ -214,12 +214,10 @@ def _remove_leftover(facts: dict[str, str]) -> str | None:
     own = _git(path, "status", "--porcelain", "--ignored").stdout.splitlines() if checkout else []
     if own:
         return f"it holds changed, untracked or ignored files ({', '.join(line[3:] for line in own[:5])})"
-    if path.exists():
-        _git(origin, "worktree", "unlock", str(path))  # an interrupted `worktree add` leaves it locked
-        removed = _git(origin, "worktree", "remove", str(path))
-        if removed.returncode != 0:
-            return removed.stderr.strip()
-    _git(origin, "worktree", "prune")
+    _git(origin, "worktree", "unlock", str(path))  # an interrupted `worktree add` leaves it locked
+    removed = _git(origin, "worktree", "remove", str(path))  # this one only, never `prune`: an absent folder may be the user's
+    if removed.returncode != 0 and path.exists():
+        return removed.stderr.strip()
     if _tip(origin, branch) and _git(origin, "branch", "-D", branch).returncode != 0:
         return f"git could not delete branch {branch}"
     return None
@@ -343,12 +341,10 @@ def release(mission: dict[str, Any]) -> dict[str, Any]:
         return result
     try:
         result["with"] = _with_setup_files(mission)
-        if path.is_dir():
-            gone = _git(origin, "worktree", "remove", str(path))
-            if gone.returncode != 0:
-                result["reason"] = f"git could not remove the worktree: {gone.stderr.strip()}"
-                return result
-        _git(origin, "worktree", "prune")
+        gone = _git(origin, "worktree", "remove", str(path))  # this one only, also when the folder is gone; never `prune`
+        if gone.returncode != 0 and path.is_dir():
+            result["reason"] = f"git could not remove the worktree: {gone.stderr.strip()}"
+            return result
         _git(origin, "branch", "-D", branch)  # unmerged_reason showed the branch holds nothing the origin branch lacks
     except (IsolationError, OSError, ValueError) as exc:
         result["reason"] = shown(str(exc))
