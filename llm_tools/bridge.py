@@ -2581,49 +2581,9 @@ def _main(argv: list[str] | None = None) -> int:
             return run_control(args.mission, dispatch=dispatch_console_command, snapshot=console_snapshot,
                                initial_view="Usage" if args.command == "usage" else "Bridge")
         if args.command == "resume":
-            from .bridge_runtime import _LOCK_STARTUP_WAIT_SECONDS
+            from .bridge_resume import run_resume
 
-            with open_store() as store:
-                mission = store.get_mission(args.mission)
-                probe = MissionLock(state_dir() / "locks", args.mission)
-                try:
-                    # A liveness probe (console, `mission list`) holds the lock for a moment; wait it out
-                    # instead of taking a probe for a controller.
-                    probe.acquire(timeout=_LOCK_STARTUP_WAIT_SECONDS)
-                except BlockingIOError:
-                    pass  # a controller already owns the mission; its rotation was checked when it started
-                else:
-                    probe.release()
-                    require_launchable_rotation(mission["config"], mission["config"].get("providers"), mission["config"].get("routes"), explicit=False)
-                result = _apply_operator_command(store, args.mission, {"action": "resume"})
-                config = mission["config"]
-            if result.get("status") == "REJECTED":
-                # A finished mission is not restarted; say why instead of launching a controller.
-                return _fail_rejected(result, "resume rejected", args.json)
-            lock = MissionLock(state_dir() / "locks", args.mission)
-            try:
-                lock.acquire(timeout=_LOCK_STARTUP_WAIT_SECONDS)
-            except BlockingIOError:
-                if not config.get("headless") and config.get("native_tui") and sys.stdin.isatty() and sys.stdout.isatty():
-                    from .bridge_runtime import mission_socket_path
-                    from .terminal import TmuxTerminalBackend
-
-                    handle = TmuxTerminalBackend().open_existing(
-                        mission_socket_path(args.mission),
-                        f"mission-{args.mission}",
-                    )
-                    return TmuxTerminalBackend().attach(handle)
-                _print_result(result, args.json, lambda value: fmt.format_command_receipt("resume", value, args.mission))
-                return 0
-            else:
-                lock.release()
-            return start_mission(
-                args.mission,
-                headless=bool(config.get("headless", False)),
-                native_tui=bool(config.get("native_tui", False)),
-                providers=config.get("providers"),
-                routes=config.get("routes"),
-            )
+            return run_resume(args)
         if args.command in {"start", "resume"}:
             with open_store() as store:
                 mission = store.get_mission(args.mission)

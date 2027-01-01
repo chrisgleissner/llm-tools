@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -371,6 +372,17 @@ def test_g5_an_ignored_result_of_one_run_does_not_pass_the_next(group) -> None:
     assert group.merge()[0] == 1 and "bad.txt" not in _in_branch(group)
 
 
+def test_h2_a_result_inside_a_folder_of_setup_does_not_pass_the_next(group) -> None:
+    (group.repo / ".gitignore").write_text("out/\n", encoding="utf-8")
+    _git(group.repo, "add", "-A")
+    _git(group.repo, "commit", "-q", "-m", "ignore")
+    group.make("--setup", "sh -c 'mkdir -p out/node_modules && touch out/tool'", verifier="sh -c 'test -e out/tool || exit 1; test ! -e bad.txt && touch out/ok out/node_modules/cache; test -e out/ok && test -e out/node_modules/cache'")
+    _finish(group, 0, a_txt="a")
+    _finish(group, 1, bad_txt="x")
+    code, out, err = group.merge()
+    assert code == 1 and "bad.txt" not in _in_branch(group) and "a.txt" in _in_branch(group), out + err
+
+
 def test_a_failed_verifier_runs_setup_once_more(group) -> None:
     (group.repo / "deps.txt").write_text("old\n", encoding="utf-8")
     (group.repo / ".gitignore").write_text("installed\n", encoding="utf-8")
@@ -441,6 +453,25 @@ def test_an_orphaned_git_merge_keeps_the_lock(group) -> None:
     (group.tmp / "go").touch()
     assert code == 4 and "already running" in err, out + err
     wait_for(lambda: group.merge()[0] == 0, scaled(30), 0.2, "the orphan to end")
+
+
+def test_h3_ctrl_c_in_a_terminal_lets_the_git_merge_end(group) -> None:
+    group.make()
+    _finish(group, 0, a_txt="a")
+    hook = group.repo / ".git" / "hooks" / "commit-msg"
+    hook.write_text(f"#!/bin/sh\necho x > {group.tmp}/pid\nwhile [ ! -e {group.tmp}/go ]; do sleep 0.1; done\necho x > {group.tmp}/ended\n")
+    hook.chmod(0o755)
+    process = subprocess.Popen([sys.executable, str(ROOT / "llm-bridge"), "group", "merge", group.id], cwd=group.repo, start_new_session=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wait_for(lambda: (group.tmp / "pid").exists(), scaled(30), 0.05, "the hook")
+        os.killpg(process.pid, signal.SIGINT)  # what a terminal does: every process of the foreground group gets it
+        time.sleep(0.5)
+        (group.tmp / "go").touch()
+        assert process.wait(scaled(30)) == 130 and (group.tmp / "ended").exists()
+    finally:
+        (group.tmp / "go").touch()
+        process.wait(scaled(30))
 
 
 def test_a_timed_out_verifier_that_exits_0_is_not_a_pass(group) -> None:

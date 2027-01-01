@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from llm_tools import bridge, bridge_isolation
 from llm_tools import bridge_commands as commands
-from llm_tools import bridge_isolation
 from llm_tools import bridge_remote as remote
 from llm_tools import bridge_setup
 from llm_tools.bridge import _build_parser
@@ -159,6 +159,23 @@ def test_f5_mission_set_changes_a_wrong_setup(world, capsys) -> None:
     request = _build_parser().parse_args(["mission", "set", "--mission", "x", "--setup", "true"])
     with pytest.raises(ValueError, match="--setup"):
         remote.request_for(request, "w1")
+
+
+def test_h1_resume_of_a_mission_that_finishes_meanwhile_is_a_success(world, capsys, monkeypatch) -> None:
+    mission_id = _create(world, capsys, "no-such-program-for-setup")
+    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["status"] == "PAUSED", timeout=30, message="the mission is held")
+    assert _run(capsys, "mission", "set", "--mission", mission_id, "--setup", "touch prepared")[0] == 0
+    apply = bridge._apply_operator_command
+
+    def slowly(*args, **kwargs):
+        result = apply(*args, **kwargs)
+        wait_for(lambda: _mission(mission_id)["status"] == "COMPLETED" and not bridge.controller_running(mission_id), timeout=60, message="the controller is done")
+        return result
+
+    monkeypatch.setattr(bridge, "_apply_operator_command", slowly)
+    code, out, err = _run(capsys, "resume", "--mission", mission_id)
+    assert code == 0 and "no provider was started" not in out + err, out + err
 
 
 @pytest.mark.parametrize("command", ["touch a && touch b", "npm ci || true", "cd x; make", "make | tee log", "make > log", "a&&b", "cd x", "FOO=1 npm ci", "cmd 2>/dev/null"])

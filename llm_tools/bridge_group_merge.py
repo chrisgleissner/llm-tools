@@ -21,6 +21,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -202,12 +203,15 @@ def _clean(tree: Path, dirt: set[str]) -> None:
     _out(tree, "clean", "-q", "-ffd", *(part for path in keep for part in ("-e", "/" + glob.escape(path))))
 
 
-def _drop_ignored(tree: Path, setup_made: set[str]) -> None:
+def _drop_ignored(tree: Path, setup_made: set[str], setup_ended: float) -> None:
     """Ignored files of an earlier verifier run must not decide the next one; dependency folders and --setup's stay."""
     _writable(tree)
     for path in bridge_isolation.ignored(tree):
-        if path not in setup_made and not bridge_isolation._disposable(path):
-            if path.endswith("/"):
+        if not bridge_isolation._disposable(path):
+            if path in setup_made:
+                for name in list(bridge_isolation.newer(tree / path, setup_ended)) if path.endswith("/") else ():
+                    (tree / path / name).unlink()
+            elif path.endswith("/"):
                 shutil.rmtree(tree / path)
             else:
                 (tree / path).unlink()
@@ -382,6 +386,7 @@ def _merge_one(group: dict[str, Any], repo: str, state: dict[str, Any], call: di
         _submodules(tree, None, name)
         call["dirt"] |= _changes(tree) - before
         call["setup_made"] |= set(bridge_isolation.ignored(tree)) - ignored
+        call["setup_ended"] = time.time()
 
     _clean(tree, call["dirt"])
     _out(tree, "checkout", "-q", "-f", "--detach", state["verified"])
@@ -413,11 +418,11 @@ def _merge_one(group: dict[str, Any], repo: str, state: dict[str, Any], call: di
     if changed and token not in state.get("approved", []):
         raise Stop(f"{name}: " + _approval(mission, tree, cwd, changed, trial, token, again), "verifier-failed", 1)
     for attempt in (1, 2):
-        _drop_ignored(tree, call["setup_made"])
+        _drop_ignored(tree, call["setup_made"], call["setup_ended"])
         result = _verify(group["id"], tree, state, mission, mission["task"], cwd, log, call["stopped"])
         if _passed(result) or not setup or attempt == 2:
             break
-        _drop_ignored(tree, call["setup_made"])
+        _drop_ignored(tree, call["setup_made"], call["setup_ended"])
         run_setup()  # the merge may need other dependencies than the commit it started from
     if not _passed(result):
         outcome = "timed out" if result["timed_out"] else f"exit status {result['exit_code']}"
@@ -435,7 +440,7 @@ def merge(group: dict[str, Any], approve: str | None, say: Any) -> None:
     short = fmt.short_id(group["id"])
     again = f"llm-bridge group merge {short}"
     stopped: list[int] = []
-    call: dict[str, Any] = {"again": again, "approve": approve, "stopped": stopped, "setup_ran": False, "dirt": set(), "setup_made": set()}
+    call: dict[str, Any] = {"again": again, "approve": approve, "stopped": stopped, "setup_ran": False, "dirt": set(), "setup_made": set(), "setup_ended": 0.0}
     with _locked(group["id"], again):
         from . import bridge
 

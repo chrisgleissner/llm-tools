@@ -498,10 +498,10 @@ def test_a_managed_provider_may_read_group_status_only(world, capsys, monkeypatc
         assert code == 2 and "needs the operator" in err
 
 
-def test_wait_needs_missions_or_a_group(world, capsys) -> None:
-    for argv in (["wait"], ["wait", "abcdef12", "--group", "abcdef12"]):
-        code, _out, err = _run(capsys, *argv)
-        assert code == 2 and "--group" in err
+def test_wait_refuses_missions_with_a_group_and_a_folder_without_a_mission(world, capsys) -> None:
+    code, _out, err = _run(capsys, "wait", "abcdef12", "--group", "abcdef12")
+    assert code == 2 and "--group" in err
+    assert _run(capsys, "wait")[0] == 3
     assert bridge.package_version()
 
 

@@ -80,15 +80,14 @@ def _disposable(entry: str) -> bool:
     return not DISPOSABLE_FOLDERS.isdisjoint(entry.split("/")[:-1])
 
 
-def _newer(folder: Path, ended: float) -> str | None:
-    """A file in a folder that ``--setup`` made whose inode changed after that run; ctime, because copies keep an old mtime."""
+def newer(folder: Path, ended: float) -> Iterator[str]:
+    """The files in a folder that ``--setup`` made whose inode changed after that run; ctime, because copies keep an old mtime."""
     for root, folders, files in os.walk(folder):
         links = [name for name in folders if os.path.islink(os.path.join(root, name))]
         folders[:] = [name for name in folders if name not in DISPOSABLE_FOLDERS]
         for name in (*files, *links):
             if os.lstat(os.path.join(root, name)).st_ctime > ended:
-                return os.path.relpath(os.path.join(root, name), folder)
-    return None
+                yield os.path.relpath(os.path.join(root, name), folder)
 
 
 def mission_slug(name: str) -> str:
@@ -285,9 +284,9 @@ def unmerged_reason(mission: dict[str, Any]) -> str | None:
                     if made.get(name) != signature:
                         names.append(name + (" (changed since --setup)" if name in made else ""))
                 elif name not in made:
-                    if _newer(path / name, 0):  # an empty folder holds nothing to lose
+                    if any(newer(path / name, 0)):  # an empty folder holds nothing to lose
                         names.append(name)
-                elif late := _newer(path / name, made[name]):  # a folder is recorded with the end of the run that made it
+                elif late := next(newer(path / name, made[name]), None):  # a folder is recorded with the end of the run that made it
                     names.append(f"{name}{late} (added or changed since --setup)")
             if names:
                 listed = shown(", ".join(names[:5])) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
