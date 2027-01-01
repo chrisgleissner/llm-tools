@@ -1,6 +1,7 @@
 // How much attention an event deserves. Kept apart from the phrase table (event-humanizer.ts) because the toast policy in ui.ts needs only this part,
 // and the phrases are needed only by the mission page.
 
+// The kinds llm_tools/bridge_events.py marks as plumbing; tests/test_bridge_events.py compares the two lists.
 const PLUMBING = new Set([
   "controller-heartbeat", "capacity-refresh", "controller-heartbeat-error", "capacity-refresh-error",
   "capacity-wake-plan", "operation-process", "repository-checkpoint", "prompt-assembled", "controller-mode",
@@ -10,6 +11,8 @@ const PLUMBING = new Set([
   "station-observation", "station-stopped", "native-session-restoration", "task-provider-continuation",
   "steering-handoff-consumed", "steering-pause-applied", "steering-stop-task-applied", "steering-verify-applied",
   "steering-verify-drained", "after-verification-result",
+  "command-applied", "command-queued", "provider-selection", "provider-spend", "spend-baseline", "pull-request-updated", "pull-request-checked",
+  "verifier-due", "verifier-done",
 ]);
 
 export function isPlumbing(kind: string): boolean {
@@ -19,7 +22,7 @@ export function isPlumbing(kind: string): boolean {
 /**
  * How much attention an event deserves. Milestones are what the operator reads by default (task transitions, verification,
  * approvals, mission lifecycle, handoffs, failures, provider waits). Details (commands, operations, terminal and worker
- * connection, provider selection) appear under "All activity". Plumbing (heartbeats, capacity refreshes, bookkeeping) is
+ * connection) appear under "All activity". Plumbing (heartbeats, capacity refreshes, provider selection, bookkeeping) is
  * counted, hidden by default, never toasted and never counted in totals.
  */
 export type EventClass = "milestone" | "detail" | "plumbing";
@@ -30,7 +33,7 @@ const MILESTONES = new Set([
   "task-proposal-accepted", "task-proposal-rejected", "task-evidence-recorded",
   "provider-wait", "provider-usage-limit", "provider-switched", "provider-handoff", "provider-handoff-exhausted", "provider-handoff-selected",
   "operation-uncertain", "operation-aborted-before-launch", "controller-exited-unexpectedly", "controller-failed",
-  "review-hold", "review-hold-released", "suspend-outcome",
+  "review-hold", "review-hold-released", "suspend-outcome", "pull-request-failed", "pull-request-foreign-head",
 ]);
 
 export function eventClass(kind: string): EventClass {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -100,3 +101,9 @@ def test_the_web_console_phrases_match_the_console_ones() -> None:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert (web / "src" / "event-phrases.generated.ts").read_text(encoding="utf-8") == module.artifact(), "run: python web/generate_event_phrases.py"
+
+
+def test_the_web_console_hides_the_same_kinds_as_the_console() -> None:
+    source = (Path(__file__).resolve().parents[1] / "web" / "src" / "event-class.ts").read_text(encoding="utf-8")
+    listed = source.split("const PLUMBING = new Set([", 1)[1].split("]);", 1)[0]
+    assert set(re.findall(r'"([a-z-]+)"', listed)) == bridge_events.plumbing_kinds() | bridge_events._LEGACY_PLUMBING_KINDS
