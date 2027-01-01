@@ -27,6 +27,7 @@ The Bridge database on the machine that runs the mission is the only source of t
 Not met yet:
 
 - `bridge_backup.py` writes to the event sequence table directly during a restore. The worker keeps its own small database of command outcomes.
+- Creating an empty mission group and saving the progress of `group merge` write no event. Every change to a member mission writes one.
 
 ## How it is checked
 

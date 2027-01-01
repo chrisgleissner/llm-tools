@@ -36,7 +36,7 @@ A limit is changed by a decision of the maintainer, not to make a change pass.
 
 Not met yet:
 
-- Web limits were raised after code had exceeded them: the addendum to D48 raised the route JavaScript cap from 94000 to 99000 bytes because `main` was already over it. The cap in `web/budget.json` is now 114900.
+- Web limits were raised after code had exceeded them: the addendum to D48 raised the route JavaScript cap from 94000 to 99000 bytes because `main` was already over it. The cap in `web/budget.json` is now 114900, and the alerts and diagnostics code exceeds it by 7726 bytes (2436 bytes compressed). The maintainer decides whether the cap or the code changes.
 - "Easy to use" has no limit beyond accessibility and page load. The README says a first mission takes about a minute; no test measures that.
 - The console input latency target of 250 ms is not a gate. The CI limit is 750 ms.
 

@@ -255,6 +255,7 @@ def interface_elements(work: Path) -> set[str]:
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
     store = BridgeStore(work / "bridge.sqlite3")
     try:
+        store.db.execute(BridgeStore._TOMBSTONE_TABLE)  # made by the first deletion, not by the schema
         for (table,) in store.db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
             found.add(f"table {table}")
             found |= {f"column {table}.{row[1]}" for row in store.db.execute(f"PRAGMA table_info({table})").fetchall()}

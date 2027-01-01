@@ -81,6 +81,11 @@ column mission_task_counts.key
 column mission_task_counts.mission_id
 column mission_task_counts.n
 column mission_task_counts.scope
+column mission_tombstones.deleted_at
+column mission_tombstones.mission_id
+column mission_tombstones.name
+column mission_tombstones.replicated_at
+column mission_tombstones.status
 column missions.base_commit
 column missions.branch
 column missions.config_json
@@ -1440,6 +1445,7 @@ table managed_processes
 table mission_group_members
 table mission_groups
 table mission_task_counts
+table mission_tombstones
 table missions
 table operations
 table task_dependencies

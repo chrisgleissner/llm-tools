@@ -163,6 +163,17 @@ def test_the_agent_file_check_can_fail(copy: Path, name: str, old: str, new: str
 
 # The interface check (record 0018) -------------------------------------------------------------
 
+def test_the_inventory_sees_every_table_of_the_bridge_database(tmp_path: Path) -> None:
+    """A table that is created on first use must not stay out of the inventory."""
+    found = adr.interface_elements(tmp_path)
+    sources = sorted((adr.ROOT / "llm_tools").glob("bridge*.py"))
+    tables = {(name, table) for name, text in ((path.name, path.read_text(encoding="utf-8")) for path in sources)
+              for table in re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?([a-z_]+)", text)}
+    tables.discard(("bridge_worker.py", "outcomes"))  # the worker's own database
+    assert len(tables) >= 12
+    assert {table for _name, table in tables if f"table {table}" not in found} == set()
+
+
 def test_interface_elements_change_only_with_an_accepted_record(tmp_path: Path) -> None:
     elements = adr.interface_elements(tmp_path / "state")
     if os.environ.get("UPDATE_INTERFACE_BASELINE") == "1":
