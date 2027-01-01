@@ -1371,7 +1371,7 @@ def _field_hint(state: Launcher, width: int) -> str:
     if state.focus == 3:
         full = "Space/←/→ switch: Native shows the provider terminal; Background, an activity log in a station; Headless, no station"
         short = "Space/←/→ switch · Native: provider terminal · Background: activity log · Headless: no station"
-        brief = "Space switches · Native: terminal · Background: log · Headless: no station"
+        brief = "Space/←/→ · Native: terminal · Background: log · Headless: no station"
         return next((text for text in (full, short) if cell_width(localize(text)) < width), brief)
     if state.focus == 4:
         return "Enter to save · no provider is started"
