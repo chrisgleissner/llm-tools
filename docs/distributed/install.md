@@ -506,6 +506,8 @@ What the command does:
   not trust. A temporary password does not affect API tokens that you keep with
   `--keep-api-tokens`; they are separate credentials.
 - The authenticator app is turned off and its recovery codes are deleted.
+- Passkeys stay. The command prints the names of those that still sign in and the command
+  that removes them (`bridge-coordinator admin reset-passkeys`).
 - All web sessions are deleted. All API tokens are revoked and their number is printed,
   unless `--keep-api-tokens` is given.
 - An audit entry `password.reset` (actor `cli`, remote `local`) records the reset, the

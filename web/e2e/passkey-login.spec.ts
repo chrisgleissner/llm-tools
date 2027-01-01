@@ -125,6 +125,8 @@ test("Chromium virtual authenticator completes registration and passwordless sig
     });
     if (!response.ok) throw new Error(`sign-out failed: ${response.status}`);
   });
+  // Signing out closes the page's stream, so the console shows the sign-in page by itself.
+  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
   await page.goto(`${localUrl}/login`);
   await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
