@@ -16,8 +16,9 @@ export interface Interactions {
 const SCRIPT = `
 (() => {
   const w = window;
-  w.__ix = { log: [], last: "" };
-  const add = (kind) => { w.__ix.log.push(kind); w.__ix.last = kind; };
+  // Kept in sessionStorage: signing out loads the page anew, and the count has to survive that.
+  w.__ix = JSON.parse(sessionStorage.getItem("__ix") || "null") || { log: [], last: "" };
+  const add = (kind) => { w.__ix.log.push(kind); w.__ix.last = kind; sessionStorage.setItem("__ix", JSON.stringify(w.__ix)); };
   addEventListener("pointerdown", (e) => { if (e.isTrusted) add("pointer"); }, true);
   addEventListener("keydown", (e) => {
     if (!e.isTrusted) return;
@@ -34,7 +35,7 @@ export async function trackInteractions(page: Page): Promise<Interactions> {
   const get = () => page.evaluate(() => ((window as unknown as { __ix?: { log: string[] } }).__ix?.log ?? []).slice());
   return {
     reset: async () => {
-      await page.evaluate(() => { const ix = (window as unknown as { __ix: { log: string[]; last: string } }).__ix; ix.log = []; ix.last = ""; });
+      await page.evaluate(() => { const ix = (window as unknown as { __ix: { log: string[]; last: string } }).__ix; ix.log = []; ix.last = ""; sessionStorage.removeItem("__ix"); });
     },
     count: async () => (await get()).length,
     log: get,

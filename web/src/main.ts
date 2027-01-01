@@ -2,7 +2,7 @@ import * as api from "./api";
 import { deferSkeleton, errorBlock, h, startClock } from "./dom";
 import { applyTheme, installShortcuts, savedTheme, shell } from "./shell";
 import { startLive, stopLive, refresh } from "./store";
-import { announce, mountFeedback } from "./ui";
+import { announce, leavingPage, mountFeedback } from "./ui";
 import { ensureRouteCss, withCss } from "./route-css";
 import type { NoticeKind } from "./views/login";
 import { missions } from "./views/missions";
@@ -64,6 +64,7 @@ function toLogin(n: typeof notice): void {
   } catch {
     /* no storage: no notice, and no claims to remove */
   }
+  leavingPage();
   location.reload();
 }
 api.onUnauthorized(() => {
