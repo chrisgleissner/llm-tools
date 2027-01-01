@@ -885,6 +885,30 @@ def _h_setup_failed(ctx: _EventContext) -> str:
     return "Worktree setup failed" + (f" · {_text(outcome, 100)}" if _known(outcome) else "")
 
 
+@_humanizer(EventKind.GROUP_JOINED, EventKind.GROUP_COMPLETED, EventKind.GROUP_DELETE_REQUESTED, EventKind.GROUP_DELETED)
+def _h_group(ctx: _EventContext) -> str:
+    name = ctx.data.get("group")
+    words = {"group-joined": "Joined the group", "group-completed": "Every mission of the group is created",
+             "group-delete-requested": "Deletion of the group requested", "group-deleted": "Group deleted; this mission stays"}[ctx.kind]
+    return words + (f" · {_text(name, 60)}" if _known(name) else "")
+
+
+@_humanizer(EventKind.GROUP_MERGE_STARTED, EventKind.GROUP_MERGED, EventKind.GROUP_MERGE_FAILED, EventKind.GROUP_MERGE_HELD)
+def _h_group_merge(ctx: _EventContext) -> str:
+    words, detail = {
+        "group-merge-started": ("Merge into the group branch started", "branch"), "group-merged": ("Merged into the group branch", "branch"),
+        "group-merge-failed": ("Merge into the group branch failed", "reason"),
+        "group-merge-held": ("Merge into the group branch waits for approval of changed verifier files", ""),
+    }[ctx.kind]
+    value = ctx.data.get(detail)
+    return words + (f" · {_text(value, 60)}" if _known(value) else "")
+
+
+@_humanizer(EventKind.GROUP_PLACE_WAIT, EventKind.GROUP_PLACE_WAIT_ENDED)
+def _h_group_place(ctx: _EventContext) -> str:
+    return "Waits for a place in its group" if ctx.kind == "group-place-wait" else "No longer waits for a place in its group"
+
+
 def _humanize_event(event: dict[str, object], numbers: dict[str, str] | None = None) -> tuple[str, bool]:
     """(operator-facing phrase, is_plumbing) for one durable event.
 

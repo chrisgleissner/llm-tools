@@ -13,6 +13,16 @@ controller-heartbeat-error	controller heartbeat failed
 controller-mode	Controller mode: unknown
 controller-ownership	Controller ownership verified
 dependency-added	Task now waits for
+group-completed	Every mission of the group is created
+group-delete-requested	Deletion of the group requested
+group-deleted	Group deleted; this mission stays
+group-joined	Joined the group
+group-merge-failed	Merge into the group branch failed
+group-merge-held	Merge into the group branch waits for approval of changed verifier files
+group-merge-started	Merge into the group branch started
+group-merged	Merged into the group branch
+group-place-wait	Waits for a place in its group
+group-place-wait-ended	No longer waits for a place in its group
 mission-budget-changed	Budget changed
 mission-colour	Mission colour back to automatic
 mission-commit-policy-changed	Commit policy 

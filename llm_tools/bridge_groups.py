@@ -417,17 +417,17 @@ def _save(args: argparse.Namespace, origin: Path, prepared: list[tuple[argparse.
     branch = bridge_isolation._git(origin, "symbolic-ref", "--short", "-q", "HEAD")
     created: list[dict[str, Any]] = []
     with bridge.open_store() as store:
-        store_ops.create_group(store, group_id=group_id, name=name, at_once=args.at_once, expected=len(prepared), origin_cwd=str(origin),
-                               origin_branch=branch.stdout.strip() or None, created_at=utc_now())
+        store.create_group(group_id=group_id, name=name, at_once=args.at_once, expected=len(prepared), origin_cwd=str(origin),
+                           origin_branch=branch.stdout.strip() or None, created_at=utc_now())
         try:
             for position, (member, prompt, config) in enumerate(prepared, 1):
                 member.group_member = (group_id, position)  # saved in the same transaction as the mission
                 created.append(bridge._create_mission_with_task(store, member, prompt, config)["mission"])
-            store_ops.mark_complete(store, group_id)
+            store.complete_group(group_id)
         except BaseException:
             _discard(created)
             with contextlib.suppress(sqlite3.Error):  # `group delete` removes it; the first error is the one to report
-                store_ops.remove_group(store, group_id)
+                store.remove_group(group_id)
             raise
     return group_id
 
@@ -656,6 +656,9 @@ def run_group(args: argparse.Namespace) -> int:
         return run(group, args.approve_verifier, as_json)
     if action in {"cancel", "delete"} and not _confirm(args, action, short):
         return 2
+    if action == "delete":
+        with bridge.open_store() as store:
+            store.request_group_delete(group["id"])
     results = _apply(action, group)
     if action == "delete":
         from .bridge_delete import sweep_interrupted
@@ -669,7 +672,7 @@ def run_group(args: argparse.Namespace) -> int:
         ok, cleaned = cleanup(group)
         if ok:
             with bridge.open_store() as store:
-                store_ops.remove_group(store, group["id"])
+                store.remove_group(group["id"])
     _print({"schema_version": 1, "group": {"id": group["id"], "name": group["name"]}, "ok": ok, "results": results},
            as_json, "\n".join(filter(None, [format_results(action, group["id"], results), cleaned])))
     if ok:

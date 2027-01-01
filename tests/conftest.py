@@ -309,7 +309,7 @@ PROCFS_ONLY_MODULES = frozenset({
     "test_bridge_end_to_end", "test_bridge_completed_stop", "test_bridge_first_run_start", "test_bridge_native_e2e",
     "test_process_hygiene", "test_distributed_offline", "test_distributed_soak_harness", "test_distributed_chaos",
     "test_bridge_identity_read_race", "test_bridge_int011_int016", "test_bridge_orch_commit_budget",
-    "test_bridge_groups", "test_bridge_group_capacity", "test_bridge_group_merge", "test_bridge_setup",
+    "test_bridge_groups", "test_bridge_group_capacity", "test_bridge_group_events", "test_bridge_group_merge", "test_bridge_setup",
     "test_bridge_github",  # its missions run a verifier, whose process identity comes from procfs
 })
 # Single tests in otherwise portable modules that read a process start token or /proc/self/cmdline.

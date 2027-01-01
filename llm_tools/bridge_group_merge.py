@@ -38,9 +38,9 @@ _held: list[int] = []  # the group lock, given to every git child so that an orp
 class Stop(Exception):
     """The merge cannot go on; ``code`` and ``status`` are those of the command's error."""
 
-    def __init__(self, message: str, code: str = "wrong-state", status: int = 4) -> None:
+    def __init__(self, message: str, code: str = "wrong-state", status: int = 4, *, held: bool = False) -> None:
         super().__init__(message)
-        self.code, self.status = code, status
+        self.code, self.status, self.held = code, status, held  # held: the merge waits for an approval
 
 
 def _git(directory: str | Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -80,12 +80,18 @@ def saved(group: dict[str, Any]) -> dict[str, Any] | None:
     return json.loads(group["merge_json"]) if group.get("merge_json") else None
 
 
-def _save(group_id: str, state: dict[str, Any]) -> None:
+def _save(group_id: str, state: dict[str, Any], **event: Any) -> None:
     from . import bridge
 
     with bridge.open_store() as store:
-        with store._transaction():
-            store.db.execute("UPDATE mission_groups SET merge_json=? WHERE id=?", (json.dumps(state), group_id))
+        store.save_group_merge(group_id, state, **event)
+
+
+def _not_merged(group_id: str, state: dict[str, Any] | None, event_kind: str, reason: str) -> None:
+    """End the merge that ``state`` names, if there is one, with its event."""
+    member = (state or {}).pop("merging", None)
+    if state is not None and member:
+        _save(group_id, state, mission_id=member, event_kind=event_kind, data={"reason": reason})
 
 
 def _folder(group_id: str) -> Path:
@@ -246,6 +252,7 @@ def _prepare(group: dict[str, Any], repo: str, state: dict[str, Any] | None, aga
     if state is None:
         state = {"branch": bridge_isolation.branch_name(group["name"], group["id"]), "base": tip, "verified": tip, "previous": tip}
     ref = f"refs/heads/{state['branch']}"
+    _not_merged(group["id"], state, "group-merge-failed", "interrupted")  # a call that was killed left it
     _remove_tree(group["id"], repo, state)
     _elsewhere(repo, state["branch"], again)
     (Path(repo) / _out(repo, "rev-parse", "--git-common-dir") / f"{ref}.lock").unlink(missing_ok=True)  # stale: the lock is held
@@ -416,7 +423,7 @@ def _merge_one(group: dict[str, Any], repo: str, state: dict[str, Any], call: di
         state["approved"] = [*state.get("approved", []), token]
         _save(group["id"], state)
     if changed and token not in state.get("approved", []):
-        raise Stop(f"{name}: " + _approval(mission, tree, cwd, changed, trial, token, again), "verifier-failed", 1)
+        raise Stop(f"{name}: " + _approval(mission, tree, cwd, changed, trial, token, again), "verifier-failed", 1, held=True)
     for attempt in (1, 2):
         _drop_ignored(tree, call["setup_made"], call["setup_ended"])
         result = _verify(group["id"], tree, state, mission, mission["task"], cwd, log, call["stopped"])
@@ -431,7 +438,8 @@ def _merge_one(group: dict[str, Any], repo: str, state: dict[str, Any], call: di
     old = state["verified"]
     state["previous"], state["verified"] = old, trial
     state["merged"] = {**state.get("merged", {}), mission["id"]: head}
-    _save(group["id"], state)
+    state.pop("merging", None)
+    _save(group["id"], state, mission_id=mission["id"], event_kind="group-merged", data={"branch": branch, "sha": trial, "approved_files": changed[:10]})
     _out(repo, "update-ref", f"refs/heads/{branch}", trial, old)
 
 
@@ -480,9 +488,13 @@ def merge(group: dict[str, Any], approve: str | None, say: Any) -> None:
                 if _ancestor(repo, head, state["verified"]):
                     say(f"{name}  already in")
                     continue
+                state["merging"] = mission["id"]
+                _save(group["id"], state, mission_id=mission["id"], event_kind="group-merge-started", data={"branch": state["branch"]})
                 _merge_one(group, repo, state, call, mission, head)
                 say(f"{name}  merged, verifier passed")
-        except (KeyboardInterrupt, Stop, bridge_isolation.IsolationError):
+        except (KeyboardInterrupt, Stop, bridge_isolation.IsolationError) as exc:
+            _not_merged(group["id"], state, "group-merge-held" if getattr(exc, "held", False) and not stopped else "group-merge-failed",
+                        "interrupted" if stopped else getattr(exc, "code", "failed"))
             if stopped:
                 raise Stop(f"interrupted · the group branch is at its last verified commit; continue with:\n  {again}", "failed", 130) from None
             raise

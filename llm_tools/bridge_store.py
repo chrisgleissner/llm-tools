@@ -358,10 +358,11 @@ _BASE_SCHEMA: tuple[str, ...] = (
     """CREATE INDEX IF NOT EXISTS operations_task_history ON operations(task_id)""",
     """CREATE INDEX IF NOT EXISTS commands_mission_fifo ON commands(mission_id,status)""",
     """CREATE INDEX IF NOT EXISTS managed_processes_mission_status ON managed_processes(mission_id,status,created_at)""",
+    *bridge_group_store.TABLES,
 )
 
 
-class BridgeStore:
+class BridgeStore(bridge_group_store.GroupWrites):
     """Single SQLite source of truth for missions, tasks, events and operations.
 
     SQLite WAL plus FULL synchronous commits make each state transition and its
@@ -439,6 +440,10 @@ class BridgeStore:
         if current_version > SCHEMA_VERSION:
             raise self._schema_too_new(current_version)
         if current_version == SCHEMA_VERSION:
+            if not bridge_group_store.exists(self.db):  # version 11 as it was before the group tables joined it
+                with self._transaction():
+                    for statement in bridge_group_store.TABLES:
+                        self.db.execute(statement)
             return
         self.db.execute("BEGIN IMMEDIATE")
         try:
@@ -863,7 +868,7 @@ class BridgeStore:
                     task_id = int(cur.lastrowid)  # type: ignore[arg-type]  # lastrowid is set after INSERT
                     self._event(mid, "task-added", {"title": task_title, "priority": 0}, task_id=task_id)
                 if group is not None:
-                    bridge_group_store.add_member(self, group[0], mid, group[1])
+                    self._join_group(group[0], mid, group[1])
         except sqlite3.IntegrityError as exc:
             if "one_active_mission_per_worktree" in str(exc) or "missions.cwd" in str(exc):
                 raise TransitionError(f"an active mission already owns worktree: {canonical_cwd}") from exc
@@ -1335,7 +1340,7 @@ class BridgeStore:
                 raise TransitionError(f"task already has unresolved operation {existing_op[0]}")
             if not self._dependencies_complete(task_id):
                 raise TransitionError("task dependency is incomplete")
-            if bridge_group_store.take_place(self.db, str(task["mission_id"]), gone, absent):
+            if self._take_group_place(str(task["mission_id"]), gone, absent):
                 if rivals and not bridge_group_store.used_stations(self.db, str(task["mission_id"]), gone).isdisjoint(rivals):
                     raise bridge_group_store.ProviderBusy(f"{station} is low and another mission uses it")
                 pending = json.loads(task["pending_json"])
@@ -2322,7 +2327,7 @@ class BridgeStore:
             log_paths = [str(row[0]) for row in self.db.execute(
                 "SELECT logs_path FROM operations WHERE mission_id=? AND logs_path IS NOT NULL", (mission_id,))]
             self.db.execute(self._TOMBSTONE_TABLE)
-            bridge_group_store.forget(self.db, mission_id)
+            self._leave_group(mission_id)
             self.db.execute("DELETE FROM missions WHERE id=?", (mission_id,))  # the foreign keys cascade to every dependent table
             self.db.execute("DELETE FROM mission_task_counts WHERE mission_id=?", (mission_id,))  # has no foreign key
             now = utc_now()

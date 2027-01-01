@@ -255,9 +255,7 @@ class BridgeMissionHooks(CapacityHooks, LimitHooks):
         return (str(config.get("providers", "")), str(config.get("routes", "")), ready, tuple(block["name"] for block in provider_blocks(config)))
 
     def on_wait(self, selection: dict[str, Any], target_epoch: int | None) -> None:
-        from . import bridge_group_store
-
-        bridge_group_store.give_up_turn(self.store, self.mission_id)  # waiting for capacity is not waiting for a place
+        self.store.give_up_group_turn(self.mission_id)  # waiting for capacity is not waiting for a place
         self.operator_start = False  # a launch after a wait is an unattended one
         self._wait_baseline = self._wait_signature()
         projection = self._selection_projection(selection)
@@ -380,10 +378,8 @@ class BridgeMissionHooks(CapacityHooks, LimitHooks):
                 if not retry_pending(self.store, self.store.get_mission(self.mission_id)):
                     continue
             hold = self.store.sync_review_hold_events(self.mission_id)
-            from . import bridge_group_store
-
             if hold is not None:
-                bridge_group_store.give_up_turn(self.store, self.mission_id)
+                self.store.give_up_group_turn(self.mission_id)
                 # A native operator is at the station: do not start the next
                 # task (and its paid run) until they decide on the reviewed one.
                 self._show_review_hold(hold)
@@ -394,7 +390,7 @@ class BridgeMissionHooks(CapacityHooks, LimitHooks):
             # A read-only look first: an idle controller must not take the write lock every poll.
             tasks = self.store.ready_tasks(self.mission_id, limit=1) if self.store.runnable_task_ids(self.mission_id, limit=1) else []
             if not tasks:
-                bridge_group_store.give_up_turn(self.store, self.mission_id)  # nothing to run, so nobody queues behind it
+                self.store.give_up_group_turn(self.mission_id)  # nothing to run, so nobody queues behind it
             if tasks:
                 self._operator_wait_state = None
                 self._wait_baseline = None  # a wait that ended is over; scheduler waits must not compare against it

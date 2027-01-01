@@ -261,12 +261,12 @@ import os, sys, time
 from pathlib import Path
 from llm_tools import bridge_group_store
 from llm_tools.bridge_store import BridgeStore, store_path
-real = bridge_group_store.take_place
+real = BridgeStore._take_group_place
 def slow(*args):
     answer = real(*args)
     time.sleep(0.2)  # widens the window between counting and writing
     return answer
-bridge_group_store.take_place = slow
+BridgeStore._take_group_place = slow
 with BridgeStore(store_path()) as store:
     print("ready", flush=True)
     while not Path(sys.argv[2]).exists():
@@ -334,7 +334,7 @@ def test_t6_blocked_failed_and_paused_members_use_no_place(world, capsys) -> Non
         assert store.begin_operation(c_task, iteration=1, station="codex")
 
 
-def test_t18_the_schema_version_is_unchanged_and_the_tables_are_created_by_the_first_group(world, capsys) -> None:
+def test_t18_the_schema_version_is_unchanged_and_the_tables_are_part_of_it(world, capsys) -> None:
     code, _out, err = _run(capsys, "mission", "create", "--prompt", "x")
     assert code == 0, err
     def facts():
@@ -344,7 +344,7 @@ def test_t18_the_schema_version_is_unchanged_and_the_tables_are_created_by_the_f
         finally:
             db.close()
     version, tables = facts()
-    assert version == SCHEMA_VERSION == 11 and "mission_groups" not in tables
+    assert version == SCHEMA_VERSION == 11 and {"mission_groups", "mission_group_members"} <= tables
     _create(world, capsys)
     version, tables = facts()
     assert version == 11 and {"mission_groups", "mission_group_members"} <= tables

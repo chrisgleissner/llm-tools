@@ -95,7 +95,7 @@ class CapacityHooks:
             if bridge_group_store.place_free(self.store.db, self.mission_id, *bridge_group_store.stale(self.store, self.mission_id)):
                 return
             time.sleep(1.0)
-        bridge_group_store.give_up_turn(self.store, self.mission_id)
+        self.store.give_up_group_turn(self.mission_id)
 
     def suspend_allowed(self) -> bool:
         """Suspend only when this mission opted in and every other mission of the machine only waits."""
