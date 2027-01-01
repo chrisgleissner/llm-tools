@@ -112,6 +112,8 @@ the provider under a controller, and `--mode headless` needs no tmux at all.
 On a terminal, `llm-bridge` with no command opens the home screen, where `N`
 creates a mission.
 
+The new-mission form has no model setting, so the provider uses its own default. To try a particular Claude model, start Bridge as `ANTHROPIC_MODEL=<model> llm-bridge`.
+
 ## 2. Watch and steer a mission
 
 1. Open the provider's terminal: `llm-bridge attach`. Detach with Ctrl-] then
@@ -244,6 +246,8 @@ See [troubleshooting](troubleshooting.md#task-blocked-on-a-question) and
 4. Close the idle stations of finished missions: `llm-bridge gc`.
 5. If something is wrong and you need help, `llm-bridge doctor --bundle` writes
    a redacted diagnostic archive for a bug report.
+
+Over SSH: missions belong to your user, not your login. If the connection drops, the Bridge screen exits with status 129 and the mission keeps running.
 
 ## Other computers
 

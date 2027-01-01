@@ -277,7 +277,7 @@ request is audited with token name, granted scopes, method, path, client address
 and request ID when supplied. The bearer secret is never written to the audit log.
 The in-memory counters reset when the coordinator restarts.
 
-See the full route and scope table in the [coordinator guide](coordinator.md#http-api).
+See the full route and scope table in the [coordinator guide](coordinator.md#http-api-all-under-apiv1-json).
 
 ## API-015 parity table
 

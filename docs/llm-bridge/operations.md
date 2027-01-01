@@ -2273,16 +2273,12 @@ rows, command input, success, warnings, errors and secondary text.
   disable colour. If your shell sets `NO_COLOR`, use `env -u NO_COLOR llm-bridge` to
   request colour for one launch while keeping your shell preference unchanged.
 
-Screenshots are renders of actual tmux captures (110×30) for an isolated mission
-with three saved tasks:
+Screenshots are renders of tmux captures (84x30) made by the
+[demo recorder](./demo.md) with its scripted demo provider, which starts no model:
 
-- [Dark terminal](../img/llm-bridge-dark.png): the Overview with its Recent
-  activity section.
+- [Dark terminal](../img/llm-bridge-dark.png): the Overview with a task that awaits review.
 - [Light terminal](../img/llm-bridge-light.png): the Tasks view with the selected
   task previewed below the list.
-
-They were captured before the view rename, so their tabs still read Bridge and
-Orders. No provider was started or executed to produce them.
 
 **Mission colours.** Each mission has an identity colour, one of eight hues (teal,
 azure, blue, indigo, violet, magenta, pink, slate) chosen from its ID.

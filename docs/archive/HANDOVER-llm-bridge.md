@@ -82,7 +82,7 @@ GitHub PR/release state for actions completed after this committed handover.
 No user confirmation is required: publication is already authorized.
 
 EVIDENCE
-`docs/llm-bridge/release-verification.md`, `progress.md`, `review-findings.md`,
+`docs/archive/release-verification.md`, `progress.md`, `review-findings.md`,
 `spec-audit.md`, `final-native-{mission,input}.json`, README actual screenshot.
 Local final logs are `/tmp/bridge-publication-{311,315}/`; built artifacts are
 `/tmp/bridge-publication-artifacts/`. Runtime/session/process safety invariants
@@ -284,7 +284,7 @@ PID/start token, terminated only that probe's group, and confirmed lock release.
 Main is adding a regression/fix. Diagnostic coverage during concurrent source
 edits was 78%; a frozen full rerun remains mandatory, with no gate reduction.
 
-Updated 2026-10-25. Implementation is NOT complete. Preserve adjacent user-owned `prompt.md` unchanged. Read `docs/llm-bridge/progress.md`, `architecture.md` and `review-findings.md` before resuming. This handover is updated at each major milestone at the user's request.
+Updated 2026-10-25. Implementation is NOT complete. Preserve adjacent user-owned `prompt.md` unchanged. Read `docs/archive/progress.md`, `architecture.md` and `review-findings.md` before resuming. This handover is updated at each major milestone at the user's request.
 
 ## Objective and decisions
 
@@ -325,7 +325,7 @@ implementation context handles terminal/packaging. No substitutions needed.
 Main implementor owns `bridge.py`, `bridge_runtime.py`, `bridge_store.py`,
 `common.py`, Ralph/scheduler hooks and their tests. Root owns this handover,
 provider/benchmark scripts and CLI/concurrency/dispatch/end-to-end acceptance
-tests. Reviewer owns `docs/llm-bridge/review-findings.md`. Terminal and packaging
+tests. Reviewer owns `docs/archive/review-findings.md`. Terminal and packaging
 work is handed back. Agents may not exist in a new session; files/tests prevail.
 
 Unfinished execution/recovery gate (check latest review dispositions):
@@ -355,7 +355,7 @@ cd ~/dev/llm-tools
 git status --short
 git log -6 --oneline
 cat docs/features/llm-bridge/HANDOVER.md
-cat docs/llm-bridge/progress.md docs/llm-bridge/review-findings.md
+cat docs/archive/progress.md docs/archive/review-findings.md
 python -m pytest tests/test_bridge_store.py tests/test_bridge_concurrency.py tests/test_bridge_dispatch_atomicity.py -q
 python -m pytest tests/test_terminal_backend.py tests/test_terminal_attached.py tests/test_bridge_tui.py tests/test_scheduler_owned_pane.py -q
 python -m pytest tests/test_bridge_end_to_end.py -o addopts='' -q --basetemp=/tmp/llm-bridge-resume-e2e

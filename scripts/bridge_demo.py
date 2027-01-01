@@ -1593,7 +1593,7 @@ def run_storyboard(world: DemoWorld, human: Human, size: tuple[int, int]) -> Non
     h.wait_for("Y", timeout=15)
     h.pause(1.6)
     h.key("y", after=0.2)
-    h.wait_for("Applied", timeout=30)
+    h.wait_for("1 completed", timeout=30)
     h.pause(2.4)
     h.key("F2", after=3.6)  # task 1 is now completed, task 2 is running
 
@@ -1946,7 +1946,8 @@ def limits_preroll(world: DemoWorld, session: TmuxSession) -> None:
     attached = False
     while time.monotonic() < deadline:
         text = strip_ansi(session.capture()[0])
-        if "claude \u00b7 scripted" in text and "Ctrl-] then B" in text:
+        # a narrow terminal drops the key hints from the station status line and keeps the triangle marker
+        if "claude \u00b7 scripted" in text and ("Ctrl-] then B" in text or "\u25b6 Provider" in text):
             attached = True
             break
         if any(tab in text for tab in OVERVIEW_TAB):

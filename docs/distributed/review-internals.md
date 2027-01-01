@@ -2,7 +2,7 @@
 
 Scope: `llm_tools/bridge_runtime.py`, `llm_tools/bridge_store.py`, the controller start, stop and `stop --force` paths in `llm_tools/bridge.py`, `llm_tools/bridge_worker.py`, the scheduler watchdogs as Bridge uses them (`llm_tools/scheduler.py`, `llm_tools/common.py`), and `llm_tools/bridge_missions.py`. Bridge-adjacent code that the controller calls (`bridge_logs.py`, `bridge_refresh.py`, `bridge_commands.py`, `ralph_robin.py`) was read where a finding depends on it.
 
-Method: read-only code review. Findings marked "reproduced" were confirmed with small throwaway scripts that use a temporary Bridge state directory (`/home/chris/llm-tools-infra/prd-py.sh`, no CLI mission was created in the real state). The scripts are not part of the repository. Findings marked "by reading" were verified from the code paths only. Anything not confirmed is labelled "unverified". No code was changed.
+Method: read-only code review. Findings marked "reproduced" were confirmed with small throwaway scripts that use a temporary Bridge state directory (a wrapper script outside the repository, no CLI mission was created in the real state). The scripts are not part of the repository. Findings marked "by reading" were verified from the code paths only. Anything not confirmed is labelled "unverified". No code was changed.
 
 ## Summary
 
@@ -276,7 +276,7 @@ Not changed: a question on a task that the operator answers still needs `task am
 
 ## Evidence index
 
-Throwaway scripts used for the reproductions (not committed): `/tmp/claude-1000/-home-chris-dev-llm-tools-prd/ff75f2d4-a395-4d74-bf6a-3b81470aa857/scratchpad/repro/blocked.py` (INT-001), `.../reconcile.py` (INT-005), `.../stopcrashed.py` (INT-006), `.../forkexec.py` (INT-009). The INT-004 checks were run inline with `llm_tools.scheduler.ProgressGuard` and `llm_tools.common.QUESTION_LINE_RE`.
+Throwaway scripts used for the reproductions (not committed): `repro/blocked.py` (INT-001), `.../reconcile.py` (INT-005), `.../stopcrashed.py` (INT-006), `.../forkexec.py` (INT-009). The INT-004 checks were run inline with `llm_tools.scheduler.ProgressGuard` and `llm_tools.common.QUESTION_LINE_RE`.
 
 ## Fix status
 

@@ -45,7 +45,7 @@ def _seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captur
     worker = state / "worker"
     worker.mkdir(parents=True, mode=0o700)
     (worker / "worker.json").write_text(json.dumps({
-        "worker_id": "w1", "name": "mickey", "coordinator_url": f"wss://{SECRETS['host']}:8443", "token": SECRETS["worker token"],
+        "worker_id": "w1", "name": "buildhost", "coordinator_url": f"wss://{SECRETS['host']}:8443", "token": SECRETS["worker token"],
         "allow_control": False, "max_generation": 0, "allow_terminal_view": False}), encoding="utf-8")
     runtime = state / "runtime" / f"mission-{mission_id}"
     (runtime / "ralph-logs" / "run-1").mkdir(parents=True)

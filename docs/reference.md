@@ -24,6 +24,21 @@ If `command -v` prints nothing, the pipx bin directory is not on your `PATH` yet
 
 Other routes: a release wheel (`pipx install <wheel-url>` from the [releases page](https://github.com/chrisgleissner/llm-tools/releases)), a local checkout (`pipx install .`), or running the scripts straight from a checkout (`./llm-usage`, `./llm-scheduler`, `./ralph-robin`, `./llm-sleep-soak`, `./llm-bridge`). pipx keeps the package in its own virtual environment and works on externally managed Python installations such as Debian, Ubuntu and Homebrew Python.
 
+## Platforms
+
+Linux x86-64 and ARM64
+support every role. macOS ARM64 and Intel support the coordinator, the web interface,
+the remote client and the usage tools (`llm-usage`, `llm-scheduler`, `ralph-robin`),
+but not the Bridge console, tmux station, mission controller or `worker run`; the
+controller and worker identify processes through Linux `/proc`. Windows
+x86-64 and ARM64 support the coordinator, the web interface and the remote client
+(`llm-bridge --target`, `remote`, `worker list`) only; the tmux station, console,
+controller and worker need tmux and a POSIX terminal. Other commands on Windows exit with status 2 and a one-line message, or
+with `--json` an error envelope with code `unsupported-platform`. See decision D8 in
+[DECISIONS](./distributed/DECISIONS.md).
+
+CI runs the coordinator and the Python suite on Linux and macOS GitHub-hosted runners. The Windows job runs only the Windows component tests. Suspend and wake are never exercised in CI and need Linux with systemd.
+
 ## Quick reference
 
 ```bash
@@ -66,13 +81,7 @@ Tests use fixtures and mock commands. They do not require real provider installa
 
 ## Contributing
 
-Small, focused pull requests are welcome. Before opening a PR, make sure total coverage is at or above `85%`:
-
-```bash
-python -m coverage run -m pytest && python -m coverage combine && python -m coverage report --fail-under=85
-```
-
-Adding a new provider follows a small adapter contract — see the provider-adapter steps and implementation map in [AGENTS.md](../AGENTS.md).
+See [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Environment variables
 
