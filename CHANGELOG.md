@@ -17,7 +17,7 @@ pipx install --force git+https://github.com/chrisgleissner/llm-tools.git@1.5.1
 ### Fixed
 
 - The worker service no longer loses its connection to the coordinator again and again after a mission was deleted on its computer. In 1.5.0 the log shows `attempt to write a readonly database`.
-- Web console: a password change or sign-out keeps its own message when the live connection closes first. "End this session" is covered as well.
+- Web console: "End this session" keeps the sign-out message when the live connection closes first.
 
 ## [1.5.0] - 2027-01-01
 
