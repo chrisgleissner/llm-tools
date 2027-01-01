@@ -549,7 +549,7 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
         if action in {"output", "diff"}:
             if getattr(args, "follow", False):
                 raise ValueError("task output --follow is not available remotely; the worker returns the end of the log")
-            return make(f"task.{action}", _task_selector(args)), _evidence_text
+            return make(f"task.{action}", {**_task_selector(args), **({"verifier": True} if getattr(args, "verifier", False) else {})}), _evidence_text
         if action == "add":
             try:
                 depends_on = [int(value.strip()) for value in args.depends_on.split(",") if value.strip()]

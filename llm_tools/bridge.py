@@ -655,6 +655,8 @@ def _apply_operator_effect(store: BridgeStore, mission_id: str, payload: dict[st
                 raise TransitionError(f"task {verified.get('ordinal', task_id)} cannot be approved yet: the verifier is still running · wait for it with: llm-bridge wait {mission_id[:8]}")
             # Without --approve, evidence is recorded and the task keeps awaiting approval.
             result = store.verify_task(task_id, evidence=str(payload.get("evidence", "")), approved=approved, record_only=not approved)
+            if approved and verified.get("verifier_failure"):
+                result["verifier_failure"] = verified["verifier_failure"]  # the receipt says what the operator overrode
         elif action == "task.reject":
             task_id = int(payload["task_id"])
             _require_task(store, mission_id, task_id)
@@ -872,7 +874,7 @@ def _task_result(args: argparse.Namespace, *, preserve_receipt: bool = False) ->
             result = commands.dispatch(commands.CommandRequest("task.show", {"task_id": task_id}, mission_id=args.mission))
         elif args.task_action in {"output", "diff"}:
             task_id = int(_resolve_task(store, args.mission, args.task, args.task_by_id)["id"])
-            result = commands.dispatch(commands.CommandRequest(f"task.{args.task_action}", {"task_id": task_id}, mission_id=args.mission))
+            result = commands.dispatch(commands.CommandRequest(f"task.{args.task_action}", {"task_id": task_id, **({"verifier": True} if getattr(args, "verifier", False) else {})}, mission_id=args.mission))
         else:
             task = _resolve_task(store, args.mission, args.task, args.task_by_id)
             payload: dict[str, Any] = {"task_id": int(task["id"])}

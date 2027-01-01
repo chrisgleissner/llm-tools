@@ -459,6 +459,7 @@ def _build_parser(
     output = task_sub.add_parser("output", help="read the provider's output of a task's last run")
     _add_mission_arg(output, default_mission)
     _add_task_selector(output)
+    output.add_argument("--verifier", action="store_true", help="read the output of the task's last verifier run instead")
     output.add_argument("--follow", action="store_true", help="follow a log that is still growing; Up pauses, End resumes (needs a terminal)")
     _add_json_arg(output)
     diff = task_sub.add_parser("diff", help="show the files a task's last run changed in the working tree")

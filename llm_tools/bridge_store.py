@@ -20,6 +20,7 @@ from pathlib import Path
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Iterator
 
+from . import bridge_verifier_result
 from .bridge_states import (
     ACTIVE_OPERATION_STATUSES, ENDED_MISSION_STATUSES, FINISHED_MISSION_STATUSES, FINISHED_TASK_STATUSES,
     AUTONOMY_ABORT_EXIT_CODE, DELETABLE_MISSION_STATUSES, HALTED_MISSION_STATUSES, MISSION_STATES, MISSION_TRANSITIONS, OPERATOR_DECLINED_EXIT_CODE, REOPENED_MISSION_STATUS, TASK_STATES, TASK_TRANSITIONS,
@@ -780,6 +781,7 @@ class BridgeStore:
             found = dependencies[int(task["id"])]
             task["depends_on"] = [dep for dep, _ in found]
             task["depends_on_ordinals"] = sorted(ordinal for _, ordinal in found)
+        bridge_verifier_result.attach(self.db, tasks)
         return tasks
 
     def _next_ordinal(self, mission_id: str) -> int:

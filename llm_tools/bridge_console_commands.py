@@ -10,7 +10,7 @@ import shlex
 import unicodedata
 from dataclasses import dataclass
 from typing import Callable
-from . import bridge_format
+from . import bridge_format, bridge_verifier_result
 from .bridge_glyphs import glyph
 from .bridge_actions import ACTIONS
 from .bridge_event_text import _SEP, _age, _compact_pairs, _dict, _event_kind, _int_or_none, _known, _text
@@ -328,6 +328,9 @@ def _approval_summary(snapshot: dict[str, object], target: tuple[str, str], widt
         return [f"Task {value} is not in the loaded list; check Tasks before approving."]
     number = str(task_number(task))
     lines = [f"Task {number}: {_cut_text(task.get('title') or task.get('prompt') or 'Untitled task', width)}"]
+    failed = bridge_verifier_result.sentence(task, console=True)
+    if failed:
+        lines.append(_cut_text(failed[0].upper() + failed[1:], width))
     raw_evidence = task.get("evidence")
     evidence = [item for item in raw_evidence if _known(item)] if isinstance(raw_evidence, list) else []
     if evidence:

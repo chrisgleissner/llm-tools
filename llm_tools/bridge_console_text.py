@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from .bridge_input import cell_width, cell_slice
 from .bridge_documents import heading_label
 from .bridge_states import ACTIVE_OPERATION_STATUSES, ENDED_MISSION_STATUSES, STARTED_MISSION_STATUSES
-from . import bridge_events, bridge_redraw, bridge_theme
+from . import bridge_events, bridge_redraw, bridge_theme, bridge_verifier_result
 from .bridge_vocab import MISSION_NEEDS_YOU_LABEL, status_label
 from . import bridge_format
 from .bridge_glyphs import glyph, state_text
@@ -341,11 +341,12 @@ def _needs_you_rows(data: dict[str, object]) -> list[str]:
         rows.append(waiting_message(waiting, _clock_epoch(), console=True))
     for task in tasks:
         if bridge_format.awaits_review(task, data):
+            failed = f"{words}{_SEP}" if (words := bridge_verifier_result.words(task)) else ""
             number = _text(task_number(task) if task_number(task) is not None else "?", 12)
             if number == held:
-                rows.append(_review_hold_text(number))
+                rows.append(failed + _review_hold_text(number))
                 continue
-            rows.append(approval_row("console", [number]))
+            rows.append(failed + approval_row("console", [number]))
     budget = _dict(data.get("budget"))
     if budget.get("hold_reason"):
         from .bridge_budget import summary
@@ -682,6 +683,13 @@ def _status_strip(snapshot: dict[str, object], width: int = 0) -> tuple[str, str
         number = _text(task_number(waiting[0]) if task_number(waiting[0]) is not None else "?", 12)
         more = f" (+{len(waiting) - 1} more)" if len(waiting) > 1 else ""
         held = _review_hold_task(snapshot)
+        failed = next((words for task in waiting if str(task_number(task)) == (held or number) and (words := bridge_verifier_result.words(task))), "")
+        if failed:
+            return _fit_strip_variants([
+                [f"task {held or number}: {failed}{more}", f"/approve {held or number}", f"/reject {held or number} reason"],
+                [f"task {held or number}: {failed}", f"/approve {held or number}"],
+                [f"task {held or number}: {failed}"],
+            ], width), "warn"
         if held is not None:
             return _fit_strip_variants([
                 [f"task {held} awaits your review{more}", f"/approve {held}", f"/reject {held} reason", "/continue"],
@@ -1120,6 +1128,9 @@ def _order_preview_lines(task: dict[str, object], width: int, height: int) -> li
     rows: list[tuple[str, str, str]] = []
     if _known(task.get("revision")):
         rows.append(("Revision", _text(task["revision"], 16), "info"))
+    failed = bridge_verifier_result.words(task)
+    if failed:
+        rows.append(("Verifier", _clip(failed.removeprefix("verifier ") + f"{_SEP}{bridge_verifier_result.output_command(task, console=True)}".rstrip(f" {_SEP.strip()}"), room), "warn"))
     dependencies = task.get("depends_on")
     if isinstance(dependencies, list) and dependencies:
         rows.append(("Depends on", _clip(", ".join(_text(item, 12) for item in dependencies), room), "info"))

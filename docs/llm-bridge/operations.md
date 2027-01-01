@@ -802,6 +802,7 @@ llm-bridge task add --mission MISSION_ID --file follow-up.md \
 llm-bridge task list --mission MISSION_ID        # first 200 tasks in run order; --all, or --limit N --offset N
 llm-bridge task show --mission MISSION_ID --task N
 llm-bridge task output --mission MISSION_ID --task N   # provider log of the last run; --follow while it runs
+llm-bridge task output --mission MISSION_ID --task N --verifier   # what the last verifier run printed
 llm-bridge task diff --mission MISSION_ID --task N     # working-tree change since that run started
 llm-bridge task priority --mission MISSION_ID --task N --value 10
 llm-bridge task reorder --mission MISSION_ID --task N --value 20
@@ -902,6 +903,10 @@ llm-bridge mission create --file objective.md --cwd "$PWD" \
   no more than 3600 seconds.
 - If no verifier is configured, the task remains in `REVIEW` for operator
   review. A failing verifier or timeout also leaves it uncompleted.
+- While such a task awaits review, `status`, `task show`, `task list`, the console
+  and the approval receipt say `verifier failed (exit 1)`. Read what it printed with
+  `llm-bridge task output --task N --verifier`. Approving stays possible; the
+  decision is the operator's.
 
 Placeholders:
 

@@ -93,6 +93,9 @@ def _project_tasks(value: object, limit: int = _MAX_TASK_ROWS) -> list[dict[str,
         for key in ("prompt", "acceptance", "evidence", "pending", "depends_on", "amendments"):
             if key in task:
                 item[key] = _bounded_task_value(task[key], preserve_newlines=key == "prompt")
+        failure = task.get("verifier_failure")
+        if isinstance(failure, dict):
+            item["verifier_failure"] = {"reason": _text(failure.get("reason") or "", 120), "exit_code": _int_or_none(failure.get("exit_code"))}
         output.append(item)
     return output
 

@@ -18,6 +18,7 @@ from typing import Any
 from .bridge_states import FINISHED_MISSION_STATUSES, OPERATOR_DECLINED_EXIT_CODE, STARTED_MISSION_STATUSES
 from .bridge_vocab import mission_mode
 from .bridge_vocab import status_label
+from . import bridge_verifier_result
 from .bridge_wording import NEXT_NOTHING, approval_row, controller_hint, current_surface, finished_next, proposals_row
 
 # Internal rotation reasons (ralph_robin) and their plain-word display forms.
@@ -364,7 +365,7 @@ def _format_task_rows(tasks: list[dict[str, Any]]) -> str:
             str(task_number(task)), status_label(task.get("status", "?")),
             str(task["run_position"]) if task.get("run_position") is not None else "",
             str(task.get("priority", 0)), str(task.get("ordering", "")),
-            ",".join(str(item) for item in task.get("depends_on_ordinals", task.get("depends_on")) or []), _clip(task.get("title", ""), _TITLE_LIMIT),
+            ",".join(str(item) for item in task.get("depends_on_ordinals", task.get("depends_on")) or []), _clip(task.get("title", ""), _TITLE_LIMIT) + (f" · {failed}" if (failed := bridge_verifier_result.words(task)) else ""),
         ]
         for task in tasks
     ]
@@ -393,6 +394,9 @@ def format_task_detail(task: dict[str, Any], now: float | None = None) -> str:
         f"priority {task.get('priority', 0)} (higher runs first) · order {task.get('ordering', 0)} (lower runs first) · revision {task.get('revision', 1)}"
         + (f" · depends on {', '.join(str(item) for item in after)}" if after else ""),
     ]
+    failed = bridge_verifier_result.sentence(task, str(task.get("mission_id") or ""))
+    if failed:
+        lines.append(failed)
     acceptance = task.get("acceptance") or []
     if acceptance:
         lines.append("acceptance:")
@@ -476,7 +480,8 @@ def format_task_result(action: str, result: dict[str, Any]) -> str:
         if inner.get("status") == "VERIFYING":
             number = task_number(inner)
             return f"Evidence recorded · task {number} still awaits your review · llm-bridge task approve{_mission_option(inner)} --task {number}"
-        return f"{'Approved' if action == 'approve' else 'Verified'} · {format_task_line(inner)}"
+        overridden = bridge_verifier_result.sentence(inner, str(inner.get("mission_id") or ""), past=True)
+        return f"{'Approved' if action == 'approve' else 'Verified'} · {format_task_line(inner)}" + (f"\n{overridden}" if overridden else "")
     if action == "reject":
         number = task_number(inner)
         option = _mission_option(inner)
@@ -808,14 +813,16 @@ def needs_attention(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     if awaiting:
         first = awaiting[0]
         command = f"llm-bridge task approve --mission {mid} --task {first}"
+        failures = [(task_number(task), text) for task in tasks if awaits_review(task, snapshot) and (text := bridge_verifier_result.words(task))]
+        failed = "".join(f"{text if len(awaiting) == 1 else f'task {number}: {text}'} · " for number, text in failures[:3])
         hold = snapshot.get("hold")
         if isinstance(hold, dict) and hold.get("reason") == "review":
             held = int(hold.get("task_ordinal") or first)
             return {
                 "kind": "approval", "tasks": awaiting, "command": command, "hold": True,
-                "message": f"task {held} awaits your review · /approve {held} or /reject {held} reason · /continue to start the next task now",
+                "message": f"{failed}task {held} awaits your review · /approve {held} or /reject {held} reason · /continue to start the next task now",
             }
-        return {"kind": "approval", "tasks": awaiting, "command": command, "message": approval_row(current_surface(), awaiting, mid)}
+        return {"kind": "approval", "tasks": awaiting, "command": command, "message": failed + approval_row(current_surface(), awaiting, mid)}
     if mission.get("status") == "FAILED":
         reason = (snapshot.get("lifecycle") or {}).get("failure_reason")
         command = f"llm-bridge events --mission {mid}"
@@ -986,6 +993,9 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     attention = operator_attention(snapshot)
     if attention and attention.get("kind") not in {"hold", "controller"}:  # the Held and Controller rows say these
         lines.append(f"Needs you   {attention['message']}")
+    unverified = [task for task in snapshot.get("tasks") or [] if awaits_review(task, snapshot) and task.get("verifier_failure")]
+    for task in unverified[:3]:
+        lines.append(f"Verifier    task {task_number(task)}: {bridge_verifier_result.sentence(task, mid, console=current_surface() == 'console')}")
     hold = snapshot.get("hold")
     if isinstance(hold, dict) and hold.get("reason") == "review":
         since = _parse_time(hold.get("since"))
