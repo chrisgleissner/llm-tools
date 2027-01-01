@@ -632,6 +632,9 @@ directory (`--data-dir` or `BRIDGE_COORDINATOR_DATA_DIR`).
   forward-only: an older binary refuses a database with a newer version and does not
   modify it. To roll back, stop the service, install the old binary and restore the
   backup taken before the upgrade.
+- Configuration: a development build from before 1.5.0 may have `lan_enabled` in `config.toml`. The first
+  command of 1.5.0 that reads the file replaces that key with `exposure`, and the older build then refuses to
+  start. Copy `config.toml` before the upgrade, and restore that copy together with the database to roll back.
 - Order: take a backup (database and key files; `backup-check` accepts a snapshot younger
   than the limit you choose, see Backup and restore), upgrade the coordinator first, check
   `health` and the diagnostics page, then upgrade workers one at a time. A worker that
