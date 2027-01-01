@@ -1063,7 +1063,7 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
         lines.append(f"Waiting     for a place in group {short_id(place['group'])} ({place['at_once']} at once)")
     elif isinstance(waiting, dict):
         lines.append(f"Waiting     {format_waiting(waiting, mid, now)}")
-    elif isinstance(eligible, (int, float)):
+    elif isinstance(eligible, (int, float)) and not context.get("executing_operation"):
         lines.append(f"Waiting     next provider capacity in {duration(eligible - (time.time() if now is None else now))}")
     warning = (snapshot.get("health") or {}).get("stall_warning")
     if warning:

@@ -2005,7 +2005,8 @@ class BridgeStore:
         if limit is not None and not 0 <= limit <= 1000:
             raise ValueError("event page limit must be between 0 and 1000")
         where, params = self._event_filter(mission_id, after, since_seconds, exclude_kinds)
-        query = f"SELECT e.*, t.ordinal AS task_ordinal FROM events e LEFT JOIN tasks t ON t.id=e.task_id WHERE {where} ORDER BY e.id" + (" DESC" if newest else "")
+        # A runtime event names its task in the data only.
+        query = f"SELECT e.*, t.ordinal AS task_ordinal FROM events e LEFT JOIN tasks t ON t.id=COALESCE(e.task_id,json_extract(e.data_json,'$.task_id')) WHERE {where} ORDER BY e.id" + (" DESC" if newest else "")
         if limit is not None:
             query += " LIMIT ?"
             params += (limit,)

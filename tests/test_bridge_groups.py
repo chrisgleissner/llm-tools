@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from llm_tools import bridge, bridge_github, bridge_group_store, bridge_isolation
+from llm_tools import bridge, bridge_github, bridge_group_store, bridge_groups, bridge_isolation
 from llm_tools.bridge import main
 from llm_tools.bridge_store import SCHEMA_VERSION, BridgeStore, MissionLock, default_state_dir, store_path
 
@@ -495,6 +495,56 @@ def test_deleting_the_last_member_removes_the_group_and_cancel_skips_finished(wo
     for member in value["members"]:
         assert _run(capsys, "mission", "delete", member["mission"], "--yes")[0] == 0
     assert _run(capsys, "group", "status", group_id)[0] == 3
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_delete_after_cancel_waits_for_the_controller_to_end(world, capsys, monkeypatch, ends) -> None:
+    value = _create(world, capsys, plan="## alpha\na\n## beta\nb\n")
+    group_id = value["group"]["id"]
+    assert _run(capsys, "group", "cancel", group_id, "--yes")[0] == 0
+    asked: list[str] = []
+
+    def running(mission_id: str) -> bool:
+        asked.append(mission_id)
+        return not ends or len(asked) < 3
+
+    monkeypatch.setattr(bridge_groups, "controller_running", running)
+    if not ends:
+        monkeypatch.setattr(bridge_groups, "_EXIT_WAIT_SECONDS", 0)
+    code, out, err = _run(capsys, "group", "delete", group_id, "--yes")
+    if ends:
+        assert code == 0 and len(asked) >= 3, out + err
+    else:
+        text = " ".join(out.split())
+        assert code == 4 and "it is cancelled, but its controller has not ended yet" in text and f"llm-bridge group delete {group_id[:8]}" in text
+        assert "still running" not in text and "group stop" not in text
+
+
+def _no_identity(world, monkeypatch) -> None:
+    for name in ("user.name", "user.email"):
+        _git(world.repo, "config", "--unset", name)
+    _git(world.repo, "config", "user.useConfigOnly", "true")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+
+_IDENTITY_COMMANDS = ('git config --global user.name "Your Name"', "git config --global user.email you@example.com")
+
+
+def test_create_without_a_git_identity_is_refused_and_leaves_nothing(world, capsys, monkeypatch) -> None:
+    _no_identity(world, monkeypatch)
+    code, _out, err = _run(capsys, "group", "create", "--file", str(world.plan), "--verifier", "true")
+    assert code == 4 and all(command in err for command in _IDENTITY_COMMANDS)
+    _nothing_remains(world)
+
+
+def test_start_without_a_git_identity_starts_no_member(world, capsys, monkeypatch) -> None:
+    value = _create(world, capsys)
+    _no_identity(world, monkeypatch)
+    code, _out, err = _run(capsys, "group", "start", value["group"]["id"])
+    assert code == 4 and all(command in err for command in _IDENTITY_COMMANDS) and _active() == []
+    with BridgeStore(store_path()) as store:
+        assert {store.get_mission(member["mission"])["status"] for member in value["members"]} == {"CREATED"}
 
 
 def test_a_managed_provider_may_read_group_status_only(world, capsys, monkeypatch) -> None:

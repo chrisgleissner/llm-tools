@@ -410,6 +410,7 @@ def _build_parser(
 
     status = sub.add_parser("status")
     _add_mission_arg(status, default_mission)
+    status.add_argument("mission", nargs="?", default=argparse.SUPPRESS, metavar="MISSION", help="the same as --mission MISSION")
     _add_json_arg(status)
 
     group = sub.add_parser("group", help="run several missions at once")

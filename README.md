@@ -93,7 +93,8 @@ The same flow from a script:
 ```bash
 llm-bridge mission create --file task.md --name demo --mode native
 llm-bridge start                       # the mission is inferred from the folder
-llm-bridge status                      # "Needs you" shows the approve command
+llm-bridge finish                      # when the provider is done: asks it to exit (or type /exit in its session)
+llm-bridge status                      # "Needs you" now shows the approve command
 llm-bridge task output --task 1        # what the provider did (--verifier: what the verifier printed)
 llm-bridge task diff --task 1          # the files it changed
 llm-bridge task approve --task 1

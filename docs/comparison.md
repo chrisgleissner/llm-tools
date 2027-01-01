@@ -3,7 +3,7 @@
 This page compares LLM Bridge with [herdr](https://github.com/herdrdev/herdr),
 [Agent Orchestrator](https://github.com/OrchestratorInc/agent-orchestrator) and
 [OpenIDEA](https://github.com/l0ng-ai/openidea). In short: Bridge is built for long, unattended work that
-moves between providers and must be verified. The others are stronger at running many agents side by side,
+moves between providers and is checked by a verifier or by you. The others are stronger at running many agents side by side,
 and each has a feature Bridge lacks. The source is each project's documentation and code as of 2026-12-31;
 none of them was run. "Not found" means that the review did not find it, not that it cannot exist.
 
@@ -35,5 +35,6 @@ none of them was run. "Not found" means that the review did not find it, not tha
 ## When Bridge fits better
 
 - Work must continue on another subscription, without you, when one reaches its limit.
-- A task counts as done only after a command you chose has passed, with the output kept as evidence.
+- A provider's exit never completes a task. With a verifier (a command you chose) the task is done after it
+  passes or after you approve it, and the output is kept as evidence. Without one, you approve each task.
 - The work runs overnight, with spending limits, and the computer should sleep while it waits.
