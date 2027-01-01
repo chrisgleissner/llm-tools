@@ -15,6 +15,7 @@ import sys
 import termios
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -470,3 +471,17 @@ def test_typed_utf8_reaches_the_form_in_every_locale(environment: dict[str, str]
         os.close(main_fd)
     shown = output.decode("utf-8", "replace").partition("KEYS ")[2].partition(" END")[0]
     assert ast.literal_eval(shown) == [*"caf\u00e9 \u00fc \u4e2d \U0001f600 x", curses.KEY_UP, "q"]
+
+
+@pytest.mark.parametrize(("sent", "keys"), [
+    (b"\xc3\xa9x", ["é", "x"]),
+    (b"\xc3ab", ["?", "a", "b"]),  # a sequence that another key interrupts: that key is read next
+    (b"\xe2\x82xy", ["?", "?", "x", "y"]),  # and the bytes already taken are read again, in order
+])
+def test_no_key_is_lost_after_an_incomplete_utf8_sequence(monkeypatch: pytest.MonkeyPatch, sent: bytes, keys: list[str]) -> None:
+    queue = list(sent)
+    monkeypatch.setattr(bridge_hangup.curses, "ungetch", lambda byte: queue.insert(0, byte))
+    window = SimpleNamespace(getch=lambda: queue.pop(0) if queue else -1)
+    read = [bridge_hangup.read_utf8_key(window) for _ in keys]
+    assert [key if len(key) == 1 and key in "éabxy" else "?" for key in read] == keys
+    assert not queue
