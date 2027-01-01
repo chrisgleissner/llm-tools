@@ -2,7 +2,7 @@
 // Headless browsers report every tab as visible, so a hidden tab is a stub of both `document.hidden` and `document.visibilityState`.
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { mockApp, NOW } from "./mock";
+import { changeWorker, listsShown, mockApp, NOW } from "./mock";
 
 const IN = { auth: "in" } as const;
 type Stubbed = Window & { __notes: string[]; __asked: number; __hidden: boolean };
@@ -27,19 +27,19 @@ async function stub(page: Page, permission: string, hidden = false): Promise<voi
 const notes = (page: Page) => page.evaluate(() => (window as unknown as Stubbed).__notes);
 const hide = (page: Page) => page.evaluate(() => ((window as unknown as Stubbed).__hidden = true, document.dispatchEvent(new Event("visibilitychange"))));
 /** With a fake clock: run until the alerts chunk, loaded 1 s after the shell, is there. */
-async function live(page: Page): Promise<void> {
+async function live(page: Page, shown = listsShown): Promise<void> {
   await expect(page.locator("#conn")).toContainText("Live");
   await page.clock.runFor(2500);
   await expect(page.locator(".notify-offer")).toBeAttached();
+  await shown(page);
 }
 const toMissions = async (page: Page) => {
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Missions", exact: true }).click();
   await expect(page).toHaveURL(/missions$/);
+  // The new page, not the one that is about to go: the clock must not be stepped while neither has its alerts.
+  await expect(page.getByRole("heading", { level: 1, name: "Missions" })).toBeVisible();
 };
-const dropAlpha = (app: Awaited<ReturnType<typeof mockApp>>) => {
-  app.setWorker("alpha", { state: "offline" });
-  app.emitStream({ type: "worker", worker: "alpha", state: "offline" });
-};
+const dropAlpha = (page: Page, app: Awaited<ReturnType<typeof mockApp>>) => changeWorker(page, app, "alpha", { state: "offline" });
 const usageReads = (page: Page) => {
   const seen: string[] = [];
   page.on("request", (r) => void (/\/workers\/[^/]+\/usage/.test(r.url()) && seen.push(r.url())));
@@ -94,7 +94,7 @@ test("a worker that dropped out is announced although the operator changed page 
   const app = await mockApp(page, { ...IN, fakeClock: true });
   await page.goto("/");
   await live(page);
-  dropAlpha(app);
+  await dropAlpha(page, app);
   await page.clock.runFor(60_000);
   await toMissions(page);
   await live(page);
@@ -132,7 +132,7 @@ test("signing out forgets what the previous sign-in saw", async ({ page }) => {
   await live(page);
   await signOut(page);
   await expect(page.locator("body")).toContainText("You signed out");
-  dropAlpha(app); // already offline when the next sign-in opens the console, so not news
+  app.setWorker("alpha", { state: "offline" }); // already offline when the next sign-in opens the console, so not news
   await signIn(page, app);
   await live(page);
   await page.clock.runFor(15 * 60_000);
@@ -144,7 +144,7 @@ test("nothing of one user's session reaches the next one: toasts, alert claims a
   await page.goto("/");
   await live(page);
   await expect(page.locator("#capacity")).toContainText("Claude");
-  dropAlpha(app);
+  await dropAlpha(page, app);
   await page.clock.runFor(7 * 60_000);
   await expect(page.locator("#toasts")).toContainText("Worker alpha has been offline");
   app.setWorker("alpha", { state: "online" });
@@ -159,13 +159,14 @@ test("nothing of one user's session reaches the next one: toasts, alert claims a
     return route.fallback();
   });
   await signIn(page, app);
-  await live(page);
+  // No usage answer yet: the Inbox shows that the lists are there.
+  await live(page, (p) => expect(p.locator("#main")).toContainText("Refactor the parser"));
   await expect(page.locator("#toasts")).not.toContainText("Worker alpha");
   usage();
   await expect(page.locator("#capacity")).toContainText("Claude");
   await page.waitForTimeout(500); // real time: a toast would be there by now
   await expect(page.locator("#toasts")).not.toContainText("capacity again");
-  dropAlpha(app);
+  await dropAlpha(page, app);
   await page.clock.runFor(7 * 60_000);
   await expect(page.locator("#toasts"), "the first user's claim does not silence the second").toContainText("Worker alpha has been offline");
 });
@@ -188,7 +189,7 @@ test("a list read still running at sign-out does not reach the next session", as
   await signOut(page);
   answer();
   await page.waitForTimeout(800); // real time: the answer arrives while signed out
-  dropAlpha(app); // already offline when the next session opens, so not news
+  app.setWorker("alpha", { state: "offline" }); // already offline when the next session opens, so not news
   await signIn(page, app);
   await live(page);
   await page.clock.runFor(15 * 60_000);
@@ -199,7 +200,7 @@ test("an alert toast stays over a change of page until it is dismissed", async (
   const app = await mockApp(page, { ...IN, fakeClock: true });
   await page.goto("/");
   await live(page);
-  dropAlpha(app);
+  await dropAlpha(page, app);
   await page.clock.runFor(7 * 60_000);
   const toast = page.locator("#toasts").getByText("Worker alpha has been offline");
   await expect(toast).toBeVisible();
@@ -223,8 +224,8 @@ test("an outage announced in one tab is not announced again by another that held
   await second.goto("/");
   await live(page);
   await live(second);
-  dropAlpha(a);
-  dropAlpha(b);
+  await dropAlpha(page, a);
+  await dropAlpha(second, b);
   await page.clock.runFor(8 * 60_000);
   await second.clock.runFor(8 * 60_000);
   await expect(page.locator("#toasts")).toContainText("Worker alpha has been offline");
@@ -240,7 +241,7 @@ test("an alert held while the tab was hidden names the time gone by when it is s
   const app = await mockApp(page, { ...IN, fakeClock: true });
   await page.goto("/");
   await live(page);
-  dropAlpha(app);
+  await dropAlpha(page, app);
   await page.clock.runFor(8 * 60_000);
   await page.clock.runFor(60 * 60_000);
   await page.evaluate(() => ((window as unknown as Stubbed).__hidden = false, document.dispatchEvent(new Event("visibilitychange"))));
@@ -252,13 +253,11 @@ test("a worker that reconnects right after a sleep is not announced", async ({ p
   await page.goto("/");
   await live(page);
   const now = await page.evaluate(() => Math.floor(Date.now() / 1000));
-  app.setWorker("alpha", { state: "offline", last_seen: now });
-  app.emitStream({ type: "worker", worker: "alpha", state: "offline" });
+  await changeWorker(page, app, "alpha", { state: "offline", last_seen: now });
   await page.clock.runFor(1000);
   await page.clock.fastForward(8 * 3600_000);
   await page.clock.runFor(10_000);
-  app.setWorker("alpha", { state: "online" });
-  app.emitStream({ type: "worker", worker: "alpha", state: "online" });
+  await changeWorker(page, app, "alpha", { state: "online" });
   await page.clock.runFor(2 * 60_000);
   await expect(page.locator("#toasts")).not.toContainText("offline");
 });
@@ -317,7 +316,7 @@ test("the visible tab shows an alert that a hidden tab without permission saw fi
   await live(page);
   await live(second);
   for (const [p, app] of [[page, a], [second, b]] as const) {
-    dropAlpha(app);
+    await dropAlpha(p, app);
     await p.clock.runFor(6 * 60_000);
   }
   await expect(second.locator("#toasts")).toContainText("Worker alpha has been offline");
@@ -356,7 +355,7 @@ test("on a phone, one change of the page repositions a toast once, however many 
   const app = await mockApp(page, { ...IN, fakeClock: true });
   await page.goto("/");
   await live(page);
-  dropAlpha(app);
+  await dropAlpha(page, app);
   await page.clock.runFor(7 * 60_000);
   await expect(page.locator("#toasts")).toContainText("Worker alpha has been offline");
   for (let i = 0; i < 20; i++) {
