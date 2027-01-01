@@ -29,6 +29,7 @@ export function missionWindow({ list, specs, threshold, stopped, h, reconcile }:
   let flat: Flat<Item>[] = [];
   let painted = "";
   let frame = 0;
+  let drawn = 0;
   /** Measured height (gap included) of each row by its key; a row that was never drawn is estimated from the average of those that were. */
   const heights = new Map<string, number>();
   const keyOf = (e: Flat<Item>): string => (e.kind === "row" ? e.item.key : `~${e.group}`);
@@ -84,7 +85,12 @@ export function missionWindow({ list, specs, threshold, stopped, h, reconcile }:
       run(slice.start, slice.end);
       if (slice.after) out.push(space("after", slice.after));
     }
+    const y = scrollY;
     reconcile(list, out);
+    // WebKit's scroll anchoring follows rows that move during the rebuild and can end at the top of the page. The spacers keep the list's height, so a jump of more than a screen up is not the operator's.
+    // A list that got shorter may move the page on purpose.
+    if (flat.length >= drawn && y - scrollY > innerHeight) scrollTo(0, y);
+    drawn = flat.length;
     // Each row is announced as one of the whole list although most are not in the DOM, and its height is kept by key.
     let changed = false;
     for (const li of list.querySelectorAll<HTMLElement>(".mrow[data-row-key]")) {

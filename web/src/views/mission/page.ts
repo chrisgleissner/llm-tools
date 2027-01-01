@@ -3,7 +3,7 @@
 // the segmented views; the pieces are in header.ts, tasks.ts, evidence.ts, activity.ts, about.ts and session.ts.
 import * as api from "../../api";
 import type { BridgeEvent } from "../../api";
-import { debounce, emptyState, button, h, patch } from "../../dom";
+import { debounce, emptyState, button, h, patch, hc } from "../../dom";
 import { humanizeEvent } from "../../event-humanizer";
 import { hasDigest, listedNeeds, missionState, onStream, refresh, store, subscribe, worker } from "../../store";
 import { announceNextPage, announceStreamEvent, confirmDialog as confirm, reportOutcome, type ToastAction } from "../../ui";
@@ -112,7 +112,7 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
   // ---- layout
   const head = h("div", { class: "mission-head", "data-l0": "mission.header" });
   const tabButtons = new Map<Tab, HTMLButtonElement>();
-  const tasksCount = h("span", { class: "n num" });
+  const tasksCount = hc("span", "n num");
   const tabsEl = h("div", { class: "seg mission-tabs", role: "tablist", "aria-label": "Mission views" });
   for (const [id, label] of Object.entries(TABS) as Array<[Tab, string]>) {
     const b = h(
@@ -156,13 +156,13 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
   // The Session block and the rotation and settings block are built after the first paint (see `mountExtras`): they are not part of what the page shows first.
   let info: SessionInfo | null = null;
   let control: Control | null = null;
-  const aboutBox = h("div", { class: "mission-about" }, about.el);
+  const aboutBox = hc("div", "mission-about", about.el);
   const panel = (id: Tab, el: HTMLElement) => h("div", { class: `mission-panel panel-${id}`, role: "tabpanel", id: `panel-${id}`, "aria-labelledby": `tab-${id}` }, el);
   const tasksWrap = panel("tasks", tasksP.el);
   const activityWrap = panel("activity", activityP.el);
-  const side = h("div", { class: "mission-side" }, tasksWrap, activityWrap);
+  const side = hc("div", "mission-side", tasksWrap, activityWrap);
   const page = h("div", { class: "mission-page", "data-tab": tab }, head, tabsEl, sessionSlot, side, aboutBox);
-  const wrap = h("div", { class: "mission-wrap" }, page);
+  const wrap = hc("div", "mission-wrap", page);
   // The page is shown once what decides the header's height is known: the attention of the mission (carried by the list entry, else read with the status),
   // so a late "Needs approval" does not push the session pane down after the page was on screen. The wait is bounded.
   let revealed = false;
@@ -321,7 +321,7 @@ export function missionPage(root: HTMLElement, workerName: string, missionId: st
             icon: "terminal",
             title: "No session yet",
             text: "The live session appears here once the mission starts. Start it to watch the provider work and to type to it.",
-            action: h("div", { class: "actions" }, button("Start mission", handlers.start, { kind: "primary", reason: blocked() })),
+            action: hc("div", "actions", button("Start mission", handlers.start, { kind: "primary", reason: blocked() })),
           }),
         );
       }

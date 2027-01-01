@@ -9,12 +9,9 @@
   cursor: pointer; text-decoration: none;
 }
 @media (hover: hover) {
-  .btn:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--surface-3); }
-  .btn.ghost:hover:not(:disabled) { background: var(--surface-3); }
+  .btn:hover:not(:disabled):not([aria-disabled="true"]), .btn.ghost:hover:not(:disabled), .menu-item:hover:not(:disabled), .disclosure > summary:hover { background: var(--surface-3); }
   .btn.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
   .btn.danger.solid:hover:not(:disabled) { background: var(--danger-strong); }
-  .menu-item:hover:not(:disabled) { background: var(--surface-3); }
-  .disclosure > summary:hover { background: var(--surface-3); }
 }
 .btn:disabled, .btn[aria-disabled="true"] { color: var(--text-muted); border-color: var(--border); cursor: not-allowed; background: transparent; }
 .btn.icon { padding: 0; inline-size: var(--control-h); }
@@ -50,13 +47,11 @@ input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--
 .hint:empty, .field-error:empty { display: none; }
 .field-error { color: var(--danger); font-size: var(--fs-md); font-weight: 600; margin: 0; }
 .field-error::before { content: "\26A0\FE0E "; }
-.input-row { position: relative; display: flex; }
-.input-row input { padding-inline-end: calc(var(--control-h) + var(--sp-1)); }
-.input-row .reveal { position: absolute; inset-inline-end: 0; inset-block-start: 0; }
 .check { display: flex; align-items: center; gap: var(--sp-3); min-block-size: var(--control-h); cursor: pointer; }
 .check input { inline-size: 22px; block-size: 22px; margin: 0; accent-color: var(--accent); flex: none; }
 .actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin: var(--sp-3) 0; align-items: center; }
 .actions.end { justify-content: flex-end; }
+.input-row { position: relative; display: flex; }
 .form-error { color: var(--danger); margin: var(--sp-2) 0 0; font-weight: 600; }
 .form-error:empty { display: none; }
 .form-error.box, .notice { border: 1px solid; border-inline-start-width: 4px; border-radius: var(--r-1); padding: var(--sp-2) var(--sp-3); }

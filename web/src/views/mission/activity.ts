@@ -1,7 +1,7 @@
 // The Activity panel (spec 8.1): milestones by default, "All activity" adds detail events, plumbing is counted and hidden
 // behind a Show button. Each row has a "Raw" disclosure that shows only the allowlisted event fields.
 import type { BridgeEvent } from "../../api";
-import { button, emptyState, h, keepFocus } from "../../dom";
+import { button, emptyState, h, keepFocus, hc } from "../../dom";
 import { allowedEventData, humanizeEvent } from "../../event-humanizer";
 import { eventClass, type EventClass } from "../../event-class";
 import { fields, more, note, tsEl } from "./kit";
@@ -43,7 +43,7 @@ function plumbingBreakdown(rows: Classed[]): string {
 function rawBlock(event: BridgeEvent, opened: Set<string>): HTMLElement {
   const key = `${event.id}|${event.kind}|${event.created_at}`;
   const entries: Array<[string, unknown]> = [["kind", event.kind], ["event", event.id > 0 ? event.id : null], ["task", event.task_id], ["time", event.created_at], ...Object.entries(allowedEventData(event.data))];
-  const d = h("details", { class: "raw", open: opened.has(key) }, h("summary", {}, "Raw"), fields("raw-fields", entries.filter(([, v]) => v != null).map(([k, v]) => [k, h("code", { class: "long-text" }, String(v))])));
+  const d = h("details", { class: "raw", open: opened.has(key) }, h("summary", {}, "Raw"), fields("raw-fields", entries.filter(([, v]) => v != null).map(([k, v]) => [k, hc("code", "long-text", String(v))])));
   d.addEventListener("toggle", () => (d.open ? opened.add(key) : opened.delete(key)));
   return d;
 }
@@ -53,9 +53,9 @@ function eventRow({ event, cls }: Classed, opened: Set<string>): HTMLElement {
   return h(
     "li",
     { class: `event-row ${cls}`, "data-event-class": cls, "data-event-kind": event.kind },
-    Number.isNaN(ms) ? h("span", { class: "muted" }, "-") : tsEl(ms),
-    h("span", { class: "ev-phrase" }, humanizeEvent(event)),
-    event.task_id != null ? h("span", { class: "task-chip num" }, `Task ${event.task_id}`) : null,
+    Number.isNaN(ms) ? hc("span", "muted", "-") : tsEl(ms),
+    hc("span", "ev-phrase", humanizeEvent(event)),
+    event.task_id != null ? hc("span", "task-chip num", `Task ${event.task_id}`) : null,
     rawBlock(event, opened),
   );
 }
@@ -68,7 +68,7 @@ export function activityPanel(onOlder: () => void): ActivityPanel {
   let plumbingShown = PLUMBING_PAGE;
   const opened = new Set<string>();
 
-  const el = h("div", { class: "activity-panel stack" });
+  const el = hc("div", "activity-panel stack");
 
   function render(): void {
     const classed: Classed[] = [...data.events].reverse().map((event) => ({ event, cls: eventClass(event.kind) }));
@@ -82,7 +82,7 @@ export function activityPanel(onOlder: () => void): ActivityPanel {
         h("button", { type: "button", class: "seg-btn", "aria-pressed": String(view === v), "data-view": v, onclick: () => ((view = v), (shown = PAGE), render()) }, h("span", {}, VIEWS[v])),
       ),
     );
-    const nodes: Node[] = [h("div", { class: "panel-head" }, h("h2", { class: "panel-title" }, "Activity"), seg)];
+    const nodes: Node[] = [hc("div", "panel-head", hc("h2", "panel-title", "Activity"), seg)];
     if (data.error) nodes.push(note("notice", data.error));
     if (!data.loaded && !data.error) nodes.push(note("muted", "Loading activity..."));
     else if (wanted.length === 0)
@@ -91,7 +91,7 @@ export function activityPanel(onOlder: () => void): ActivityPanel {
     const actions: Node[] = [];
     if (wanted.length > shown) actions.push(more(PAGE, wanted.length - shown, () => ((shown += PAGE), render())));
     if (data.more) actions.push(button("Load older events", onOlder, { kind: "small" }));
-    if (actions.length) nodes.push(h("div", { class: "actions" }, ...actions));
+    if (actions.length) nodes.push(hc("div", "actions", ...actions));
     if (plumbing.length) {
       const toggle = button(plumbingOpen ? "Hide" : "Show", () => ((plumbingOpen = !plumbingOpen), render()), { kind: "small", label: `${plumbingOpen ? "Hide" : "Show"} background events` });
       nodes.push(

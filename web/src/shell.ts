@@ -6,7 +6,6 @@ import { capacityChips } from "./capacity";
 import { absTime, h } from "./dom";
 import { icon, type IconName } from "./icons";
 import { menu, type MenuItem } from "./menu";
-import type { PaletteAction } from "./palette";
 import type { DerivedState } from "./state";
 import { attentionCount, attentionGaps, hasStatus, loadStatuses, onDetails } from "./rows";
 import { missionState, store, subscribe } from "./store";
@@ -107,8 +106,8 @@ function faviconHref(dot: boolean): string {
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
-const canNotify = (): boolean => "Notification" in window;
-const notifyState = (): string => (canNotify() ? Notification.permission : "denied");
+/** True while the browser has notifications and the operator has not answered the permission question. */
+const canAsk = (): boolean => window.Notification?.permission === "default";
 const NOTIFY_GAP_MS = 5 * 60_000;
 
 // ---- keyboard map: one table feeds the handlers and the `?` dialog
@@ -233,30 +232,13 @@ async function openPaletteLazy(): Promise<void> {
   document.addEventListener("keydown", grab, true);
   try {
     const { openPalette } = await import("./palette");
-    openPalette({ go: hooks.go, actions: paletteActions }, typed);
+    if (!live) return; // signed out while the chunk loaded
+    const { go, signOut } = hooks;
+    openPalette({ go, signOut, nav: NAV, theme: cycleTheme, density: toggleDensity, help: shortcutDialog, ask: canAsk() ? live.asks : undefined }, typed);
   } finally {
     document.removeEventListener("keydown", grab, true);
     palettePending = false;
   }
-}
-
-function paletteActions(): PaletteAction[] {
-  if (!live) return [];
-  const { hooks } = live;
-  const hint = (path: string): string => `g ${NAV.find((n) => n.path === path)?.key ?? ""}`.trim();
-  const out: PaletteAction[] = NAV.map((n) => ({ title: `Go to ${n.label}`, hint: hint(n.path), run: () => hooks.go(n.path) }));
-  const pause = mainEl()?.querySelector<HTMLElement>('[data-action="pause"]:not(:disabled)');
-  if (pause) out.push({ title: "Pause the open mission", hint: "p", run: () => pause.click() });
-  out.push(
-    { title: "Go to Diagnostics", run: () => hooks.go("/diagnostics") },
-    { title: "Go to Account", run: () => hooks.go("/account") },
-    { title: "Toggle theme", hint: "t", run: () => void cycleTheme() },
-    { title: "Toggle density", run: () => void toggleDensity() },
-    { title: "Keyboard shortcuts", hint: "?", run: shortcutDialog },
-  );
-  if (canNotify() && notifyState() === "default") out.push({ title: "Turn on browser notifications", run: live.asks });
-  out.push({ title: "Sign out", run: hooks.signOut });
-  return out;
 }
 
 /** While a text field has focus `body[data-typing]` is set, so a phone's bottom bar gives its height to the half of the screen the keyboard leaves. */
@@ -326,14 +308,12 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
 
   // user menu
   const name = hooks.me()?.username ?? "admin";
-  const themeLabel = () => `Theme: ${savedTheme()}`;
-  const densityLabel = () => `Density: ${savedDensity()}`;
   const items: MenuItem[] = [
     { label: "Account", icon: "account", id: "menu-account", onSelect: () => hooks.go("/account") },
     { label: "Diagnostics", icon: "diagnostics", id: "menu-diagnostics", onSelect: () => hooks.go("/diagnostics") },
-    { get label() { return themeLabel(); }, icon: "sun", id: "menu-theme", onSelect: () => void cycleTheme() },
-    { get label() { return densityLabel(); }, icon: "overview", id: "menu-density", onSelect: () => void toggleDensity() },
-    ...(canNotify() && notifyState() === "default" ? [{ label: "Turn on browser notifications", icon: "alert" as const, id: "menu-notifications", onSelect: () => void askNotify() }] : []),
+    { get label() { return `Theme: ${savedTheme()}`; }, icon: "sun", id: "menu-theme", onSelect: () => void cycleTheme() },
+    { get label() { return `Density: ${savedDensity()}`; }, icon: "overview", id: "menu-density", onSelect: () => void toggleDensity() },
+    ...(canAsk() ? [{ label: "Turn on browser notifications", icon: "alert" as const, id: "menu-notifications", onSelect: () => void askNotify() }] : []),
     { label: "Keyboard shortcuts", icon: "keyboard", id: "menu-shortcuts", onSelect: shortcutDialog },
     { label: "Sign out", icon: "logout", id: "logout", danger: true, onSelect: hooks.signOut },
   ];
@@ -416,7 +396,6 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
 
   // browser notification opt-in (a button the operator presses; never on load)
   async function askNotify(): Promise<void> {
-    if (!canNotify() || notifyState() !== "default") return;
     try {
       await Notification.requestPermission();
     } catch {
@@ -460,8 +439,8 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
     const keys = new Set(list.map((n) => n.key));
     // The offer follows the first needs-you item that arrives while the console is open; the user menu always has the same choice.
     if (seen && [...keys].some((k) => !seen?.has(k)) && count > 0 && getStored("bridge-notify-dismissed") !== "1") offered = true;
-    offer.hidden = !(offered && canNotify() && notifyState() === "default" && getStored("bridge-notify-dismissed") !== "1");
-    if (seen && notifyState() === "granted" && document.hidden) {
+    offer.hidden = !(offered && canAsk() && getStored("bridge-notify-dismissed") !== "1");
+    if (seen && window.Notification?.permission === "granted" && document.hidden) {
       for (const n of list) {
         if (seen.has(n.key) || Date.now() - (notified.get(n.key) ?? 0) < NOTIFY_GAP_MS) continue;
         notified.set(n.key, Date.now());

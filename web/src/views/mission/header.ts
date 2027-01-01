@@ -2,7 +2,7 @@
 // always one tap away), the one-line answer and a meta line. Everything needed in the current state is level 0 here; the
 // overflow menu holds only level-1 actions.
 import type { NeedsYou, WorkerInfo } from "../../api";
-import { absTime, button, h, relFromMs, statePill } from "../../dom";
+import { absTime, button, h, relFromMs, statePill, hc } from "../../dom";
 import type { IconName } from "../../icons";
 import { copy, crumbs, finished, gate, known, record, since, tsEl } from "./kit";
 import { menu, type MenuItem } from "../../menu";
@@ -175,10 +175,10 @@ export function buildHeader(m: HeaderModel, hd: HeaderHandlers): Node[] {
   const updated = m.updatedAt ? Date.parse(m.updatedAt) : NaN;
   const offline = m.state.id === "offline";
   const parts = [
-    pm && h("span", { class: "nowrap" }, pm),
+    pm && hc("span", "nowrap", pm),
     h("a", { href: "/workers", class: "nowrap" }, m.workerName),
-    m.folder && h("span", { class: "long-text" }, m.folder.split("/").filter(Boolean).at(-1) ?? m.folder),
-    !Number.isNaN(updated) && h("span", { class: "nowrap" }, "updated ", tsEl(updated)),
+    m.folder && hc("span", "long-text", m.folder.split("/").filter(Boolean).at(-1) ?? m.folder),
+    !Number.isNaN(updated) && hc("span", "nowrap", "updated ", tsEl(updated)),
   ].filter(Boolean) as HTMLElement[];
   return [
     crumbs(true),
@@ -189,11 +189,11 @@ export function buildHeader(m: HeaderModel, hd: HeaderHandlers): Node[] {
         "div",
         { class: "head-id" },
         h("h1", { class: "clamp-2", title: m.name }, m.name),
-        h("div", { class: "head-state" }, statePill(m.state, { live: true }), detail ? h("span", { class: "pill-meta" }, detail) : null),
+        hc("div", "head-state", statePill(m.state, { live: true }), detail ? hc("span", "pill-meta", detail) : null),
       ),
       h("div", { class: "head-actions", role: "group", "aria-label": "Mission actions" }, ...headerActions(m, hd), menu({ label: "More mission actions", kind: "ghost" }, menuItems(m, hd))),
     ),
     h("p", { class: "mission-answer small", title: `${what} ${needMe} ${next}` }, h("span", { "data-q": "what" }, what), " ", h("span", { "data-q": "need-me" }, needMe), " ", h(offline ? "a" : "span", { "data-q": "next", href: offline ? "/workers" : null }, next)),
-    h("p", { class: "head-meta muted small" }, ...parts.flatMap((n, i) => (i ? [h("span", { class: "sep", "aria-hidden": "true" }, "·"), n] : [n]))),
+    hc("p", "head-meta muted small", ...parts.flatMap((n, i) => (i ? [h("span", { class: "sep", "aria-hidden": "true" }, "·"), n] : [n]))),
   ];
 }
