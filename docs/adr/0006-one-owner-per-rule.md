@@ -4,7 +4,7 @@ Date: 2026-12-31
 
 Topic: Architecture
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -19,6 +19,8 @@ Bridge was built on top of `ralph-robin`, `llm-scheduler` and `llm-usage`. The c
 
 Bridge calls these modules. The coordinator, the worker service and the web console transport and show results. They contain no second copy of a rule.
 
+A module may read the database with its own query, for example to show a list. The owner of a rule is the only one that changes the state the rule governs.
+
 ## Consequences
 
 - A change of a rule is made in one Python module and applies to the CLI, the console, the worker and the web console.
@@ -26,7 +28,7 @@ Bridge calls these modules. The coordinator, the worker service and the web cons
 
 Not met yet:
 
-- Many Bridge modules read the database with their own SQL. Only transitions have one owner, not queries.
+- None found.
 
 ## How it is checked
 

@@ -4,7 +4,7 @@ Date: 2026-12-31
 
 Topic: Direction
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -36,9 +36,9 @@ A limit is changed by a decision of the maintainer, not to make a change pass.
 
 Not met yet:
 
-- Web limits were raised after code had exceeded them: the addendum to D48 raised the route JavaScript cap from 94000 to 99000 bytes because `main` was already over it. On 2027-01-01 the maintainer approved a raise from 114900 to 123200 bytes, and from 47000 to 49700 compressed, for the diagnostics view, the alerts and the command palette (D58).
-- "Easy to use" has no limit beyond accessibility and page load. The README says a first mission takes about a minute; no test measures that.
-- The console input latency target of 250 ms is not a gate. The CI limit is 750 ms.
+- Web limits were raised after code had exceeded them: the addendum to D48 raised the route JavaScript cap from 94000 to 99000 bytes because `main` was already over it. On 2027-01-01 the maintainer approved a raise from 114900 to 123200 bytes, and from 47000 to 49700 compressed, for the diagnostics view, the alerts and the command palette, and then to 132200 and 52800 bytes for the sign-in pages (D58).
+- "Easy to use" has no limit beyond accessibility and page load.
+- The console input latency target of 250 ms is not a gate. The CI limit is 750 ms. ([#149](https://github.com/chrisgleissner/llm-tools/issues/149))
 
 ## How it is checked
 

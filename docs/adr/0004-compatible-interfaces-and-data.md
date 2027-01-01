@@ -4,7 +4,7 @@ Date: 2026-12-31
 
 Topic: Direction
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -25,7 +25,7 @@ Scripts read the JSON output, workers and coordinators of different releases tal
 
 Not met yet:
 
-- No stored baseline protects the `llm-bridge` command names, options and JSON fields against removal. The parity table test fails on a removal until the table is edited too.
+- No stored baseline protects the fields of the `llm-bridge` JSON output against removal. Command names and options are in the baseline of 0018. ([#145](https://github.com/chrisgleissner/llm-tools/issues/145))
 - The protocol error code `too-many-missions` was removed without a new version (D56), before the first release that contains the coordinator.
 
 ## How it is checked

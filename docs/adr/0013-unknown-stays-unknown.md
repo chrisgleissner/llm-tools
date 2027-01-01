@@ -4,7 +4,7 @@ Date: 2026-12-31
 
 Topic: Safety
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -25,7 +25,7 @@ The operator plans paid work with these figures. Provider CLIs change their outp
 
 Not met yet:
 
-- When the Copilot plan is unknown, the billing fallback assumes the Pro allowance of 300 requests and shows the resulting percentage with the source `github billing`. The output does not say that the allowance was assumed (`_copilot_monthly_allowance_for_plan` in `llm_tools/common.py`).
+- When the Copilot plan is unknown, the billing fallback assumes the Pro allowance of 300 requests and shows the resulting percentage with the source `github billing`. The output does not say that the allowance was assumed (`_copilot_monthly_allowance_for_plan` in `llm_tools/common.py`). ([#141](https://github.com/chrisgleissner/llm-tools/issues/141))
 
 ## How it is checked
 

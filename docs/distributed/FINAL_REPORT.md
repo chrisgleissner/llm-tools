@@ -209,8 +209,9 @@ Details and methods are in `benchmarks.md`; every figure there names its platfor
 
 ## 8. Known limitations
 
-- There is one administrator and no multi-user authorization. An API token has
-  full administrator power.
+- There is one administrator and no multi-user authorization. API tokens
+  carry scopes. The `admin` scope allows every scoped operation, but no API
+  token can create or revoke tokens or workers or change the password.
 - Docker's port forwarding can make all clients appear to come from one
   address, so they share the per-address rate limits and the connection cap.
 - If the coordinator's names change after `init` and the new names are outside

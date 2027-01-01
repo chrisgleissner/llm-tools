@@ -24,7 +24,7 @@ The maintainer gave this instruction on 2026-12-31. The Decision section repeats
 
 Not met yet:
 
-- Nothing in the repository blocks a merge without a review. The pull request template asks for the verdict.
+- Nothing in the repository blocks a merge without a review. The pull request template asks for the verdict. ([#151](https://github.com/chrisgleissner/llm-tools/issues/151))
 - Earlier threshold increases, such as the addendum to D48, were made without this rule.
 
 ## How it is checked
