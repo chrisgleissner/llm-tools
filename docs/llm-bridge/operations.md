@@ -1232,7 +1232,10 @@ failed or paused, or the mission has no tasks) records one
   all completed completes, and a mission whose tasks are all cancelled stops.
 
 While a provider's capacity cannot be determined (not signed in, no usage data),
-the task stays READY and no operation is open.
+the task stays READY and no operation is open. One case does not wait: when you start
+a mission and the first provider is installed and signed in, but its usage cannot be
+read, it starts at once. The event `claude starts now, its usage is unknown` records
+that. Later launches of the same run wait as follows.
 
 - `status` shows `Waiting for capacity data · claude has no usage data, launches
   anyway in 14m (at 19:50)`.
@@ -2098,7 +2101,7 @@ Every error ends with a `see:` address that points at its entry in
 | `INTERRUPTED` on the home screen, picker or `missions` | The mission's controller stopped (crash, kill or reboot). | `llm-bridge events --limit 20`, then `llm-bridge start --mission ID` (uses paid capacity). |
 | `could not start: REASON` after `start` | The controller failed before it was ready. | Fix the reason, or change the rotation with `llm-bridge rotation --mission ID --set LIST`. |
 | `Waiting for capacity` | Every rotation entry is out of capacity. | Wait for the reset shown, change providers with `rotation --set`, or see [Suspend until credits recover](#suspend-until-credits-recover). |
-| `Waiting for capacity data` | A provider has no usage data (not signed in). | Sign in, or wait: Bridge launches anyway after the deadline (default 900 s). |
+| `Waiting for capacity data` | A provider is not signed in, or has no usage data at a later launch. | Sign in, or wait: Bridge launches anyway after the deadline (default 900 s). |
 | `waiting for you` / `Needs you` | A task awaits review, or every unfinished task is blocked, failed or paused. | Run the command `status` names (`task approve`, `task retry`, `task resume`). |
 | Task in `REVIEW` and nothing else starts (native mission) | The review hold. | Approve, reject or `/continue`; see [Native missions hold for review](#native-missions-hold-for-review). |
 | `copilot is disabled by [usage].providers` | The rotation names a provider not enabled in config. | Add it to `[usage].providers` or set `LLM_USAGE_PROVIDERS`. |

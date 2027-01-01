@@ -719,7 +719,7 @@ def _h_provider_retry_wait(ctx: _EventContext) -> str:
 @_humanizer(EventKind.PROVIDER_USAGE_UNKNOWN)
 def _h_provider_usage_unknown(ctx: _EventContext) -> str:
     station = _text(ctx.data.get("route") or ctx.data.get("provider") or "Provider", 40)
-    return f"{station} starts although its usage is unknown"
+    return f"{station} starts now, its usage is unknown (it could not be read)"
 
 
 @_humanizer(EventKind.PROVIDER_USAGE_LIMIT)

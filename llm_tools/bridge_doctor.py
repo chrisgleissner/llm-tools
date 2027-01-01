@@ -43,7 +43,7 @@ def _codex_login(env: Mapping[str, str]) -> tuple[bool | None, str]:
 
 
 def _claude_login(env: Mapping[str, str]) -> tuple[bool | None, str]:
-    if str(env.get("CLAUDE_CODE_OAUTH_TOKEN") or "").strip():
+    if any(str(env.get(key) or "").strip() for key in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")):
         return True, ""
     data = _read_json(_home(env) / ".claude" / ".credentials.json")
     oauth = data.get("claudeAiOauth") if isinstance(data, dict) else None

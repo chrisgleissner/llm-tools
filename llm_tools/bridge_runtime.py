@@ -139,6 +139,14 @@ def _format_checkpoint(checkpoint: dict[str, Any]) -> str:
 CLI_VERSION_TTL_SECONDS = 3600.0
 
 
+# Decision reasons that say only that the usage could not be read. Every other reason is a fact
+# about the provider (not signed in, not installed, a recorded block), so it is not in this list.
+UNKNOWN_USAGE_REASONS = frozenset({
+    "unavailable", "inconclusive-usage", "stale-usage", "no-local-data", "no local data", "unknown", "refresh-pending",
+    "reader-error", "capture-error", "format-changed", "timeout", "network-error", "quota-error",
+})
+
+
 class BridgeMissionHooks:
     """Translate durable Bridge task boundaries into the existing Ralph loop."""
 
@@ -174,6 +182,8 @@ class BridgeMissionHooks:
         self._codex_observe_schedule: dict[str, tuple[int, float]] = {}  # operation -> (backoff step or -1 once found, next look)
         # The (providers, routes) pair the running Ralph loop currently uses.
         self.applied_rotation: tuple[str, str] | None = None
+        # Set by a controller, which only an operator command starts: the first launch does not wait for usage data.
+        self.operator_start = False
         self._waiting_message = ""
         self._hold_message = ""
         self._hold_message_tried = 0.0
@@ -249,6 +259,7 @@ class BridgeMissionHooks:
         return (str(config.get("providers", "")), str(config.get("routes", "")), ready)
 
     def on_wait(self, selection: dict[str, Any], target_epoch: int | None) -> None:
+        self.operator_start = False  # a launch after a wait is an unattended one
         self._wait_baseline = self._wait_signature()
         projection = self._selection_projection(selection)
         data = {
@@ -620,6 +631,9 @@ class BridgeMissionHooks:
             return True  # usable, no decision recorded, or a known wait that Ralph's selection already handles
         if getattr(scheduler_config, "suspend_until_ready", False):
             return True  # the scheduler launches optimistically at once in suspend mode
+        if self.operator_start and self._starts_with_unknown_usage(decision, scheduler_config):
+            scheduler_config.unavailable_wait_done = True
+            return True
         max_wait = int(scheduler_config.max_unavailable_wait)
         deadline = common.now_epoch() + max_wait if max_wait > 0 else None
         poll = max(1, int(scheduler_config.poll_interval))
@@ -642,6 +656,27 @@ class BridgeMissionHooks:
             return True
         finally:
             self._wait_baseline = None  # the wait is over; the scheduler's waits must not compare against it
+
+    def _starts_with_unknown_usage(self, decision: dict[str, Any], scheduler_config: Any) -> bool:
+        """Whether the operator's start launches this provider although its usage cannot be read; records it when so.
+
+        The operator is there and asked for the run, so an installed and signed-in provider starts at
+        once. A later launch of the same controller waits for the data as before.
+        """
+        from . import bridge_doctor
+
+        reason = str(decision.get("reason") or "")
+        if reason not in UNKNOWN_USAGE_REASONS:
+            return False
+        provider = str(scheduler_config.provider)
+        if not getattr(scheduler_config, "command_template", ""):  # a template launches its own command
+            check = bridge_doctor.provider_check(provider)
+            if not check["installed"] or check["logged_in"] is False:
+                return False
+        self.store.record_runtime_event(self.mission_id, "provider-usage-unknown", {
+            "provider": provider, "route": str(getattr(scheduler_config, "route_id", "") or ""), "reason": reason,
+        })
+        return True
 
     def before_launch(self, context: dict[str, Any], selection: dict[str, Any], scheduler_config: Any, iteration: int) -> bool:
         mission = self.store.get_mission(self.mission_id)
@@ -671,6 +706,7 @@ class BridgeMissionHooks:
             if self.store.get_mission(self.mission_id)["status"] != "RUNNING" or task_state in {"PAUSED", "CANCELLED"}:
                 return False
             raise
+        self.operator_start = False
         pane_id = ""
         if self.handle is not None and self.native_tui:
             scheduler_config.exec_mode = "tmux"
@@ -2650,6 +2686,7 @@ def _own_mission(mission_id: str, notifiers: list[Notifier], *, headless: bool, 
             hooks = BridgeMissionHooks(mission_id, handle=handle, headless=headless, native_tui=native_tui, max_provider_failures=handoff_budget, controller_logs=runtime / "controller.log")
             hooks.bind(store)
             hooks.applied_rotation = (providers, routes)
+            hooks.operator_start = True
             refresh_worker = CapacityRefreshWorker(
                 mission_id,
                 store_path(),

@@ -38,7 +38,7 @@ provider-selection	Selected
 provider-spend	Spend
 provider-switched	Switched provider ? → ?
 provider-usage-limit	Provider usage limit reached, reset time unknown
-provider-usage-unknown	Provider starts although its usage is unknown
+provider-usage-unknown	Provider starts now, its usage is unknown (it could not be read)
 provider-wait	Waiting for capacity
 push-failed	Push failed · mission held
 repository-checkpoint	Repository checkpoint saved
