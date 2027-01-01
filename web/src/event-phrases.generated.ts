@@ -44,6 +44,8 @@ review-hold	Holding the next task for your review
 rotation-applied	Rotation applied: default
 rotation-changed	Rotation changed to default
 rotation-rejected	Rotation change rejected
+setup-failed	Worktree setup failed
+setup-finished	Worktree setup finished
 spend-baseline	Spend baseline recorded
 station-handoff	Switched provider ? → ?
 station-observation	Provider screen observed

@@ -846,7 +846,8 @@ def _h_setup_finished(ctx: _EventContext) -> str:
 
 @_humanizer(EventKind.SETUP_FAILED)
 def _h_setup_failed(ctx: _EventContext) -> str:
-    return f"Worktree setup failed · {_text(ctx.data.get('outcome'), 100)}"
+    outcome = ctx.data.get("outcome")
+    return "Worktree setup failed" + (f" · {_text(outcome, 100)}" if _known(outcome) else "")
 
 
 def _humanize_event(event: dict[str, object], numbers: dict[str, str] | None = None) -> tuple[str, bool]:
