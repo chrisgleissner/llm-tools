@@ -76,8 +76,7 @@ test("WUX-027: Account says when the session ends once, and the cards do not str
   expect(session.height, "the session card is as tall as its content, not stretched").toBeLessThan(400);
 });
 
-test("WUX-033: in forced-colors mode the current navigation item has a border and status pills have an outline", async ({ page, browserName }) => {
-  test.skip(browserName === "webkit", "Playwright's WebKit cannot emulate forced-colors");
+test("WUX-033: in forced-colors mode the current navigation item has a border and status pills have an outline", async ({ page }) => {
   await page.emulateMedia({ forcedColors: "active" });
   await mockApp(page, IN);
   await page.goto("/workers");

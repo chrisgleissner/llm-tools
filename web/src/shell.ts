@@ -8,7 +8,7 @@ import { icon, type IconName } from "./icons";
 import { menu, type MenuItem } from "./menu";
 import { attentionCount, attentionGaps, hasStatus, loadStatuses, missionHref, onDetails } from "./rows";
 import { missionState, store, subscribe } from "./store";
-import { openPanel, say } from "./ui";
+import { announce, openPanel, say } from "./ui";
 
 export interface NavItem {
   path: string;
@@ -118,6 +118,9 @@ interface Binding {
 let navigate: (path: string) => void = () => {};
 let alerts: typeof import("./alerts") | null = null;
 let live: { hooks: ShellHooks; asks: () => void } | null = null;
+// The "needs you" entries already seen, and a count of sign-ins: both outlive the page view, and a sign-out (which empties the store) starts them again.
+let seen: Set<string> | null = null;
+let signIn = 0;
 
 const mainEl = (): HTMLElement | null => document.getElementById("main");
 const rowSelector = '[data-kb-row], [data-l0$="-row"], [data-entity]';
@@ -294,6 +297,10 @@ const CONN_LABEL: Record<Shown, string> = { connecting: "Connecting", live: "Liv
 export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispose: () => void } {
   const active = (p: string) => (p === "/" ? path === "/" : path === p || path.startsWith(p + "/"));
   const caps = capacityChips();
+  if (!store.loaded) {
+    seen = null;
+    signIn += 1;
+  }
 
   // user menu
   const name = hooks.me()?.username ?? "admin";
@@ -384,9 +391,9 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   };
 
   // browser notification opt-in (a button the operator presses; never on load)
-  // The alerts chunk is loaded by the time this is pressed, so the permission prompt still opens within the click.
+  // A loaded chunk resolves at once, so the permission prompt still opens within the click. A chunk that was not loaded is asked for here.
   function askNotify(): void {
-    void alerts?.askNotify();
+    void import("./alerts").then((m) => m.askNotify(), () => announce("Notifications did not load. Reload the page."));
   }
   // Filled by the alerts chunk: the offer is only shown for an item that arrives later.
   const offer = h("section", { hidden: true });
@@ -396,7 +403,6 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   const titleEl = document.querySelector("title");
   const prefix = /^\(\d+\) /;
   let count = 0;
-  let seen: Set<string> | null = null;
   const syncTitle = (): void => {
     const base = document.title.replace(prefix, "");
     const want = count > 0 ? `(${count}) ${base}` : base;
@@ -458,7 +464,7 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
     alerts = m;
     m.fillOffer(offer);
     paintAttention();
-    if (!shellDisposed) stopAlerts = m.mountAlerts(hooks.go);
+    if (!shellDisposed) stopAlerts = m.mountAlerts(hooks.go, signIn);
   }).catch(() => {}), 1000);
 
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);

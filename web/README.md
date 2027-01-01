@@ -45,6 +45,11 @@ for capacity is ready again). The offline time defaults to 5 minutes. Change it 
 choice (1, 5, 15, 30 or 60 minutes) is kept in this browser (`localStorage` key `bridge-notify-offline-min`). A worker that is already offline when
 the console opens is not announced. The webhook is a separate item (SEC2-014).
 
+A hidden tab sends no usage reads unless browser notifications are on. With them on, it reads usage every 5 minutes and once a few seconds after
+a known reset time, so a lifted rate limit is notified while the tab is hidden; the browser may delay timers in a hidden tab. After an alert for a
+worker or provider, no tab of this browser repeats it for 30 minutes. A hidden tab without permission leaves the alert to a visible tab and shows
+it when it becomes visible. Alerts already seen are remembered across pages and forgotten at sign-out.
+
 A browser that lacks WebSocket, fetch, the dialog element, or ResizeObserver gets a plain "This browser is not supported" page
 that says what is missing.
 

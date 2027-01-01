@@ -9,6 +9,9 @@ import { h, hc } from "./dom";
 export const OFFLINE_MINUTES_CHOICES = [1, 5, 15, 30, 60];
 const OFFLINE_KEY = "bridge-notify-offline-min";
 const NOTIFY_GAP_MS = 5 * 60_000;
+/** How often a hidden tab that may notify reads usage, and how long after a known reset time it reads once more. */
+const HIDDEN_READ_MS = 5 * 60_000;
+const AFTER_RESET_MS = 5_000;
 
 /** How long a worker may be offline before the console says so: a per-viewer setting kept like the theme, 5 minutes by default. */
 export function offlineAlertMinutes(): number {
@@ -81,10 +84,11 @@ export function claim(key: string, now = Date.now()): boolean {
 }
 
 const notified = new Map<string, number>();
+const granted = (): boolean => "Notification" in window && Notification.permission === "granted";
 
 /** A browser notification for `key` while the tab is hidden and permission is granted, at most one per key in 5 minutes. The shell's "needs you" uses it too. */
 function notify(key: string, text: string, path: string, go: (path: string) => void): void {
-  if (!("Notification" in window) || Notification.permission !== "granted" || !document.hidden || Date.now() - (notified.get(key) ?? 0) < NOTIFY_GAP_MS) return;
+  if (!granted() || !document.hidden || Date.now() - (notified.get(key) ?? 0) < NOTIFY_GAP_MS) return;
   notified.set(key, Date.now());
   try {
     const note = new Notification(text, { tag: key });
@@ -144,13 +148,34 @@ export function attention(list: Array<[string, string, string]>, seen: Set<strin
   }
 }
 
-export function mountAlerts(go: (path: string) => void): () => void {
-  const alerted = new Set<string>();
-  let baselined = false;
+// What has been seen and announced belongs to the sign-in, not to the page: every navigation mounts the alerts again, so this state is kept here.
+const alerted = new Set<string>();
+// Whether each worker's providers were waiting at the last read. A read from another worker (the chips read the first online one) is not a change of the first.
+const waiting = new Map<string, boolean>();
+// Alerts that this tab could not deliver (hidden, no permission). It shows them when it is visible again, unless another tab has by then.
+const held = new Map<string, [string, string, string]>();
+let baselined = false;
+let session = -1;
+
+/** `signIn` changes after a sign-out, which forgets what the previous sign-in saw. */
+export function mountAlerts(go: (path: string) => void, signIn = 0): () => void {
+  if (signIn !== session) {
+    session = signIn;
+    alerted.clear();
+    waiting.clear();
+    held.clear();
+    baselined = false;
+  }
   const notice = (key: string, text: string, label: string, path: string): void => {
+    // A tab that cannot reach the operator does not claim: the claim would silence a visible tab.
+    if (document.hidden && !granted()) return void held.set(key, [text, label, path]);
+    held.delete(key);
     if (!claim(key)) return;
     announce(text, "info", "", { action: { label, run: () => go(path) } });
     notify(key, text, path, go);
+  };
+  const shown = (): void => {
+    if (!document.hidden) for (const [key, args] of held) notice(key, ...args);
   };
   const check = (): void => {
     if (!store.loaded || store.conn !== "live") return;
@@ -161,24 +186,43 @@ export function mountAlerts(go: (path: string) => void): () => void {
       return;
     }
     // A worker that came back, or was removed, may be announced again the next time it stays offline.
-    for (const n of [...alerted]) if (!store.workers.some((w) => w.name === n && w.state === "offline")) alerted.delete(n);
+    for (const n of [...alerted])
+      if (!store.workers.some((w) => w.name === n && w.state === "offline")) {
+        alerted.delete(n);
+        held.delete(`worker/${n}`);
+      }
     for (const { worker: w, minutes } of offlineLongerThan(store.workers, offlineAlertMinutes())) {
       if (alerted.has(w.name)) continue;
       alerted.add(w.name);
       notice(`worker/${w.name}`, `Worker ${w.name} has been offline for ${minutes} min.`, "Open workers", "/workers");
     }
   };
-  // The previous state is kept per worker and provider: a read from another worker (the chips read the first online one) is not a change of the first.
-  const waiting = new Map<string, boolean>();
+  // The capacity chips do not read while the tab is hidden. With notifications on, this reads slowly instead, and once just after the next known reset; without them a hidden tab stays silent.
+  let resetTimer = 0;
+  const read = (): void => {
+    const worker = store.workers.find((w) => w.state === "online")?.name;
+    if (document.hidden && granted() && store.conn === "live" && worker) void api.usageSnapshot(worker).catch(() => {});
+  };
   const unUsage = api.onUsageSnapshot((snapshot, target) => {
-    for (const p of liftedLimits(waiting, snapshot.providers ?? [], target)) notice(`limit/${p}`, `${p.charAt(0).toUpperCase()}${p.slice(1)} has capacity again. The rate limit has lifted.`, "Open usage", "/usage");
+    const providers = snapshot.providers ?? [];
+    for (const p of providers) if (p.ready === false) held.delete(`limit/${p.provider}`);
+    for (const p of liftedLimits(waiting, providers, target)) notice(`limit/${p}`, `${p.charAt(0).toUpperCase()}${p.slice(1)} has capacity again. The rate limit has lifted.`, "Open usage", "/usage");
+    const resets = providers.flatMap((p) => (p.ready === false ? p.scopes.map((x) => (x.reset_epoch ?? 0) * 1000 - Date.now()) : [])).filter((ms) => ms > 0);
+    clearTimeout(resetTimer);
+    if (resets.length > 0) resetTimer = setTimeout(read, Math.min(...resets, 86_400_000) + AFTER_RESET_MS);
   });
   const unStore = subscribe(check);
   const timer = setInterval(check, 30_000);
+  const slow = setInterval(read, HIDDEN_READ_MS);
+  document.addEventListener("visibilitychange", shown);
   check();
+  shown();
   return () => {
     unUsage();
     unStore();
     clearInterval(timer);
+    clearInterval(slow);
+    clearTimeout(resetTimer);
+    document.removeEventListener("visibilitychange", shown);
   };
 }
