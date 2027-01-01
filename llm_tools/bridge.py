@@ -1045,7 +1045,7 @@ def dispatch_console_command(mission_id: str, command_line: str) -> str | Termin
                 return topic_text(" ".join(words[1:]))
             return topic_text("console")
 
-        if command in {"wait", "mcp", "skill"} and "--help" not in words and "-h" not in words:
+        if command in {"wait", "mcp", "skill", "group"} and "--help" not in words and "-h" not in words:
             return f"error: {command} does not run in the console; run llm-bridge {command} in a shell"
         if command == "missions" and len(words) == 1:
             return TerminalAction(mission_id, None, "pick")

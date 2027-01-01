@@ -222,7 +222,10 @@ def format_status(value: dict[str, Any]) -> str:
                f"{status:<9}  {fmt._clip(member['provider'] or '-', 8):<6}  {_detail(member, group['at_once'])}")
         lines.append(row.rstrip())
         if member["needs_you"]:
-            lines.append(_wrap("needs you: " + fmt.printable(member["needs_you"]), "     "))
+            message = fmt.printable(member["needs_you"])
+            if len(message) > 120:  # a hold names a command and a log path; the mission's own status has them in full
+                message = f"{fmt._clip(message, 80)} · details: llm-bridge status --mission {fmt.short_id(member['mission'])}"
+            lines.append(_wrap("needs you: " + message, "     "))
         if member["pull_request"]:
             lines.append(f"     {member['pull_request']}")
     lines += _next_lines(value)
@@ -476,7 +479,7 @@ def format_results(action: str, group_id: str, results: list[dict[str, Any]]) ->
     if action == "start":
         lines.append(f"Next  llm-bridge group status {short}")
     elif action == "delete" and failed:
-        lines.append(f"Next  merge or discard the work named above, then: llm-bridge group delete {short}")
+        lines.append(f"Next  after what is named above is done: llm-bridge group delete {short}")
     elif failed:
         lines.append(f"Next  llm-bridge group {action} {short}")
     return "\n".join(lines)

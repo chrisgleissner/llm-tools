@@ -2744,7 +2744,7 @@ def test_before_launch_treats_concurrent_mission_stop_as_rejected_launch(tmp_pat
     hook.bind(store)
     original_begin = store.begin_operation
 
-    def stop_then_begin(task_id, *, iteration, station):
+    def stop_then_begin(task_id, *, iteration, station, **holders):
         store.set_mission_status(mission["id"], "STOPPING")
         return original_begin(task_id, iteration=iteration, station=station)
 
