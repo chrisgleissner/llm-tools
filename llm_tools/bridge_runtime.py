@@ -43,7 +43,7 @@ from .bridge_limit_watch import LimitHooks, LimitWatch
 from .bridge_refresh import CapacityRefreshWorker, ProgressCounter
 from .bridge_progress import repository_checkpoint
 from .bridge_review import recorded_change
-from .bridge_shared_capacity import CapacityHooks
+from .bridge_shared_capacity import CapacityHooks, failure_limits
 from .bridge_sessions import (
     NativeSessionIdentity,
     boot_id,
@@ -1511,6 +1511,7 @@ def _run_bounded_verifier(
     stop_check_seconds: float = VERIFIER_STOP_CHECK_SECONDS,
     on_tick: Callable[[], None] | None = None,
     kill: Callable[[subprocess.Popen[bytes]], None] | None = None,
+    pass_fds: tuple[int, ...] = (),
 ) -> dict[str, Any]:
     """Drain verifier output to a capped private log without unbounded RAM/disk.
 
@@ -1526,7 +1527,7 @@ def _run_bounded_verifier(
     log_limit = 10 * 1024 * 1024
     result_limit = 1024 * 1024
     started = time.monotonic()
-    proc = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, env=scrubbed_environment(os.environ, None))
+    proc = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, env=scrubbed_environment(os.environ, None), pass_fds=pass_fds)
     assert proc.stdout is not None
     digest = hashlib.sha256()
     captured = bytearray()
@@ -2576,10 +2577,11 @@ def _own_mission(mission_id: str, notifiers: list[Notifier], *, headless: bool, 
         refresh_worker: CapacityRefreshWorker | None = None
         try:
             configured_routes = routes.split(",") if routes else providers.split(",")
-            handoff_budget = max(2, len([item for item in configured_routes if item.strip()]) * 2)
+            handoff_budget, hard_fail_limit = failure_limits(store, mission_id, len([item for item in configured_routes if item.strip()]))
             hooks = BridgeMissionHooks(mission_id, handle=handle, headless=headless, native_tui=native_tui, max_provider_failures=handoff_budget, controller_logs=runtime / "controller.log")
             hooks.bind(store)
             hooks.applied_rotation = (providers, routes)
+            hooks.hard_fail_limit = hard_fail_limit
             hooks.operator_start = True
             refresh_worker = CapacityRefreshWorker(
                 mission_id,
@@ -2611,7 +2613,10 @@ def _own_mission(mission_id: str, notifiers: list[Notifier], *, headless: bool, 
             return int(exc.code) if isinstance(exc, SystemExit) and isinstance(exc.code, int) else 1
         finally:
             if refresh_worker is not None:
-                refresh_worker.stop()
+                try:
+                    refresh_worker.stop()
+                except Exception as exc:  # the capacity observer is an aid; the mission must still reach its final state
+                    print(f"capacity refresh did not stop cleanly: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             current = store.get_mission(mission_id)
             # Confirm the managed terminal station is gone before claiming the
             # stop boundary. A cleanup error deliberately leaves STOPPING and

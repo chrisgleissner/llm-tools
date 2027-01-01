@@ -120,9 +120,11 @@ The missions of a group share what they learn about the providers:
   ready provider. If there is none, it waits awake until that run ends; `group status` shows for example `claude is low and in use`. Missions outside
   a group keep their selection, but their runs count. `llm-bridge steer --kind handoff --to PROVIDER` overrides the rule once.
 - **Limit.** When a provider reports its usage limit, or a member's run ends with an HTTP 429, the usage is read again. If it confirms the limit, no
-  mission of this machine starts the provider until the reset; if it cannot be read, the pause is 5 minutes, and longer when the limit repeats. Usage
-  that shows more than 5 % left contradicts the limit, and nothing is blocked. A member's failed run is not repeated inside the same run as for a single
-  mission: the mission selects again, with a delay of 30 seconds to 15 minutes for the provider that failed.
+  mission of this machine starts that rotation entry until the reset. An entry is the provider name or a declared route: a limit found by plain
+  `claude` does not hold back a declared route on the same account, nor the other way round. If it cannot be read, the pause is 5 minutes, and longer when the limit repeats. Usage
+  that shows more than 5 % left contradicts the limit, and nothing is blocked. After any other failure
+  the mission selects again, and the provider that failed waits 30 seconds, then twice as long each time, up to 15 minutes. A task fails after 6 failed
+  runs with one provider (about 15 minutes), 11 with two; a single mission makes its retries inside one run instead.
 - **Reset.** After a reset that several members waited for, `--at-once` of them start and the others wait for a place. Until then `group status` shows
   `usage limit until 16:40`.
 - **Suspend.** With `mission set --suspend-when-rate-limited on`, the machine sleeps only when every other running mission only waits for a reset too, and it wakes for the
@@ -159,6 +161,7 @@ keeps it on another branch. If your branch moved on, the output says so, and the
 
 ## Limits of this version
 
-- With unreadable usage, no provider counts as low. Two routes on one provider count as the same capacity only inside one rotation.
+- With unreadable usage, no provider counts as low. The rule compares rotation entries, so a run that
+  uses a declared route does not hold back a member that selects plain `claude` on the same account.
 - llm-bridge 1.4.0 and older cannot open the database of this version, with or without groups.
 - Remote (`--target`) and MCP clients cannot create or control groups.

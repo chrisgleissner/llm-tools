@@ -275,15 +275,25 @@ def _prepare(group: dict[str, Any], repo: str, state: dict[str, Any] | None, aga
 # -- setup and verifier ---------------------------------------------------------------------------
 
 
+_GATE = """import os, sys
+gate = int(sys.argv[1])
+if not os.read(gate, 1): sys.exit(1)
+os.close(gate)
+try: os.execvp(sys.argv[2], sys.argv[2:])
+except OSError as exc: sys.exit(f"could not start: {exc}")"""
+
+
 def _run(group_id: str, tree: Path, state: dict[str, Any], argv: list[str], cwd: Path, timeout: float, log: Path,
          stopped: list[int]) -> dict[str, Any]:
     """One bounded command in the worktree; the whole process tree ends with it (timeout or Ctrl-C)."""
     owned: list[tuple[int, str]] = []
+    gate, opener = os.pipe()  # the command starts once its PID is saved; the end of this process closes the pipe
 
     def started(pid: int, token: str) -> None:
         owned.append((pid, token))
         state["process"] = [pid, token]
         _save(group_id, state)
+        os.write(opener, b"1")
 
     def kill(proc: Any) -> None:
         for pid, token in owned:
@@ -292,11 +302,14 @@ def _run(group_id: str, tree: Path, state: dict[str, Any], argv: list[str], cwd:
         bridge_runtime._kill_process_group(proc)
 
     try:
-        result = bridge_runtime._run_bounded_verifier(argv, str(cwd), timeout, log, on_started=started, kill=kill,
-                                                      should_stop=lambda: bool(stopped))
+        result = bridge_runtime._run_bounded_verifier([sys.executable, "-I", "-c", _GATE, str(gate), *argv], str(cwd), timeout, log, on_started=started,
+                                                      kill=kill, should_stop=lambda: bool(stopped), pass_fds=(gate,))
     except OSError as exc:
         log.write_text(f"could not start: {exc}\n", encoding="utf-8")
         result = {"exit_code": None, "timed_out": False, "output": b"", "output_truncated": False}
+    finally:
+        os.close(gate)
+        os.close(opener)
     state.pop("process", None)
     _save(group_id, state)
     if stopped:

@@ -2333,7 +2333,7 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
         common.log_text(logs, f"scheduler hard failure for provider={selected_provider} exit={status} streak={hard_fail_streak}; re-evaluating rotation")
         common.log_event(logs, "provider_failed", {"provider": selected_provider, "index": selected_index, "exit_code": status, "streak": hard_fail_streak})
         status_line(f"{selected_provider} failed (exit {status}); re-evaluating rotation", level="error")
-        if hard_fail_streak >= HARD_FAIL_ABORT_STREAK:
+        if hard_fail_streak >= (getattr(bridge_hooks, "hard_fail_limit", 0) or HARD_FAIL_ABORT_STREAK):
             common.log_event(logs, "final", {"status": "failed", "exit_code": status, "reason": "hard-fail-streak", "streak": hard_fail_streak})
             status_line(f"{hard_fail_streak} provider failures in a row with no progress; stopping", level="error")
             if limit is not None:

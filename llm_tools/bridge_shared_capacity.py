@@ -55,6 +55,7 @@ class CapacityHooks:
     _should_interrupt_wait: Callable[[int], bool]
     on_wait: Callable[[dict[str, Any], int | None], None]
     wait_interrupted: Callable[[], bool]
+    hard_fail_limit = 0  # see failure_limits
 
     if TYPE_CHECKING:
         @property
@@ -149,3 +150,27 @@ class CapacityHooks:
         if not arm.armed or planned is None or arm.target_epoch != planned:
             return None
         return planned, arm
+
+
+def failure_limits(store: BridgeStore, mission_id: str, entries: int) -> tuple[int, int]:
+    """``(provider failures a task may have, failures in a row that end the run, 0 for Ralph's default)`` for a rotation of ``entries``.
+
+    A launch of a single mission holds the scheduler's own retries; a group member has none, so that each attempt is
+    checked. Its failures therefore count as attempts: as many per entry as the failure backoff needs to cover the
+    time of those retries (5 for 14 minutes), and never more than a single mission's two launches hold.
+    """
+    single = max(2, entries * 2)
+    if not bridge_group_store.is_member(store.db, mission_id):
+        return single, 0
+    from . import config
+    from .ralph_robin import HARD_FAIL_ABORT_STREAK
+    from .scheduler import SchedulerConfig
+
+    delays = [int(delay) for delay in SchedulerConfig.retry_delays.split(",")]
+    policy = common.failure_backoff_policy(config.merged_tool_config(config.load_config(), "ralph"))
+    failures = waited = 0
+    while waited < sum(delays) and failures < 2 * (1 + len(delays)):
+        failures += 1
+        waited += policy.delay(failures)
+    limit = max(single, failures * entries)
+    return limit, HARD_FAIL_ABORT_STREAK + limit - single

@@ -6,6 +6,7 @@ test suspends the host.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import subprocess
@@ -16,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from llm_tools import bridge_group_store, bridge_power, bridge_runtime, common
-from llm_tools.bridge_store import BridgeStore, store_path
+from llm_tools.bridge_store import BridgeStore, controller_running, store_path
 
 from .conftest import scaled, wait_for
 from .test_bridge_groups import ROOT, _active, _create, _run, _status, _wait_cli, world  # noqa: F401  (fixture)
@@ -95,15 +96,26 @@ def test_a_low_provider_without_an_alternative_is_waited_for_and_named(capacity,
     _finish(capacity, capsys, group_id, 1, low="claude")
 
 
+def _single(world, capsys, name: str, *extra: str) -> str:  # noqa: F811
+    code, out, err = _run(capsys, "mission", "create", "--isolate", "worktree", "--name", name, "--prompt", "x", "--verifier", "true", "--command-template",
+                          str(world.provider), *extra, "--json")
+    assert code == 0, out + err
+    mission = json.loads(out)
+    mission_id = str(mission.get("id") or mission["mission"]["id"])
+    assert _run(capsys, "start", "--mission", mission_id, "--mode", "background", "--json")[0] == 0
+    return mission_id
+
+
+def _events(mission_id: str, kind: str) -> int:
+    with BridgeStore(store_path(), readonly=True) as store:
+        return int(store.db.execute("SELECT COUNT(*) FROM events WHERE mission_id=? AND kind=?", (mission_id, kind)).fetchone()[0])
+
+
 def test_single_missions_keep_their_selection(capacity, capsys) -> None:
     capacity.capacity(claude=_usage(6), codex=_usage(90))
     capacity.hold.touch()
     for name in ("one", "two"):
-        code, out, err = _run(capsys, "mission", "create", "--isolate", "worktree", "--name", name, "--prompt", "x", "--verifier", "true", "--command-template",
-                              str(capacity.provider), *BOTH, "--json")
-        assert code == 0, out + err
-        mission = json.loads(out)
-        assert _run(capsys, "start", "--mission", str(mission.get("id") or mission["mission"]["id"]), "--mode", "background", "--json")[0] == 0
+        _single(capacity, capsys, name, *BOTH)
     wait_for(lambda: len(_active()) == 2, timeout=45, message="two providers run")
     assert _stations() == ["claude", "claude"]
 
@@ -267,6 +279,28 @@ def test_stop_and_the_end_of_the_own_wait_work_while_another_controller_holds_th
         bridge_power.shared_wake_target()
     assert time.time() - began < scaled(4) and holder.poll() is None
     assert (world.tmp / "suspends").read_text().split() == ["a"]
+
+
+@pytest.mark.parametrize("kind", ["group", "single"])
+def test_stop_ends_a_mission_while_another_process_holds_the_planner(capacity, capsys, kind) -> None:
+    capacity.capacity(claude=_usage(0))
+    if kind == "group":
+        value = _create(capacity, capsys, "--providers", "claude")
+        ids, target = [member["mission"] for member in value["members"]], ["group", "stop", value["group"]["id"]]
+        assert _run(capsys, "group", "start", value["group"]["id"])[0] == 0
+    else:
+        ids = [_single(capacity, capsys, "one", "--providers", "claude")]
+        target = ["stop", "--mission", ids[0]]
+    for mission_id in ids:
+        wait_for(lambda: _events(mission_id, "provider-wait"), timeout=45, message="the mission waits for the reset")
+    planner = common.cache_root() / "llm-bridge" / "capacity-wakes" / "planner.lock"
+    planner.parent.mkdir(parents=True, exist_ok=True)
+    with planner.open("a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        _run(capsys, *target)
+        with BridgeStore(store_path(), readonly=True) as store:
+            wait_for(lambda: not any(controller_running(mission_id) for mission_id in ids), timeout=30, message="the controllers end")
+            assert [store.get_mission(mission_id)["status"] for mission_id in ids] == ["STOPPED"] * len(ids)
 
 
 def _rows(store: BridgeStore, mission_id: str, *events: tuple[str, dict]) -> None:
