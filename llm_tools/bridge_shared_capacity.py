@@ -167,7 +167,11 @@ def failure_limits(store: BridgeStore, mission_id: str, entries: int) -> tuple[i
     from .scheduler import SchedulerConfig
 
     delays = [int(delay) for delay in SchedulerConfig.retry_delays.split(",")]
-    policy = common.failure_backoff_policy(config.merged_tool_config(config.load_config(), "ralph"))
+    try:
+        settings = config.merged_tool_config(config.load_config(), "ralph")
+    except (SystemExit, OSError, ValueError):  # status and the worker read this too; an unreadable file means the defaults
+        settings = {}
+    policy = common.failure_backoff_policy(settings)
     failures = waited = 0
     while waited < sum(delays) and failures < 2 * (1 + len(delays)):
         failures += 1

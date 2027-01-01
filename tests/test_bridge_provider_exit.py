@@ -544,6 +544,22 @@ def test_a_permanent_failure_of_a_group_member_ends_for_the_operator_after_the_t
     assert sorted(set(tries())) == [0, 30, 90, 210, 450, 930] and len(tries()) == 5 * count + 1
 
 
+def test_a_broken_config_file_gives_a_member_the_default_limits(world, monkeypatch) -> None:
+    """Status of a member reads the limits; a typing error in config.toml must not end it, nor the worker's replication."""
+    from llm_tools import bridge_group_store, config
+    from llm_tools.bridge_shared_capacity import failure_limits
+
+    mission_id, _hooks = world.mission("claude")
+    monkeypatch.setattr(bridge_group_store, "is_member", lambda _db, _mission: True)
+    default = failure_limits(world.store, mission_id, 1)
+
+    def broken() -> dict:
+        raise SystemExit("config.toml: syntax error")
+
+    monkeypatch.setattr(config, "load_config", broken)
+    assert failure_limits(world.store, mission_id, 1) == default
+
+
 def test_the_failure_limits_of_a_single_mission_stay(world) -> None:
     from llm_tools.bridge_shared_capacity import failure_limits
 
