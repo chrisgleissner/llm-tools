@@ -249,7 +249,41 @@ const USAGE = {
   ],
 };
 
-const DIAG = { version: "0.9.2", protocol_version: 1, uptime_seconds: 93784, rss_kib: 38400, db_bytes: 466944, sqlite_version: "3.46.0", connected_workers: 2, command_queue_depths: { beta: { pending: 1 } } };
+// Recorded from `GET /api/v1/diagnostics` of the real coordinator, with the values set to this fleet (alpha and gamma connected, beta offline).
+const ok = (value: unknown) => ({ value, status: "ok", fix: null });
+const DIAG = {
+  version: "0.9.2",
+  protocol_version: 1,
+  uptime_seconds: 93784,
+  rss_kib: 38400,
+  db_bytes: 466944,
+  sqlite_version: "3.46.0",
+  connected_workers: ["alpha", "gamma"],
+  enrolled_workers: 3,
+  missions_indexed: 12,
+  command_queue_depths: { beta: { pending: 1 } },
+  link_bytes: {},
+  resources: { outbound_queue_depth_max: 0, outbound_queue_depth_total: 0, stream_clients: 1, terminal_input_frames_dropped: 0, terminal_sessions: 0, worker_connections: 2 },
+  warnings: [],
+  status: "warn",
+  checks: {
+    backup_directory: ok({ dir: "/data/backups", world_or_group_accessible: false }),
+    ca_certificate: ok({ days_left: 1824, not_after: 1956441600 }),
+    command_queue_depth: ok({ by_worker: { beta: 1 }, total: 1 }),
+    connected_workers: { value: { connected: 2, names: ["alpha", "gamma"], registered: 3 }, status: "warn", fix: "a registered worker is not connected: check that `llm-bridge worker run` is running on it and that it reaches this coordinator (llm-bridge worker status)" },
+    database_growth_bytes_per_day: ok(null),
+    database_size_bytes: ok(466944),
+    disk_free_bytes: ok(182092206080),
+    event_lag: ok({}),
+    last_backup: ok({ age_seconds: null, bytes: null, last_reason: null, last_result: null }),
+    schema_version: ok({ expected: 19, found: 19 }),
+    server_certificate: ok({ days_left: 824, not_after: 1870041600 }),
+    update_check: ok("off"),
+    uptime_seconds: ok(93784),
+    version: ok({ coordinator: "0.9.2", protocol: 1, sqlite: "3.46.0" }),
+  },
+  backup: { count: 0, dir: "/data/backups", enabled: true, interval_seconds: 86400, keep: 7, last_attempt_at: null, last_backup_age_seconds: null, last_backup_at: null, last_backup_bytes: null, last_reason: null, last_result: null, next_due_at: 1798779600 },
+};
 
 const POLICY = { min_length: 12, max_length: 256 };
 const SESSION_POLICY = { remembered: { idle_secs: 28800, absolute_secs: 604800 }, default: { idle_secs: 7200, absolute_secs: 43200 } };
