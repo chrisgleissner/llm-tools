@@ -251,8 +251,9 @@ listed under [Local state and config](#local-state-and-config).
 - Missions that were never started do not get in the way of the one that is
   active. Commands that only read (`status`, `wait`, `task list`, `task show`,
   `task output`, `task diff`) use the only running or paused mission; `rotation`,
-  `stop` and `cancel` use the only running one. One line on standard error names
-  the other missions. `start` uses the only mission that can be started.
+  `pause`, `stop` and `cancel` use the only running one. `start` uses the only
+  mission that can be started; one that was never started comes before stopped
+  and failed ones. One line on standard error names the other missions.
 - With no match, or several, the error lists candidates.
 - CLI commands print human-readable text. Add `--json` (short `-j`) for the
   stable machine-readable form.
@@ -1306,8 +1307,8 @@ the notice, counts as unknown.
 | Usage | Native session | Afterwards |
 | --- | --- | --- |
 | A window with 5% or less left: the limit is confirmed | Bridge ends it at once | The provider is blocked until that window resets. |
-| Unknown | Bridge ends it when the screen has not changed for 60 seconds | The provider is blocked for 5, 10, 20, 40 and then 60 minutes, or until the time the notice states if that is earlier. |
-| Capacity left: the notice is contradicted | Bridge never ends it. `Needs you` quotes the notice, for example `claude shows a limit notice ("..."), but 80% is left; check the session` | Bridge reads the usage again every 10 minutes while the notice stays, because usage can lag. |
+| Unknown | Bridge ends it when the screen has not changed for 60 seconds, a second read is also unknown, and the input line holds no typed but unsent text | The provider is blocked for 5, 10, 20, 40 and then 60 minutes, or until the time the notice states if that is earlier. |
+| Capacity left: the notice is contradicted | Bridge never ends it. `Needs you` quotes the notice, for example `claude shows a limit notice ("..."), but 80% is left; check the session` | Bridge reads the usage again every 10 minutes while the notice stays, because usage can lag. Only a confirmed limit then ends the session. |
 
 When Bridge ends a session it continues the task with the next ready provider in
 the rotation. With no other ready provider the mission waits. `status` shows the
@@ -1315,7 +1316,8 @@ notice and the next try in its `Blocked` row.
 
 A confirmed or unknown limit does not count as a failure. When every launch ends at
 a limit with unknown usage for 24 hours, the mission is held with the reason
-`usage-limit`. Any launch that gets further starts the 24 hours again. Run
+`usage-limit`. Time in which the computer sleeps does not count, and a restart of the
+controller keeps the count. Any launch that gets further starts the 24 hours again. Run
 `llm-bridge start` to continue a held mission.
 
 A provider that prints the notice and then exits with a failure (as a headless
@@ -1332,6 +1334,15 @@ next provider runs first.
 A time of day in a notice that passed up to 10 minutes ago means now; an earlier
 one means the next day. `LLM_TOOLS_LOCAL_BLOCK_BACKOFF` changes the first wait (300
 seconds by default).
+
+Known limits:
+
+- With unknown usage, a footer that keeps changing (such as a status line with a
+  clock) restarts the 60 seconds, and a Codex notice wrapped to six or more lines in
+  a narrow pane is not recognised as the newest content; such a session is not ended.
+- When the Codex configuration itself selects a model such as Spark, Bridge does not
+  know that the run uses it, so that model's notice counts as a failed launch and the
+  provider is not blocked.
 
 ### A provider that exits with a failure
 

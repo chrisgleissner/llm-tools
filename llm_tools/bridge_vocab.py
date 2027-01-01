@@ -227,6 +227,7 @@ class EventKind(StrEnum):
     MISSION_POLICY_CHANGED = "mission-policy-changed"
     MISSION_WAITING_FOR_OPERATOR = "mission-waiting-for-operator"
     REVIEW_HOLD = "review-hold"
+    UNKNOWN_LIMIT_TIME = "unknown-limit-time"
     REVIEW_HOLD_RELEASED = "review-hold-released"
     ROTATION_APPLIED = "rotation-applied"
     ROTATION_CHANGED = "rotation-changed"

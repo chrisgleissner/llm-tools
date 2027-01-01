@@ -267,6 +267,7 @@ def _simulated_clock(world) -> Any:
         world.patch.setenv("LLM_USAGE_NOW_EPOCH", str(max(common.now_epoch(), int(target))))
         return True
 
+    world.patch.setattr(ralph_robin, "monotonic", lambda: float(common.now_epoch()))
     world.patch.setattr(ralph_robin, "suspend_machine_until", lambda _cfg, _logs, target, *_a, **_k: jump(target))
     world.patch.setattr(ralph_robin, "wait_until_epoch", lambda target, *_a: jump(target))
     world.patch.setattr(scheduler, "_sleep_interruptibly", lambda _cfg, target: jump(target))
@@ -315,6 +316,42 @@ def test_a_mission_is_held_after_a_day_at_a_limit_with_unreadable_usage(world, c
     assert shown[1] == "PAUSED"
     assert f'Held        usage-limit — no launch got further for 24 hours: claude printed "{WEEKLY}", and its usage cannot be read · ' in shown[2]
     assert not _events(world, mission_id, "provider-handoff-exhausted")
+
+
+def test_time_asleep_does_not_count_towards_the_day(world) -> None:
+    tries = _simulated_clock(world)
+    world.patch.setattr(ralph_robin, "monotonic", lambda: common.now_epoch() / 2)  # asleep half of the time
+    world.provider("claude", f'echo $LLM_USAGE_NOW_EPOCH >> {world.tmp_path / "times"}\n{world.after_launch(claude=UNREADABLE)}echo "{WEEKLY}"\nexit 1')
+    assert world.run("claude", None) == 1
+    assert 2 * 86400 <= tries()[-1] <= 2 * 86400 + 3600
+
+
+def test_a_restart_of_the_controller_keeps_the_day(world) -> None:
+    tries = _simulated_clock(world)
+    world.provider("claude", f'echo $LLM_USAGE_NOW_EPOCH >> {world.tmp_path / "times"}\n{world.after_launch(claude=UNREADABLE)}echo "{WEEKLY}"\nexit 1')
+    mission_id, hooks = world.mission("claude")
+    jump = ralph_robin.suspend_machine_until
+
+    def stop_after_15_hours(*args: Any, **kwargs: Any) -> bool:
+        if tries()[-1] >= 15 * 3600:
+            world.store.set_mission_status(mission_id, "STOPPING")
+            return True
+        return jump(*args, **kwargs)
+
+    world.patch.setattr(ralph_robin, "suspend_machine_until", stop_after_15_hours)
+    world.run("claude", hooks)
+    before = tries()[-1]
+    assert hooks.unknown_limit_seconds() == before
+    world.store.db.execute("UPDATE missions SET status='RUNNING' WHERE id=?", (mission_id,))
+    world.patch.setattr(ralph_robin, "suspend_machine_until", jump)
+    again = BridgeMissionHooks(mission_id, handle=None, headless=True, controller_logs=world.tmp_path / "controller.log")
+    again.bind(world.store)
+    hold = again.hold_at_limit
+    world.patch.setattr(again, "hold_at_limit", lambda text: (hold(text), world.store.set_mission_status(mission_id, "STOPPING")))
+    world.usage()
+    world.run("claude", again)
+    assert before < tries()[-1] <= 86400 + 2 * 3600
+    assert status_snapshot(mission_id)["budget"]["hold_reason"] == "usage-limit" and again.unknown_limit_seconds() == 0
 
 
 def test_a_launch_that_gets_further_starts_the_day_again(world) -> None:

@@ -190,7 +190,12 @@ def test_stop_cancel_and_rotation_take_only_a_running_mission(tmp_path: Path, mo
         status(plain, "CREATED")
         status(other, "RUNNING")
         assert resolve(starting=True) == plain
-        for startable in ("PAUSED", "STOPPED", "CREATED"):
+        for old in ("STOPPED", "FAILED"):
+            status(other, old)
+            said: list[str] = []
+            assert bridge_missions.resolve_mission_ref(store, None, cwd=repo, starting=True, notify=said.append) == plain
+            assert len(said) == 1 and other[:8] in said[0]
+        for startable in ("PAUSED", "CREATED"):
             status(other, startable)
             with pytest.raises(bridge_missions.MissionAmbiguous) as refused:
                 resolve(starting=True)
@@ -199,6 +204,12 @@ def test_stop_cancel_and_rotation_take_only_a_running_mission(tmp_path: Path, mo
         status(plain, "CANCELLED")
         status(other, "RUNNING")
         assert resolve(starting=True) == other  # its controller is gone
+
+
+def test_pause_takes_the_running_mission_beside_new_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    ids = _folder(tmp_path, monkeypatch, "RUNNING", "CREATED", "CREATED")
+    assert bridge.main(["pause"]) != 3
+    assert capsys.readouterr().err.startswith(f"using mission {ids[0][:8]}; also in this folder: ")
 
 
 def test_a_reused_name_means_the_mission_that_is_not_finished(tmp_path: Path) -> None:

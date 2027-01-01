@@ -482,6 +482,11 @@ def _h_mission_held(ctx: _EventContext) -> str:
     return "Mission held" + (f" · {_text(reason, 40)}" if reason else " · hold released" if reason == "" else "")
 
 
+@_humanizer(EventKind.UNKNOWN_LIMIT_TIME)
+def _h_unknown_limit_time(ctx: _EventContext) -> str:
+    return "time at a usage limit that usage data cannot confirm updated"
+
+
 @_humanizer(EventKind.MISSION_HOLD_RELEASED)
 def _h_mission_hold_released(ctx: _EventContext) -> str:
     return "Hold released"

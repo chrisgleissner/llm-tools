@@ -27,7 +27,7 @@ FAST_SUCCESS_ABORT_STREAK = 5
 # instead of killing the persistent loop. Only a sustained streak with no
 # successful increment in between — a permanently broken setup — is fatal.
 HARD_FAIL_ABORT_STREAK = 6
-# How long launches may end at a usage limit that usage data cannot confirm before the run stops for the operator.
+# How long, in awake time, launches may end at a usage limit that usage data cannot confirm before the run stops for the operator.
 UNKNOWN_LIMIT_SECONDS = 24 * 3600
 
 
@@ -1989,7 +1989,10 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
     completed = 0
     fast_streak = 0
     hard_fail_streak = 0
-    unknown_limit_since: int | None = None
+    # Awake time in which every launch ended at a limit with unknown usage; Bridge keeps it with the mission.
+    unknown_limit_seconds = float(getattr(bridge_hooks, "unknown_limit_seconds", lambda: 0.0)())
+    unknown_limit_mark: float | None = None
+    save_unknown_limit = getattr(bridge_hooks, "save_unknown_limit_seconds", lambda _seconds: None)
     limit_waited: set[str] = set()  # entries whose next launch has already waited for an unknown limit
     iteration = 0
     backoff = common.FailureBackoff(common.failure_backoff_policy(toolconfig.merged_tool_config(conf, "ralph")))
@@ -2205,8 +2208,10 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
         limit = scfg.usage_limit
         if limit is not None and limit.usage == "unknown" and not limit.is_failure:
             limit_waited.add(launch_key)
-            unknown_limit_since = unknown_limit_since or common.now_epoch()
-            if common.now_epoch() - unknown_limit_since >= UNKNOWN_LIMIT_SECONDS:
+            unknown_limit_seconds += monotonic() - unknown_limit_mark if unknown_limit_mark is not None else 0.0
+            unknown_limit_mark = monotonic()  # stands still while the machine sleeps
+            save_unknown_limit(unknown_limit_seconds)
+            if unknown_limit_seconds >= UNKNOWN_LIMIT_SECONDS:
                 text = f"no launch got further for 24 hours: {limit.why}"
                 common.log_event(logs, "usage_limit_unresolved", {"provider": selected_provider, "index": selected_index})
                 print(f"error: {text}", file=sys.stderr)
@@ -2215,11 +2220,14 @@ def main(argv: list[str] | None = None, *, bridge_hooks: Any | None = None) -> i
                     common.log_event(logs, "final", {"status": "failed", "reason": "usage-limit-unresolved"})
                     return 1
                 hold(text)
-                unknown_limit_since, skipped = None, set()
+                unknown_limit_seconds, unknown_limit_mark, skipped = 0.0, None, set()
+                save_unknown_limit(0.0)
                 continue
         else:
             limit_waited.discard(launch_key)
-            unknown_limit_since = None
+            if unknown_limit_seconds:
+                save_unknown_limit(0.0)
+            unknown_limit_seconds, unknown_limit_mark = 0.0, None
         if status == 0:
             completed += 1
             hard_fail_streak = 0
