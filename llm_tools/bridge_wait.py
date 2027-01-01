@@ -170,7 +170,9 @@ def resolve_missions(refs: Sequence[str]) -> list[str]:
     from . import bridge
 
     with bridge.open_store(readonly=True) as store:
-        return list(dict.fromkeys(resolve_mission_ref(store, ref, read_only=True) for ref in refs or [None]))
+        if not refs:
+            return [resolve_mission_ref(store, None, read_only=True)]
+        return list(dict.fromkeys(resolve_mission_ref(store, ref, read_only=True) for ref in refs))
 
 
 def format_result(result: WaitResult) -> str:
