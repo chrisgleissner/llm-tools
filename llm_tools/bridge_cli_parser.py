@@ -213,7 +213,7 @@ def _spend_value(text: str) -> float:
 
 def _add_orchestration_args(parser: argparse.ArgumentParser, *, create: bool) -> None:
     """Commit, push and budget options shared by ``mission create`` and ``mission set``."""
-    parser.add_argument("--commit", choices=("none", "per-task"), default=None, help="per-task: Bridge commits the working directory after the verifier passes for each task (the provider is told not to commit); none: Bridge never commits (default)")
+    parser.add_argument("--commit", choices=("none", "per-task"), default=None, help="per-task: Bridge commits the working directory after the verifier passes for each task (the provider is told not to commit); none: Bridge never commits. Default: per-task with --isolate worktree and a verifier, else none")
     parser.add_argument("--push", choices=("never", "per-task", "per-mission"), default=None, help="when Bridge pushes its commits to the branch's configured upstream or push remote: never (default), after each task, or after the last task. Needs --commit per-task. Bridge never force-pushes and refuses a branch with no configured remote")
     if create:
         parser.add_argument("--push-default-branch", action="store_true", help="allow Bridge to push to the repository's default branch (refused without this flag)")
@@ -252,7 +252,7 @@ def _add_mission_create_args(create: argparse.ArgumentParser, *, legacy: bool = 
     create.add_argument("--isolate", choices=("none", "worktree"), default="none", help=(
         "none (default): the providers work in --cwd itself. worktree: create a git worktree under the Bridge state directory on a new branch "
         "bridge/<name>-<id> from the current commit and run the mission there, so several missions can work on one repository at once; "
-        "needs a git repository with a clean working tree; merge the branch back with git merge bridge/<name>-<id>"))
+        "needs a git repository with a clean working tree; llm-bridge status prints the command that merges the work back"))
     _add_orchestration_args(create, create=True)
     create.add_argument("--acceptance", metavar="TEXT", action="append", default=[], help="acceptance criterion for the first task; repeat for several")
     create.add_argument("--teams", choices=("on", "off"), default=None, help="provider-native team guidance (default: on; global default: [bridge].teams)")

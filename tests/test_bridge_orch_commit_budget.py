@@ -787,7 +787,7 @@ def test_settings_show_and_validate_through_the_typed_patch(tmp_path, state, rep
     assert main(["mission", "create", "--prompt", "obj", "--cwd", str(repo), "--providers", "copilot", "--isolate", "worktree", "--verifier", "true", "--json"]) == 0
     mission_id = json.loads(capsys.readouterr().out)["mission"]["id"]
     assert main(["mission", "settings", "--mission", mission_id]) == 0
-    assert "commit none · push never" in capsys.readouterr().out
+    assert "commit per-task · push never" in capsys.readouterr().out
     assert main(["mission", "set", "--mission", mission_id, "--commit", "per-task", "--push", "per-task", "--budget-minutes", "90", "--budget-spend", "4.5", "--budget-currency", "usd"]) == 0
     assert "Commit per-task · push per-task" in capsys.readouterr().out
     result = dispatch(CommandRequest("mission.settings.get", mission_id=mission_id))

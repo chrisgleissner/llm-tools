@@ -7,6 +7,7 @@ temporary directories. Nothing touches the real repository or the operator's Bri
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -190,7 +191,7 @@ def test_delete_refuses_unmerged_commits_naming_worktree_branch_and_commands(rep
     assert main(["mission", "delete", "--mission", mission["id"], "--yes"]) == 4
     error = capsys.readouterr().err
     assert str(worktree) in error and mission["branch"] in error
-    assert f"git merge {mission['branch']}" in error and "git worktree remove --force" in error and "--force" in error
+    assert f"git -C {repo} merge {mission['branch']}" in error and "git worktree remove --force" in error and "--force" in error
     assert _still_exists(mission["id"]) and (worktree / "new.txt").exists()
 
 
@@ -265,7 +266,7 @@ def test_status_and_list_show_the_isolation(repo, state, capsys) -> None:
     mission = _create(capsys, repo, "--isolate", "worktree")
     assert main(["status", "--mission", mission["id"]]) == 0
     text = capsys.readouterr().out
-    assert f"Isolation   worktree on branch {mission['branch']}" in text and f"git merge {mission['branch']}" in text
+    assert f"Isolation   worktree on branch {mission['branch']}" in text and f"git -C {repo} merge {mission['branch']}" in text
     assert main(["mission", "list", "--json"]) == 0
     listed = json.loads(capsys.readouterr().out)["missions"][0]
     assert listed["isolation"] == "worktree" and listed["branch"] == mission["branch"]
@@ -346,3 +347,55 @@ def test_verifier_fingerprints_are_taken_in_the_worktree(repo, state, capsys) ->
     with BridgeStore(_path(), readonly=True) as store:
         stored = store.get_mission(mission["id"])
     assert changed_verifier_files(stored["config"]["verifier"], stored["cwd"]) == []
+
+
+def _run_printed(text: str, folder: Path) -> None:
+    """Run the merge line of ``text`` exactly as it is printed, in a shell that starts in another folder."""
+    line = next(row for row in text.splitlines() if "merge it back with: " in row or "Merge it with: " in row)
+    command = line.split(" with: ", 1)[1].split("; discard it")[0]
+    env = {**os.environ, **{f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in (("NAME", "t"), ("EMAIL", "t@example.invalid"))}}
+    done = subprocess.run(["bash", "-c", command], cwd=folder, env=env, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr + done.stdout
+
+
+@pytest.mark.parametrize("status", ["COMPLETED", "STOPPED"])
+def test_the_printed_command_brings_uncommitted_work_over(tmp_path, repo, state, capsys, status) -> None:
+    spaced = tmp_path / "my repo"
+    repo.rename(spaced)
+    mission = _create(capsys, spaced, "--isolate", "worktree", name="It's the \"first\" fix")
+    (Path(mission["worktree_path"]) / "hello.txt").write_text("work\n", encoding="utf-8")
+    with BridgeStore(_path()) as store:
+        store.db.execute("UPDATE missions SET status=? WHERE id=?", (status, mission["id"]))
+    assert main(["status", "--mission", mission["id"]]) == 0
+    _run_printed(capsys.readouterr().out, tmp_path)
+    assert (spaced / "hello.txt").read_text(encoding="utf-8") == "work\n"
+    assert main(["mission", "delete", "--mission", mission["id"], "--yes"]) == 0  # nothing is left to lose
+
+
+def test_the_delete_refusal_prints_a_command_that_brings_uncommitted_work_over(tmp_path, repo, state, capsys) -> None:
+    mission = _create(capsys, repo, "--isolate", "worktree")
+    (Path(mission["worktree_path"]) / "hello.txt").write_text("work\n", encoding="utf-8")
+    assert main(["mission", "delete", "--mission", mission["id"], "--yes"]) == 4
+    _run_printed(capsys.readouterr().err, tmp_path)
+    assert (repo / "hello.txt").exists()
+
+
+def test_a_running_mission_is_not_told_to_commit_in_the_provider_worktree(repo, state, capsys) -> None:
+    mission = _create(capsys, repo, "--isolate", "worktree")
+    (Path(mission["worktree_path"]) / "hello.txt").write_text("half done\n", encoding="utf-8")
+    _activate(mission["id"])
+    assert main(["status", "--mission", mission["id"]]) == 0
+    line = next(row for row in capsys.readouterr().out.splitlines() if row.startswith("Isolation"))
+    assert "when it is done, merge it back with: " in line and "commit -m" not in line
+
+
+@pytest.mark.parametrize(("options", "commit"), [
+    (["--isolate", "worktree", "--verifier", "true"], "per-task"),
+    (["--isolate", "worktree", "--verifier", "true", "--commit", "none"], "none"),
+    (["--isolate", "worktree"], None),
+    (["--verifier", "true"], None),
+])
+def test_an_isolated_mission_with_a_verifier_commits_per_task_by_default(repo, state, capsys, options, commit) -> None:
+    mission = _create(capsys, repo, *options)
+    with BridgeStore(_path(), readonly=True) as store:
+        assert store.get_mission(mission["id"])["config"].get("commit") == commit

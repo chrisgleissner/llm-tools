@@ -88,7 +88,7 @@ def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
         if reason:
             raise TransitionError(
                 f"mission {short} has work in its worktree {before['worktree_path']} on branch {before['branch']}: {reason}. "
-                f"Merge it from the repository with: git merge {before['branch']}; discard it with: git worktree remove --force {before['worktree_path']}; "
+                f"Merge it with: {bridge_isolation.merge_command(before)}; discard it with: git worktree remove --force {before['worktree_path']}; "
                 f"or delete the mission and keep the worktree and branch with: llm-bridge mission delete {short} --force")
     lock = MissionLock(state / "locks", mission_id)
     try:
@@ -138,5 +138,5 @@ def _worktree_note(worktree: dict[str, Any] | None) -> str:
     if worktree["removed"]:
         return f" · removed worktree {worktree['path']} and branch {worktree['branch']}"
     return (f" · kept worktree {worktree['path']} on branch {worktree['branch']}: {worktree.get('reason', 'unmerged work')}; "
-            f"merge it from the repository with: git merge {worktree['branch']}; "
+            f"merge it with: {worktree['merge_command']}; "
             f"discard it with: git worktree remove --force {worktree['path']}")

@@ -946,7 +946,10 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
         f"Controller  {controller_text}",
     ]
     if mission.get("isolation") == "worktree":
-        lines.insert(2, f"Isolation   worktree on branch {mission.get('branch')} from {str(mission.get('base_commit') or '')[:10]} in {home_relative(mission.get('origin_cwd') or '')} · merge it back with: git merge {mission.get('branch')}")
+        from . import bridge_isolation
+
+        work = "merge it back" if state in FINISHED_MISSION_STATUSES else "when it is done, merge it back"
+        lines.insert(2, f"Isolation   worktree on branch {mission.get('branch')} from {str(mission.get('base_commit') or '')[:10]} in {home_relative(mission.get('origin_cwd') or '')} · {work} with: {bridge_isolation.merge_command(mission)}")
     pr = config.get("pr") if isinstance(config.get("pr"), dict) else None
     if pr:
         watch = config.get("pr_watch") or {}

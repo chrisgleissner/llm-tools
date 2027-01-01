@@ -1648,6 +1648,8 @@ def _orchestration_config(args: argparse.Namespace, config: dict[str, Any] | Non
     config = config or {}
     commit, push = getattr(args, "commit", None), getattr(args, "push", None)
     out: dict[str, Any] = {}
+    if commit is None and getattr(args, "isolate", "none") == "worktree" and (config.get("verifier") or {}).get("argv"):
+        commit = "per-task"  # otherwise the work stays uncommitted in the worktree and merging the branch brings nothing
     if commit is not None or push is not None:
         out["commit"], out["push"] = bridge_publish.validate_policy(commit, push)
     if getattr(args, "push_default_branch", False):
