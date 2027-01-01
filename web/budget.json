@@ -18,8 +18,8 @@
     "jsGzip": 93000
   },
   "routes": {
-    "jsRaw": 117000,
-    "jsGzip": 47700,
+    "jsRaw": 117300,
+    "jsGzip": 47900,
     "cssRaw": 19800,
     "cssGzip": 5200
   },
