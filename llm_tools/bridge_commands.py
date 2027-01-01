@@ -227,7 +227,9 @@ def _mission_list(store: BridgeStore | None, request: CommandRequest, params: di
     for item in missions:
         item["controller_running"] = cli.controller_running(str(item["id"]))
     # "total" is the count before any display limit, so local and remote JSON have the same shape (CLIUX-015).
-    result: dict[str, Any] = {"missions": missions, "total": len(missions)}
+    from .bridge_groups import with_group
+
+    result: dict[str, Any] = with_group({"missions": missions, "total": len(missions)})
     return result if params["include_config"] else cli.strip_frozen_config(result)
 
 

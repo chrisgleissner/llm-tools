@@ -249,6 +249,9 @@ class BridgeMissionHooks:
         return (str(config.get("providers", "")), str(config.get("routes", "")), ready)
 
     def on_wait(self, selection: dict[str, Any], target_epoch: int | None) -> None:
+        from . import bridge_group_store
+
+        bridge_group_store.give_up_turn(self.store, self.mission_id)  # waiting for capacity is not waiting for a place
         self._wait_baseline = self._wait_signature()
         projection = self._selection_projection(selection)
         data = {
@@ -364,7 +367,10 @@ class BridgeMissionHooks:
                 if not retry_pending(self.store, self.store.get_mission(self.mission_id)):
                     continue
             hold = self.store.sync_review_hold_events(self.mission_id)
+            from . import bridge_group_store
+
             if hold is not None:
+                bridge_group_store.give_up_turn(self.store, self.mission_id)
                 # A native operator is at the station: do not start the next
                 # task (and its paid run) until they decide on the reviewed one.
                 self._show_review_hold(hold)
@@ -374,6 +380,8 @@ class BridgeMissionHooks:
 
             # A read-only look first: an idle controller must not take the write lock every poll.
             tasks = self.store.ready_tasks(self.mission_id, limit=1) if self.store.runnable_task_ids(self.mission_id, limit=1) else []
+            if not tasks:
+                bridge_group_store.give_up_turn(self.store, self.mission_id)  # nothing to run, so nobody queues behind it
             if tasks:
                 self._operator_wait_state = None
                 self._wait_baseline = None  # a wait that ended is over; scheduler waits must not compare against it
@@ -637,6 +645,17 @@ class BridgeMissionHooks:
         finally:
             self._wait_baseline = None  # the wait is over; the scheduler's waits must not compare against it
 
+    def _await_group_place(self, task_id: int) -> None:
+        """Wait, with the task READY and no operation open, until the mission's group has a place."""
+        from . import bridge_group_store
+
+        while not self._should_interrupt_wait(task_id):
+            self.progress.tick()
+            if bridge_group_store.place_free(self.store.db, self.mission_id, *bridge_group_store.stale(self.store, self.mission_id)):
+                return
+            time.sleep(1.0)
+        bridge_group_store.give_up_turn(self.store, self.mission_id)
+
     def before_launch(self, context: dict[str, Any], selection: dict[str, Any], scheduler_config: Any, iteration: int) -> bool:
         mission = self.store.get_mission(self.mission_id)
         if mission["status"] != "RUNNING":
@@ -652,12 +671,21 @@ class BridgeMissionHooks:
 
         if bridge_budget.hold_if_reached(self.store, mission) is not None:
             return False  # every launch is checked, so a retry of a failed run counts against the limit too
+        from . import bridge_group_store, bridge_setup
+
+        task_id = int(context["task_id"])
+        if not bridge_setup.ensure(self.store, mission, task_id, runtime=self.controller_logs.parent, progress=self.progress):
+            return False
         if "runs" in bridge_budget.budget_of(mission.get("config")):
             # A scheduler-internal retry would start a provider process without passing here. With a run limit, each
             # launch is a new, counted operation instead; Ralph's own loop retries it.
             scheduler_config.retry_delays = ""
+        gone, absent = bridge_group_store.stale(self.store, self.mission_id)
         try:
-            operation_id = self.store.begin_operation(int(context["task_id"]), iteration=iteration, station=route_id or provider)
+            operation_id = self.store.begin_operation(task_id, iteration=iteration, station=route_id or provider, gone=gone, absent=absent)
+        except bridge_group_store.GroupFull:
+            self._await_group_place(task_id)
+            return False  # select again: capacity may have changed during the wait
         except TransitionError:
             # Mission pause/stop and operation intent serialize in SQLite. If
             # the command won that race, simply reject this launch boundary.
@@ -1564,13 +1592,19 @@ def _run_bounded_verifier(
     should_stop: Callable[[], bool] | None = None,
     stop_check_seconds: float = VERIFIER_STOP_CHECK_SECONDS,
     on_tick: Callable[[], None] | None = None,
+    kill: Callable[[subprocess.Popen[bytes]], None] | None = None,
 ) -> dict[str, Any]:
     """Drain verifier output to a capped private log without unbounded RAM/disk.
 
     ``should_stop`` is asked every ``stop_check_seconds``; when it returns true the verifier's process group is
     terminated and the result says ``interrupted`` (INT-016). ``on_tick`` runs at the same interval so the caller
-    can show that its loop is still running.
+    can show that its loop is still running. ``kill`` replaces the default, which ends the process group.
+
+    After a timeout or an interruption the output is read only briefly once the process has ended: a detached child
+    may hold the pipe open, and it is not waited for.
     """
+    kill = kill or _kill_process_group
+    drain_until = None
     log_limit = 10 * 1024 * 1024
     result_limit = 1024 * 1024
     started = time.monotonic()
@@ -1598,17 +1632,21 @@ def _run_bounded_verifier(
             os.chmod(log_path, 0o600)
             while True:
                 remaining = timeout - (time.monotonic() - started)
-                if remaining <= 0:
+                if remaining <= 0 and not timed_out:
                     timed_out = True
-                    _kill_process_group(proc)
+                    kill(proc)
                 if not interrupted and time.monotonic() >= next_check:
                     next_check = time.monotonic() + stop_check_seconds
                     if on_tick is not None:
                         on_tick()
                     if should_stop is not None and should_stop():
                         interrupted = True
-                        _kill_process_group(proc)
-                readable, _, _ = select.select([proc.stdout], [], [], min(0.05, max(0, remaining)))
+                        kill(proc)
+                if (interrupted or timed_out) and proc.poll() is not None:
+                    drain_until = drain_until or time.monotonic() + 0.5
+                    if time.monotonic() >= drain_until:
+                        break
+                readable, _, _ = select.select([proc.stdout], [], [], 0.05 if timed_out else min(0.05, max(0, remaining)))
                 if readable:
                     chunk = os.read(proc.stdout.fileno(), 65536)
                     if chunk:
@@ -2518,10 +2556,10 @@ def _own_mission(mission_id: str, notifiers: list[Notifier], *, headless: bool, 
                     _terminate_owned_process_group(int(process_pid), str(process_start))
                 terminated_pids.add(int(process_pid))
             elif operation["status"] == "RUNNING" and (prior_headless or prior_handle is None):
-                raise RuntimeError(
-                    f"cannot prove identity of surviving provider operation {operation['id']}; refusing to start replacement work "
-                    f"· if no provider is running, acknowledge that with: llm-bridge stop --force --mission {mission_id[:8]}, then start again"
-                )
+                way_out = f"llm-bridge stop --force --mission {mission_id[:8]}"
+                refusal = f"cannot prove identity of surviving provider operation {operation['id']}; refusing to start replacement work"
+                record_controller_failure(store, mission_id, refusal + " while a provider may run", way_out)
+                raise RuntimeError(f"{refusal} · if no provider is running, acknowledge that with: {way_out}, then start again")
         # Ownership is established before recovery. An unresolved operation is
         # uncertain; its task is blocked and is never replayed automatically.
         store.reconcile_interrupted_operations(mission_id)
@@ -2708,6 +2746,7 @@ def launch_controller(
     providers: str | None = None,
     routes: str | None = None,
     native_tui: bool | None = None,
+    attach: bool = True,
 ) -> int:
     """Start a detached mission owner, then attach the terminal if interactive.
 
@@ -2724,7 +2763,7 @@ def launch_controller(
         raise RuntimeError(f"another start of mission {short} is still in progress; wait for it, then check: llm-bridge status --mission {short}") from None
     try:
         return _launch_controller_locked(
-            mission_id, start_lock, headless=headless, providers=providers, routes=routes, native_tui=native_tui,
+            mission_id, start_lock, headless=headless, providers=providers, routes=routes, native_tui=native_tui, attach=attach,
         )
     finally:
         start_lock.release()
@@ -2738,6 +2777,7 @@ def _launch_controller_locked(
     providers: str | None,
     routes: str | None,
     native_tui: bool | None,
+    attach: bool = True,
 ) -> int:
     if native_tui is True and headless is True:
         raise ValueError("--headless and --native cannot be combined")
@@ -2770,7 +2810,7 @@ def _launch_controller_locked(
             label = ", ".join(str(ordinal) for ordinal in released)
             print(f"mission {mission_id[:8]} · released task {label} · the provider starts again", file=sys.stderr)
             return 0
-        if not headless and sys.stdin.isatty() and sys.stdout.isatty():
+        if attach and not headless and sys.stdin.isatty() and sys.stdout.isatty():
             runtime = _runtime_directory(mission_id)
             backend = TmuxTerminalBackend()
             handle = _open_existing(backend, runtime, mission_id)
@@ -2848,7 +2888,7 @@ def _launch_controller_locked(
         raise RuntimeError(f"mission {short} is {ready_status.lower()}, so no provider was started · details: llm-bridge status --mission {short}")
     start_lock.release()  # the controller is up; attaching a terminal can block for long
 
-    if headless or not (sys.stdin.isatty() and sys.stdout.isatty()):
+    if headless or not attach or not (sys.stdin.isatty() and sys.stdout.isatty()):
         if headless:
             print(f"mission {mission_id[:8]} running without a terminal station · inspect with: llm-bridge status --mission {mission_id[:8]} · controller log: {log_path}")
         else:

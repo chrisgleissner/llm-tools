@@ -1081,6 +1081,13 @@ Measured overhead:
 - No equivalent direct-provider run has established marginal token overhead or
   parity.
 
+## Groups of missions
+
+`llm-bridge group create`, `llm-bridge group start`, `llm-bridge group status`, `llm-bridge group stop`, `llm-bridge group cancel` and
+`llm-bridge group delete` run several isolated missions as one piece of work; `llm-bridge wait --group` waits for them;
+`llm-bridge group merge` combines the finished ones on one branch. See
+[Groups of missions](./groups.md).
+
 ## GitHub issues and pull requests
 
 `mission create --issue REF` takes the objective from a GitHub issue, and `--pr draft|ready` opens a pull

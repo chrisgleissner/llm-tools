@@ -420,6 +420,8 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
             unsupported_options.append("-- COMMAND")
         if args.command_template:
             unsupported_options.append("--command-template")
+        if getattr(args, "setup", None) is not None or getattr(args, "setup_timeout", None) is not None:
+            unsupported_options.append("--setup")
         if args.verifier_argv:
             unsupported_options.append("--verifier-arg")
         if args.verifier_files:
@@ -445,6 +447,8 @@ def request_for(args: argparse.Namespace, target: str) -> tuple[commands.Command
         request = make("mission.delete", {"confirm": True})
         return request, lambda value: str(value.get("detail") or f"Deleted mission {fmt.short_id(request.mission_id or '')}")
     if command == "mission" and args.mission_action == "set":
+        if args.setup is not None or args.setup_timeout is not None:
+            raise ValueError("--setup runs on this computer only and cannot be set through --target")
         params = {
             "auto_continue": None if args.auto_continue is None else args.auto_continue == "on",
             "teams": None if args.teams is None else args.teams == "on",

@@ -101,3 +101,5 @@ class Snapshot(TypedDict, total=False):
     verifying: list[int]
     needs_you: Any
     usage: dict[str, Any]
+    setting_up_since: str
+    group_place: dict[str, Any]

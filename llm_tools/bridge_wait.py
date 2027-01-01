@@ -187,6 +187,13 @@ def format_result(result: WaitResult) -> str:
 def run_wait(args: argparse.Namespace) -> int:
     """The command: 0 when the condition is met, 124 on timeout."""
     conditions = parse_conditions(args.conditions)
+    group = getattr(args, "group", None)
+    if bool(group) == bool(args.mission_refs):
+        raise ValueError("name the missions to wait for, or a group with --group GROUP, not both")
+    if group:
+        from .bridge_groups import member_ids
+
+        args.mission_refs = member_ids(group)
     try:
         result = wait_for_missions(resolve_missions(args.mission_refs), conditions, any_=args.any, timeout=args.timeout)
     except KeyboardInterrupt:

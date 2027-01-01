@@ -17,6 +17,7 @@ mission-budget-changed	Budget changed
 mission-colour	Mission colour back to automatic
 mission-commit-policy-changed	Commit policy 
 mission-hold-released	Hold released
+mission-setup-changed	Setup command changed
 mission-status	Mission changed
 mission-suspend-when-rate-limited	Capacity-wait suspend off
 mission-waiting-for-operator	Waiting for you · no task can run
@@ -44,6 +45,8 @@ review-hold	Holding the next task for your review
 rotation-applied	Rotation applied: default
 rotation-changed	Rotation changed to default
 rotation-rejected	Rotation change rejected
+setup-failed	Worktree setup failed
+setup-finished	Worktree setup finished
 spend-baseline	Spend baseline recorded
 station-handoff	Switched provider ? → ?
 station-observation	Provider screen observed

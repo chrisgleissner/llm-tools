@@ -454,6 +454,8 @@ def export_command(args: argparse.Namespace) -> int:
     target = export_target(args.template)
     with open_store(readonly=True) as store:
         text = export_mission(store, args.mission)
+        if (store.get_mission(args.mission).get("config") or {}).get("setup"):
+            print("note: the template does not hold the setup command; pass --setup when creating from it", file=sys.stderr)
     if target is None:
         if args.json:
             _json_print({"template": text})

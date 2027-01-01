@@ -254,6 +254,10 @@ def _add_mission_create_args(create: argparse.ArgumentParser, *, legacy: bool = 
         "bridge/<name>-<id> from the current commit and run the mission there, so several missions can work on one repository at once; "
         "needs a git repository with a clean working tree; merge the branch back with git merge bridge/<name>-<id>"))
     _add_orchestration_args(create, create=True)
+    create.add_argument("--setup", metavar="COMMAND", default=None, help=(
+        "with --isolate worktree: a command that prepares the new worktree, for example 'npm ci', split into words like a shell would (not run "
+        "through a shell); it runs once before the first provider run, and a failure holds the mission"))
+    create.add_argument("--setup-timeout", metavar="SECONDS", type=float, default=None, help="seconds before the --setup command counts as failed (default: 600)")
     create.add_argument("--acceptance", metavar="TEXT", action="append", default=[], help="acceptance criterion for the first task; repeat for several")
     create.add_argument("--teams", choices=("on", "off"), default=None, help="provider-native team guidance (default: on; global default: [bridge].teams)")
     create.add_argument("--token-spend", choices=("low", "medium", "high"), default=None, help="token spend preference (default: medium; global default: [bridge].token_spend)")
@@ -389,6 +393,8 @@ def _build_parser(
     mission_set.add_argument("--token-spend", choices=("low", "medium", "high"), help="set token spend preference")
     mission_set.add_argument("--suspend-when-rate-limited", choices=("on", "off"), help="on: suspend at an idle capacity wait when no Bridge operation is active; off: wait awake (default)")
     _add_orchestration_args(mission_set, create=False)
+    mission_set.add_argument("--setup", metavar="COMMAND", default=None, help="replace the command that prepares the mission's worktree; it runs before the next provider run")
+    mission_set.add_argument("--setup-timeout", metavar="SECONDS", type=float, default=None, help="with --setup: seconds before it counts as failed (default: 600)")
     _add_json_arg(mission_set)
     mission_pr = mission_sub.add_parser("pr", help="show the mission's pull request: URL, state, checks and feedback rounds")
     _add_mission_arg(mission_pr, default_mission)
@@ -406,8 +412,31 @@ def _build_parser(
     _add_mission_arg(status, default_mission)
     _add_json_arg(status)
 
+    group = sub.add_parser("group", help="run several missions at once")
+    group_sub = group.add_subparsers(dest="group_action", required=True)
+    group_create = group_sub.add_parser("create", help="save a group of isolated missions, one per issue or plan heading")
+    _add_mission_create_args(group_create)
+    _add_github_args(group_create)
+    group_create.add_argument("--file", metavar="PATH", default=None, help="a Markdown plan: each '## ' heading starts one mission; text before the first heading goes to all; '-' reads stdin")
+    group_create.add_argument("--at-once", metavar="N", type=_db_int, default=None, help="provider runs at the same time, 1 to 8 (default: 3)")
+    group_create.set_defaults(isolate="worktree", template=None, prompt=None, prompt_file=None)
+    group_create.add_argument("extra", nargs="*", help=argparse.SUPPRESS)  # `--issue 12 13`: say that commas separate them
+    _add_json_arg(group_create)
+    for action_name, action_help in (("start", "start every mission of the group that is not running or finished"), ("status", "one line per mission and the next command"),
+                                     ("merge", "combine the finished missions on one branch and verify each merge"), ("stop", "stop every mission of the group"), ("cancel", "cancel every unfinished mission of the group"),
+                                     ("delete", "delete the group and its merged missions")):
+        action_parser = group_sub.add_parser(action_name, help=action_help)
+        action_parser.add_argument("group", metavar="GROUP", nargs="?" if action_name == "status" else None,
+                                   help="group ID or unique prefix" + (" (default: the only unfinished group of this repository)" if action_name == "status" else ""))
+        if action_name == "merge":
+            action_parser.add_argument("--approve-verifier", metavar="TOKEN", help="run the verifier although its files changed; TOKEN is the one group merge printed")
+        if action_name in {"cancel", "delete"}:
+            action_parser.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+        _add_json_arg(action_parser)
+
     wait = sub.add_parser("wait", help="block until missions need you or finish")
-    wait.add_argument("mission_refs", nargs="+", metavar="MISSION", help=f"mission IDs or unique prefixes of {MIN_MISSION_PREFIX}+ characters")
+    wait.add_argument("mission_refs", nargs="*", metavar="MISSION", help=f"mission IDs or unique prefixes of {MIN_MISSION_PREFIX}+ characters")
+    wait.add_argument("--group", metavar="GROUP", default=None, help="wait for every mission of this group instead of naming them")
     wait.add_argument("--for", dest="conditions", metavar="STATE[,STATE]", default=None, help="conditions to wait for: needs-you, finished or a mission status (default: needs-you,finished)")
     wait.add_argument("--any", action="store_true", help="return when one mission meets a condition instead of all of them")
     wait.add_argument("--timeout", metavar="SECONDS", type=float, default=None, help="give up after SECONDS with exit status 124; 0 checks once (default: no limit)")
@@ -701,7 +730,7 @@ class _FastParseFailed(Exception):
 
 def _parse_arguments(arguments: list[str]) -> argparse.Namespace:
     """Parse a command line; for ``mission create`` the words after ``--`` are the verifier command."""
-    if arguments[:2] == ["mission", "create"] and "--" in arguments:
+    if arguments[:2] in (["mission", "create"], ["group", "create"]) and "--" in arguments:
         cut = arguments.index("--")
         parsed = _parse_arguments_core(arguments[:cut])
         parsed.verifier_after_dashes = arguments[cut + 1:]

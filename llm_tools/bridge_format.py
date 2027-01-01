@@ -291,8 +291,11 @@ def _hold_text(budget: dict[str, Any], mission_id: str) -> tuple[str, str]:
         command = f"llm-bridge mission set --mission {short_id(mission_id)} --budget-runs N"
         fix = f"raise a limit with: {command} (or --budget-minutes, --budget-provider-changes, --budget-spend)"
     else:
-        command = f"llm-bridge start --mission {short_id(mission_id)}"
-        fix = f"fix the cause, then run: {command}"
+        # `start` leaves a live controller's hold in place; `resume` releases it and runs the setup again.
+        verb = "resume" if budget["hold_reason"] == "setup-failed" else "start"
+        command = f"llm-bridge {verb} --mission {short_id(mission_id)}"
+        change = f", or change the command with: llm-bridge mission set --mission {short_id(mission_id)} --setup CMD" if verb == "resume" else ""
+        fix = f"fix the cause{change}, then run: {command}"
     return f"{budget['hold_reason']}{detail} · {fix}", command
 
 
@@ -956,7 +959,11 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
     current = snapshot.get("current_task")
     if current and current.get("status") in {"READY", "QUEUED"} and not isinstance(snapshot.get("waiting"), dict):
         current = None  # nothing runs; the waiting task is the Next row
-    if current:
+    if snapshot.get("setting_up_since"):
+        since = _parse_time(snapshot["setting_up_since"])
+        age = f" · {duration((time.time() if now is None else now) - since)}" if since is not None else ""
+        lines.append(f"Current     setting up{age}")
+    elif current:
         operation = f" · operation {context['operation_status']}" if context.get("executing_operation") else ""
         if not operation and current.get("status") == "READY" and isinstance(snapshot.get("waiting"), dict):
             operation = " · waiting to start, no provider is running"
@@ -987,7 +994,10 @@ def format_status(snapshot: dict[str, Any], now: float | None = None) -> str:
         lines.extend(capacity)
     eligible = (snapshot.get("capacity") or {}).get("next_eligible_epoch")
     waiting = snapshot.get("waiting")
-    if isinstance(waiting, dict):
+    place = snapshot.get("group_place")
+    if place:
+        lines.append(f"Waiting     for a place in group {short_id(place['group'])} ({place['at_once']} at once)")
+    elif isinstance(waiting, dict):
         lines.append(f"Waiting     {format_waiting(waiting, mid, now)}")
     elif isinstance(eligible, (int, float)):
         lines.append(f"Waiting     next provider capacity in {duration(eligible - (time.time() if now is None else now))}")

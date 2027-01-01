@@ -85,7 +85,8 @@ Three facts explain most of Bridge's behaviour:
    bring the work back from the repository with `git merge bridge/<name>-<id>`.
    `llm-bridge mission delete` removes the worktree and branch when the worktree
    has no uncommitted changes and no git-ignored files (such as `.env` or a local
-   database), and its HEAD and the mission branch are merged into the branch the
+   database; dependency and cache folders such as `node_modules` and `__pycache__`
+   do not count, see [groups.md](groups.md)), and its HEAD and the mission branch are merged into the branch the
    mission was created from. Otherwise it refuses (exit 4) and names the
    worktree, the branch, up to five ignored files and the merge and discard
    commands; `--force` deletes the mission and keeps the worktree and branch.
