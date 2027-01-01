@@ -76,3 +76,16 @@ test("signing out while the palette chunk loads throws nothing", async ({ page }
   await page.waitForLoadState("networkidle");
   expect(errors).toEqual([]);
 });
+
+test("a chunk that cannot be loaded says so and throws nothing", async ({ page }) => {
+  await mockApp(page, IN);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await page.route(/\/chunk-[A-Z0-9]+\.js$/, (route) => route.abort());
+  await page.keyboard.press("Control+k");
+  await expect(page.locator("#toasts")).toContainText("Part of the page did not load. Reload the page.");
+  expect(errors).toEqual([]);
+});

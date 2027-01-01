@@ -31,6 +31,17 @@ export function reportOutcome(r: { outcome: string; message: string }, did: stri
   return ok;
 }
 
+// A chunk that cannot be fetched rejects its import(). Every import without a handler of its own ends up here. A page that is going away
+// (a session ends by loading it anew) aborts the chunks it was still fetching: that is not a load failure.
+let leaving = false;
+export const leavingPage = (): void => void (leaving = true);
+globalThis.addEventListener?.("unhandledrejection", (e) => {
+  // Chromium and Firefox name the "dynamically imported module", WebKit says "Importing a module script failed".
+  if (!/imported module|module script/.test(String(e.reason))) return;
+  e.preventDefault();
+  if (!leaving) announce("Part of the page did not load. Reload the page.", "error");
+});
+
 // One observer for the life of the document: observing the same element again replaces the options and adds nothing.
 let watcher: MutationObserver | undefined; // made on first use: specs import this module under Node
 
