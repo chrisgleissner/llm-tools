@@ -11,9 +11,11 @@ operation ID never becomes active again, so a stale answer can only keep a place
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
 from typing import TYPE_CHECKING, Any, Collection, ContextManager
+
+if TYPE_CHECKING:
+    import sqlite3
 
 _ACTIVE = "('INTENT','PREPARED','RUNNING')"
 # In the base schema. A database of version 11 without them gets them at its next writable open;

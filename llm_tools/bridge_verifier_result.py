@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import sqlite3
 
 OUTPUT_TAIL_BYTES = 256 * 1024
 _WORDS = {"timeout": "timed out", "interrupted": "interrupted", "output-too-large": "too much output", "verifier-modified": "its files changed, so it was not run"}
