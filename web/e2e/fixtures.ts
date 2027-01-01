@@ -158,6 +158,14 @@ export async function navTo(page: Page, name: "Overview" | "Inbox" | "Workers" |
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: name === "Overview" ? "Inbox" : name, exact: true }).click();
 }
 
+/** Answer the "Verify it is you" dialog that the first sensitive action after signing in opens. */
+export async function verifyIdentity(page: Page, password = PASSWORD): Promise<void> {
+  const dialog = page.getByRole("dialog", { name: "Verify it is you" });
+  await dialog.getByLabel("Password", { exact: true }).fill(password);
+  await dialog.getByRole("button", { name: "Verify" }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
 export async function loginViaUi(page: Page, username = "admin", password = PASSWORD): Promise<void> {
   await page.goto("/login");
   await page.getByLabel("Username", { exact: true }).fill(username);

@@ -244,7 +244,7 @@ export function account(root: HTMLElement, opts: AccountOpts): () => void {
   root.append(
     h("h1", {}, "Account"),
     answers.el,
-    hc("div", "account-col", session, form, ...securityPanels(me, opts.signOut), tokenManagement(), ...(me?.passkey_canonical_origin ? [passkeyList(), passkeyReenrollment()] : []), passkeyGuidance),
+    hc("div", "account-col", session, form, tokenManagement(), ...(me?.passkey_canonical_origin ? [passkeyList(), passkeyReenrollment()] : []), passkeyGuidance, ...securityPanels(me, opts.signOut)),
   );
   return () => {};
 }

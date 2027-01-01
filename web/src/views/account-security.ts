@@ -16,7 +16,7 @@ const time = (secs: number): string => absTime(new Date(secs * 1000));
 function authenticator(enabled: boolean): HTMLElement {
   const status = h("p", { role: "status", "aria-live": "polite" });
   const body = h("div", {});
-  const password = field("totp-password", "Current password", "password", { autocomplete: "current-password", required: true });
+  const password = field("totp-password", "Password for the authenticator app", "password", { autocomplete: "current-password", required: true });
   const code = field("totp-code", "Authenticator code", "text", { autocomplete: "one-time-code", inputmode: "numeric", maxlength: 16 });
   const form = (label: string, children: Node[], run: () => Promise<void>): HTMLFormElement => {
     const submit = h("button", { type: "submit", class: "btn" }, label);
@@ -94,7 +94,7 @@ function sessions(signOut: () => void): HTMLElement {
           { "data-session": session.id },
           hc("strong", "nowrap", session.current ? "This session" : "Other session"),
           hc("span", "muted small", `Signed in ${time(session.created_at)}, last used ${time(session.last_seen)}, ${session.remember ? "remembered device" : "not remembered"}`),
-          button(session.current ? "Sign out here" : "Sign out", () => void revoke(), { kind: "ghost" }),
+          button(session.current ? "End this session" : "End session", () => void revoke(), { kind: "ghost" }),
         );
       }));
     } catch (err) {

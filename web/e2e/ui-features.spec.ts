@@ -1,5 +1,5 @@
 // Dashboard, lists, toasts, dialogs and shortcuts (WEB-003, WEB-004, WEB-005, WEB-006, WEB-010, WEB-011).
-import { expect, expectAccessible, expectNoHorizontalScroll, navTo, setupViaUi, test } from "./fixtures";
+import { expect, expectAccessible, expectNoHorizontalScroll, navTo, setupViaUi, test, verifyIdentity } from "./fixtures";
 import { showTab } from "./redesign/harness";
 import { havePython, startSeededWorker } from "./seed";
 
@@ -35,6 +35,9 @@ test.describe("workers page", () => {
     await expect(dialog.locator("#worker-name-error")).toContainText("lowercase letters");
     await dialog.getByLabel("Worker name").fill("build-1");
     await dialog.getByRole("button", { name: "Add worker" }).click();
+    await expect(page.getByRole("dialog", { name: "Verify it is you" })).toBeVisible();
+    await expectAccessible(page, "verify identity dialog");
+    await verifyIdentity(page);
     const result = page.getByRole("dialog", { name: "Worker added" });
     await expect(result.locator("#worker-token")).toHaveText(/^[A-Za-z0-9_-]{43}$/);
     await expect(result).toContainText("llm-bridge worker enroll --name build-1");

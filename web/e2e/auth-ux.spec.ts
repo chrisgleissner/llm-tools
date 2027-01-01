@@ -1,5 +1,17 @@
 // First-run registration, sign-in, sessions and the account menu (AUTH-002, AUTH-005, AUTH-006, WEB-003, WEB-009).
-import { expect, expectAccessible, loginViaUi, navTo, PASSWORD, setupViaUi, signOutViaUi, test } from "./fixtures";
+import { expect, expectAccessible, loginViaUi, navTo, PASSWORD, setupViaUi, signOutViaUi, test, verifyIdentity } from "./fixtures";
+import { createHmac } from "node:crypto";
+
+/** The RFC 6238 code of a Base32 secret, `offset` seconds from now. */
+function totp(secret: string, offset: number): string {
+  const bits = [...secret].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  const key = Buffer.from(bits.match(/.{8}/g)!.map((byte) => parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor((Date.now() / 1000 + offset) / 30)));
+  const mac = createHmac("sha1", key).update(counter).digest();
+  const at = mac[mac.length - 1]! & 0x0f;
+  return String((mac.readUInt32BE(at) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
 
 test.describe("first-run registration", () => {
   test("explains the setup token, states the policy, shows strength live and validates inline", async ({ page, coord }) => {
@@ -149,6 +161,7 @@ test.describe("sign-in", () => {
     await form.getByLabel("Token name").fill("banner-test");
     await form.getByLabel("Allowed client networks (optional)").fill("192.0.2.0/24");
     await form.getByRole("button", { name: "Create token" }).click();
+    await verifyIdentity(page);
     await page.getByRole("dialog", { name: "Token created" }).getByRole("button", { name: "Done" }).click();
     await expect(page.getByRole("list", { name: "API tokens" })).toContainText("Networks 192.0.2.0/24");
     // The notices are behind a header button with their count (no banner above the page: a late notice would move the content).
@@ -159,6 +172,34 @@ test.describe("sign-in", () => {
     const count = await dismiss.count();
     await dismiss.first().click();
     await expect(dismiss).toHaveCount(count - 1);
+  });
+
+  test("the authenticator app is set up, asked for at sign-in, and the session and audit lists show it", async ({ page, coord }) => {
+    await setupViaUi(page, coord);
+    await page.goto("/account");
+    await page.getByLabel("Password for the authenticator app").fill(PASSWORD);
+    await page.getByRole("button", { name: "Set up" }).click();
+    const secret = (await page.locator("#totp-secret").textContent()) ?? "";
+    // Each code works once, so setting up uses the previous 30-second step and signing in the current one.
+    await page.getByLabel("Authenticator code", { exact: true }).fill(totp(secret, -30));
+    await page.getByRole("button", { name: "Turn on" }).click();
+    const codes = page.getByRole("dialog", { name: "Recovery codes" });
+    await expect(codes.locator("code")).toContainText("-");
+    await expectAccessible(page, "recovery codes dialog");
+    await codes.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("list", { name: "Signed-in sessions" })).toContainText("This session");
+    await page.getByRole("button", { name: "Show audit log" }).click();
+    const audit = page.getByRole("dialog", { name: "Audit log" });
+    await expect(audit).toContainText("totp.enabled");
+    await expect(audit).toContainText("The hash chain is intact.");
+    await expectAccessible(page, "audit log");
+    await audit.getByRole("button", { name: "Close" }).click();
+    await signOutViaUi(page);
+    await page.getByLabel("Username", { exact: true }).fill("admin");
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+    await page.getByLabel("Authenticator or recovery code").fill(totp(secret, 0));
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
   });
 
   test("slow password sign-in shows visible announced progress until the server responds", async ({ page, coord }) => {
@@ -365,6 +406,7 @@ test.describe("account menu and password change", () => {
     await form.getByLabel("read", { exact: true }).uncheck();
     await form.getByLabel("operate", { exact: true }).check();
     await form.getByRole("button", { name: "Create token" }).click();
+    await verifyIdentity(page);
     const shown = page.getByRole("dialog", { name: "Token created" });
     const secret = shown.locator(".token-secret code");
     await expect(secret).toContainText(/^.{30,}$/);
@@ -394,6 +436,7 @@ test.describe("account menu and password change", () => {
     await workers.selectOption("token-worker-a");
     await form.getByLabel("Token name").fill("worker-limited-key");
     await form.getByRole("button", { name: "Create token" }).click();
+    await verifyIdentity(page);
     await page.getByRole("dialog", { name: "Token created" }).getByRole("button", { name: "Done" }).click();
     await expect(page.getByRole("list", { name: "API tokens" })).toContainText("Workers token-worker-a");
     await expect(page.getByRole("list", { name: "API tokens" })).not.toContainText("Workers token-worker-b");
