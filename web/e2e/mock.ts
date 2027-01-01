@@ -1,6 +1,6 @@
 // Deterministic API for screenshot and accessibility tests: every /api/v1 call is answered from fixed data and the
 // clock is fixed. The page itself is the real built application served by the real coordinator.
-import type { Page, Route, WebSocketRoute } from "@playwright/test";
+import { expect, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 
 export const NOW = new Date("2026-11-05T12:00:00Z");
 const nowS = Math.floor(NOW.getTime() / 1000);
@@ -639,4 +639,16 @@ export async function mockApp(page: Page, opts: MockOptions): Promise<Mock> {
     },
     closeTerminals: () => { for (const ws of terminalRoutes) { try { ws.close({ code: 1006, reason: "closed by test" }); } catch { /* already closed */ } } },
   };
+}
+
+// A fake clock moves the page's timers, not the network: a test waits for what the page shows or has fetched before it steps the clock on.
+/** The console has its first lists and a usage answer: the header shows the capacity of a provider. */
+export const listsShown = (page: Page): Promise<void> => expect(page.locator("#capacity")).toContainText("Claude");
+
+/** Change a worker, tell the console through the stream, and return once the console has read both lists again. */
+export async function changeWorker(page: Page, app: Mock, name: string, patch: { state: "online" | "offline"; last_seen?: number }): Promise<void> {
+  app.setWorker(name, patch);
+  const reads = ["workers", "missions"].map((list) => page.waitForResponse((r) => r.url().endsWith(`/api/v1/${list}`)));
+  app.emitStream({ type: "worker", worker: name, state: patch.state });
+  await Promise.all(reads.map(async (read) => (await read).finished()));
 }

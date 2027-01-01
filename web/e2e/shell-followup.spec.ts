@@ -1,7 +1,7 @@
 // Review follow-up for the palette, the two alerts and the focus after a route change (PRD-017, PRD-018, PRD-019).
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { MISSIONS, mockApp } from "./mock";
+import { changeWorker, listsShown, MISSIONS, mockApp } from "./mock";
 
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 const IN = { auth: "in" } as const;
@@ -12,12 +12,16 @@ const OFFLINE_TEXT = /Worker alpha has been offline for/;
 
 async function openPalette(page: Page): Promise<void> {
   await expect(page.locator("#conn")).toContainText("Live");
+  await listsShown(page);
   await page.keyboard.press(`${mod}+k`);
   await expect(page.getByRole("dialog", { name: "Command palette" }).getByRole("combobox")).toBeFocused();
 }
 
 // The alerts chunk is loaded after the first paint; it takes the workers that are offline at that moment as already known. It fills the offer panel when it is there.
-const alertsReady = (page: import("@playwright/test").Page) => expect(page.locator(".notify-offer")).toBeAttached();
+const alertsReady = async (page: Page) => {
+  await expect(page.locator(".notify-offer")).toBeAttached();
+  await listsShown(page);
+};
 
 test.describe("palette page actions", () => {
   test("an action whose button was redrawn away does nothing and says so", async ({ page }) => {
@@ -79,26 +83,21 @@ test.describe("alert duplicates", () => {
     await expect(page.locator("#conn")).toContainText("Live");
     await page.clock.runFor(2000);
     await alertsReady(page);
-    app.setWorker("alpha", { state: "offline" });
-    app.emitStream({ type: "worker", worker: "alpha", state: "offline" });
+    await changeWorker(page, app, "alpha", { state: "offline" });
     await page.clock.runFor(6 * 60_000);
     await expect(page.locator("#toasts").getByText(OFFLINE_TEXT)).toHaveCount(1);
     // One toast shows at a time: dismiss it, so that a second announcement would be visible.
     await page.getByRole("button", { name: "Dismiss notification" }).click();
     await expect(page.locator("#toasts").getByText(OFFLINE_TEXT)).toHaveCount(0);
-    app.setWorker("alpha", { state: "online", last_seen: await pageNow(page) });
-    app.emitStream({ type: "worker", worker: "alpha", state: "online" });
+    await changeWorker(page, app, "alpha", { state: "online", last_seen: await pageNow(page) });
     await page.clock.runFor(5000);
-    app.setWorker("alpha", { state: "offline", last_seen: await pageNow(page) });
-    app.emitStream({ type: "worker", worker: "alpha", state: "offline" });
+    await changeWorker(page, app, "alpha", { state: "offline", last_seen: await pageNow(page) });
     await page.clock.runFor(6 * 60_000);
     await expect(page.locator("#toasts").getByText(OFFLINE_TEXT), "the second drop is inside the cooldown").toHaveCount(0);
     await page.clock.runFor(31 * 60_000);
-    app.setWorker("alpha", { state: "online", last_seen: await pageNow(page) });
-    app.emitStream({ type: "worker", worker: "alpha", state: "online" });
+    await changeWorker(page, app, "alpha", { state: "online", last_seen: await pageNow(page) });
     await page.clock.runFor(5000);
-    app.setWorker("alpha", { state: "offline", last_seen: await pageNow(page) });
-    app.emitStream({ type: "worker", worker: "alpha", state: "offline" });
+    await changeWorker(page, app, "alpha", { state: "offline", last_seen: await pageNow(page) });
     await page.clock.runFor(6 * 60_000);
     await expect(page.locator("#toasts").getByText(OFFLINE_TEXT), "after the cooldown a new drop is announced").toHaveCount(1);
   });
@@ -116,8 +115,7 @@ test.describe("alert duplicates", () => {
     await second.clock.runFor(2000);
     await alertsReady(second);
     for (const [p, m] of [[page, a], [second, b]] as const) {
-      m.setWorker("alpha", { state: "offline" });
-      m.emitStream({ type: "worker", worker: "alpha", state: "offline" });
+      await changeWorker(p, m, "alpha", { state: "offline" });
       await p.clock.runFor(6 * 60_000);
     }
     const first = await page.locator("#toasts").getByText(OFFLINE_TEXT).count();
@@ -135,13 +133,15 @@ test("a limit that lifts on another worker is not the lifting of the first worke
   await expect(page.locator("#capacity")).toContainText("Claude");
   // Claude waits on alpha (the worker the chips read). When alpha goes away the chips read gamma, where Claude is ready: that is another worker, not a lifted limit.
   app.setProviderReady("claude", true, "gamma");
-  app.setWorker("alpha", { state: "offline" });
-  app.emitStream({ type: "worker", worker: "alpha", state: "offline" });
+  await changeWorker(page, app, "alpha", { state: "offline" });
   await page.clock.runFor(2 * 60_000);
+  const claude = page.locator("#capacity .cap-chip", { hasText: "Claude" });
+  await expect(claude, "gamma has been read: Claude is ready there").not.toHaveClass(/waiting/);
   await expect(page.locator("#toasts")).not.toContainText("capacity again");
   // The same worker going from waiting to ready is announced.
   app.setProviderReady("claude", false, "gamma");
   await page.clock.runFor(61_000);
+  await expect(claude, "the console has seen Claude waiting on gamma").toHaveClass(/waiting/);
   app.setProviderReady("claude", true, "gamma");
   await page.clock.runFor(61_000);
   await expect(page.locator("#toasts")).toContainText("Claude has capacity again");
@@ -155,7 +155,8 @@ test.describe("focus after a route change", () => {
     let block = true;
     await page.route("**/chunk-*.js", (route) => (block ? route.abort() : route.continue()));
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Workers", exact: true }).click();
-    const retry = page.getByRole("button", { name: "Retry" });
+    // Exact, and inside the error block: until the new page replaces it, the Inbox has a "Retry task 2 of ..." button.
+    const retry = page.locator(".error-block").getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toBeVisible();
     block = false;
     await retry.click();

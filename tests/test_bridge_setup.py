@@ -129,8 +129,7 @@ def test_f3_ignored_setup_files_do_not_keep_a_merged_worktree(world, capsys) -> 
     wait_for(lambda: _mission(mission_id)["status"] == "COMPLETED", timeout=60, message="the mission finishes")
     wait_for(lambda: _free(mission_id), timeout=60, message="the controller exits")
     worktree = Path(_mission(mission_id)["worktree_path"])
-    _git(worktree, "add", "-A")
-    _git(worktree, "commit", "-q", "-m", "work")
+    assert not _git(worktree, "status", "--porcelain").strip()  # Bridge committed the verified task
     code, _out, err = _run(capsys, "mission", "delete", mission_id, "--yes")
     assert code == 4 and "not merged" in err, err
     _git(world.repo, "merge", "-q", _mission(mission_id)["branch"])
@@ -224,8 +223,7 @@ def _merged_mission(world, capsys, setup: str, ignore: str) -> tuple[str, Path]:
     wait_for(lambda: _mission(mission_id)["status"] == "COMPLETED", timeout=60, message="the mission finishes")
     wait_for(lambda: _free(mission_id), timeout=60, message="the controller exits")
     worktree = Path(_mission(mission_id)["worktree_path"])
-    _git(worktree, "add", "-A")
-    _git(worktree, "commit", "-q", "-m", "work")
+    assert not _git(worktree, "status", "--porcelain").strip()  # Bridge committed the verified task
     _git(world.repo, "merge", "-q", _mission(mission_id)["branch"])
     return mission_id, worktree
 
