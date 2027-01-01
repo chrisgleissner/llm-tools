@@ -61,6 +61,9 @@ pub struct Config {
     pub mutation_limit_per_token: usize,
     /// Authenticated mutation budget per client address in a rolling 60-second window.
     pub mutation_limit_per_address: usize,
+    /// Coordinator-wide authenticated mutation budget in a rolling 60-second window. Absent under
+    /// Internet exposure, it is 300, so that an existing configuration still starts.
+    pub mutation_limit_global: usize,
     /// Maximum lifetime for a newly-created API token, in days (0/no expiry remains LAN-only).
     pub max_token_lifetime_days: u32,
     /// Hours between automatic database backups (PRD-013). 0 turns automatic backups off.
@@ -127,6 +130,7 @@ impl Default for Config {
             ws_idle_timeout_secs: 90,
             mutation_limit_per_token: 30,
             mutation_limit_per_address: 120,
+            mutation_limit_global: crate::auth::DEFAULT_GLOBAL_MUTATION_LIMIT_PER_MINUTE,
             max_token_lifetime_days: 3650,
             backup_interval_hours: 24,
             backup_keep: 7,
@@ -212,6 +216,8 @@ pub fn config_text_for_exposure(bind: &str, exposure: Exposure) -> String {
     # Authenticated mutation budget per token and client address per rolling 60 seconds.\n\
     mutation_limit_per_token = {}\n\
     mutation_limit_per_address = {}\n\
+    # Coordinator-wide budget for all signed-in writes together (internet exposure: at most 300).\n\
+    mutation_limit_global = {}\n\
     # Maximum lifetime for newly created API tokens, in days (up to ten years).\n\
     max_token_lifetime_days = {}\n\
     # Automatic database backups: hours between backups (0 = off), how many to keep, and the\n\
@@ -233,6 +239,11 @@ pub fn config_text_for_exposure(bind: &str, exposure: Exposure) -> String {
         d.ws_idle_timeout_secs,
         d.mutation_limit_per_token,
         d.mutation_limit_per_address,
+        if exposure == "internet" {
+            crate::auth::INTERNET_GLOBAL_MUTATION_LIMIT_PER_MINUTE
+        } else {
+            d.mutation_limit_global
+        },
         d.max_token_lifetime_days,
         d.backup_interval_hours,
         d.backup_keep
@@ -377,8 +388,12 @@ impl Config {
         if self.tls_cert_file.is_none() && !self.tls_terminator {
             missing.push("a public TLS certificate or trusted TLS terminator (tls_cert_file or tls_terminator = true)");
         }
-        if self.mutation_limit_per_token > 10 || self.mutation_limit_per_address > 60 || self.max_connections > 128 {
-            missing.push("stricter Internet rate and connection limits (per-token <= 10, per-address <= 60, max_connections <= 128)");
+        if self.mutation_limit_per_token > 10
+            || self.mutation_limit_per_address > 60
+            || self.mutation_limit_global > crate::auth::INTERNET_GLOBAL_MUTATION_LIMIT_PER_MINUTE
+            || self.max_connections > 128
+        {
+            missing.push("stricter Internet rate and connection limits (per-token <= 10, per-address <= 60, global <= 300, max_connections <= 128)");
         }
         if self.security_webhook_url.is_none() {
             missing.push("security notifications (security_webhook_url)");
@@ -460,6 +475,30 @@ mod tests {
             assert_eq!(std::fs::read_to_string(path.join("config.toml")).unwrap(), format!("# config {index}\n"));
             std::fs::remove_dir_all(path).unwrap();
         }
+    }
+
+    #[test]
+    fn an_internet_configuration_without_a_global_limit_still_loads() {
+        // An upgrade adds the setting: a working Internet configuration must not need an edit.
+        let text = config_text_for_exposure("0.0.0.0:8443", Exposure::Internet)
+            .replace("mutation_limit_global = 300\n", "")
+            .replace("mutation_limit_per_token = 30", "mutation_limit_per_token = 10")
+            .replace("mutation_limit_per_address = 120", "mutation_limit_per_address = 60")
+            .replace("max_connections = 256", "max_connections = 128")
+            .replace("max_token_lifetime_days = 3650", "max_token_lifetime_days = 90")
+            .replace("tls_terminator = false", "tls_terminator = true")
+            .replace("# security_webhook_url", "security_webhook_url");
+        let text = text + "public_origin = \"https://bridge.example.test\"\n";
+        let cfg = crate::config_check::evaluate(
+            &text,
+            &|_| None,
+            crate::config_check::CheckOptions {
+                check_paths: false,
+                require_lan: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(cfg.mutation_limit_global, 300);
     }
 
     #[test]
@@ -548,6 +587,7 @@ mod tests {
             tls_terminator: true,
             mutation_limit_per_token: 10,
             mutation_limit_per_address: 60,
+            mutation_limit_global: 300,
             max_connections: 128,
             security_webhook_url: Some("https://notify.example.test/events".into()),
             ..Config::default()
@@ -575,6 +615,10 @@ mod tests {
             .validate_internet_static()
             .unwrap_err()
             .contains("stricter Internet rate and connection limits"));
+
+        let mut bad = ready.clone();
+        bad.mutation_limit_global = 301;
+        assert!(bad.validate_internet_static().unwrap_err().contains("global <= 300"));
 
         let mut bad = ready;
         bad.security_webhook_url = None;

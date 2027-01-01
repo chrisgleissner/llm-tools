@@ -70,6 +70,29 @@ async fn tls13_is_the_default_and_tls12_requires_explicit_opt_in() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn internal_server_certificate_validity_stays_below_398_days() {
+    if !matches!(Command::new("openssl").arg("version").output(), Ok(o) if o.status.success()) {
+        assert!(!cfg!(target_os = "linux"), "the openssl command line tool is needed for this test on Linux");
+        eprintln!("skipped: no OpenSSL command line tool on this platform");
+        return;
+    }
+    let dir = init_with("localhost", "127.0.0.1");
+    let days = |flag: &str| -> i64 {
+        let output = Command::new("openssl")
+            .args(["x509", "-in"])
+            .arg(dir.join("server.pem"))
+            .args(["-noout", flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        days_since_epoch(String::from_utf8_lossy(&output.stdout).trim().split('=').nth(1).unwrap())
+    };
+    let validity = days("-enddate") - days("-startdate");
+    assert!(validity > 0 && validity <= 398, "server leaf validity is {validity} days");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[tokio::test]
 async fn configured_certificate_files_reload_for_new_tls_handshakes() {
     use rustls::pki_types::{pem::PemObject, ServerName};

@@ -437,7 +437,7 @@ pub async fn worker(
     let worker = match token.map(|t| st.db.worker_by_token(&sha256_hex(t))) {
         Some(Ok(Some(w))) => w,
         Some(Err(e)) => {
-            eprintln!("database error: {e}");
+            eprintln!("database error: {}", crate::db::error_class(&e));
             return if crate::db::is_busy(&e) {
                 fail(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -458,7 +458,7 @@ pub async fn worker(
             Ok(true) => {}
             Ok(false) => return fail(StatusCode::UNAUTHORIZED, "unauthorized", "worker client certificate does not match token"),
             Err(e) => {
-                eprintln!("database error: {e}");
+                eprintln!("database error: {}", crate::db::error_class(&e));
                 return if crate::db::is_busy(&e) {
                     fail(
                         StatusCode::SERVICE_UNAVAILABLE,

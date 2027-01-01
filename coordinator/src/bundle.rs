@@ -21,6 +21,11 @@ pub struct LogEvent {
 /// Matching uses `message.starts_with(prefix)`; the longest matching prefix wins.
 pub const LOG_EVENTS: &[LogEvent] = &[
     LogEvent {
+        id: "internal_error",
+        level: "error",
+        prefix: "coordinator internal error correlation_id=",
+    },
+    LogEvent {
         id: "database_error",
         level: "error",
         prefix: "database error: ",
@@ -231,6 +236,7 @@ pub fn config_view(value: &Value) -> Value {
                 | "ws_idle_timeout_secs"
                 | "mutation_limit_per_token"
                 | "mutation_limit_per_address"
+                | "mutation_limit_global"
                 | "max_token_lifetime_days"
                 | "backup_interval_hours"
                 | "backup_keep"

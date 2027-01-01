@@ -12,6 +12,15 @@ use std::time::{Duration, Instant};
 
 pub const MIN_PASSWORD_LEN: usize = 12;
 pub const MAX_PASSWORD_LEN: usize = 256;
+/// Limiter key shared by every authenticated write.
+pub const GLOBAL_MUTATION_BUDGET_KEY: &str = "global:mutations";
+pub const DEFAULT_GLOBAL_MUTATION_LIMIT_PER_MINUTE: usize = 600;
+/// Internet exposure allows at most this coordinator-wide budget.
+pub const INTERNET_GLOBAL_MUTATION_LIMIT_PER_MINUTE: usize = 300;
+/// Longest refusal a repeatedly failing address is given.
+const MAX_BACKOFF: Duration = Duration::from_secs(900);
+/// Earlier refusals are forgotten this long after the last one.
+const STRIKE_MEMORY: Duration = Duration::from_secs(3600);
 
 fn argon() -> Argon2<'static> {
     // 19 MiB, t=2, p=1 (coordinator.md "Storage").
@@ -78,6 +87,11 @@ pub fn addr_key(ip: &std::net::IpAddr) -> String {
 struct Entry {
     failures: VecDeque<Instant>,
     in_flight: usize,
+    /// Refusals of a full address key, and the refusal that is running. User-name keys never
+    /// get these: anyone can fill them, and a growing block would help to lock the user out.
+    strikes: u32,
+    strike_expires: Option<Instant>,
+    blocked_until: Option<Instant>,
 }
 
 /// Sliding-window limiter: at most `limit` failures per `window` per key. An attempt reserves a
@@ -174,6 +188,34 @@ impl RateLimiter {
         }
     }
 
+    /// Seconds to wait, or `None` when the key admits another attempt.
+    fn refusal(&self, key: &str, e: &mut Entry, now: Instant) -> Option<u64> {
+        Self::expire(e, now, self.window);
+        if e.strike_expires.is_some_and(|expires| expires <= now) {
+            e.strikes = 0;
+            e.strike_expires = None;
+        }
+        let seconds = |d: Duration| (d.as_secs() + u64::from(d.subsec_nanos() > 0)).max(1);
+        if let Some(until) = e.blocked_until.filter(|until| *until > now) {
+            return Some(seconds(until.duration_since(now)));
+        }
+        if key.starts_with("ip:") && e.failures.len() >= self.limit {
+            e.strikes = e.strikes.saturating_add(1);
+            let backoff = self.window.max(Duration::from_secs(1)).saturating_mul(1 << (e.strikes - 1).min(6));
+            let backoff = backoff.min(MAX_BACKOFF.max(self.window));
+            e.strike_expires = Some(now + STRIKE_MEMORY);
+            e.blocked_until = Some(now + backoff);
+            return Some(seconds(backoff));
+        }
+        if e.failures.len() + e.in_flight >= self.limit {
+            return Some(match e.failures.front() {
+                Some(oldest) => self.window.saturating_sub(now.duration_since(*oldest)).as_secs() + 1,
+                None => 1, // only in-flight attempts: they finish within seconds
+            });
+        }
+        None
+    }
+
     fn prune(map: &mut HashMap<String, Entry>, now: Instant, window: Duration) {
         map.retain(|_, e| {
             Self::expire(e, now, window);
@@ -190,12 +232,8 @@ impl RateLimiter {
         for k in keys {
             match m.get_mut(k) {
                 Some(e) => {
-                    Self::expire(e, now, self.window);
-                    if e.failures.len() + e.in_flight >= self.limit {
-                        return Err(match e.failures.front() {
-                            Some(oldest) => self.window.saturating_sub(now.duration_since(*oldest)).as_secs() + 1,
-                            None => 1, // only in-flight attempts: they finish within seconds
-                        });
+                    if let Some(retry) = self.refusal(k, e, now) {
+                        return Err(retry);
                     }
                 }
                 None => new_keys += 1,
@@ -234,7 +272,7 @@ impl RateLimiter {
                         e.failures.pop_front();
                     }
                 }
-                if e.failures.is_empty() && e.in_flight == 0 {
+                if e.failures.is_empty() && e.in_flight == 0 && e.strikes == 0 {
                     m.remove(k);
                 }
             }

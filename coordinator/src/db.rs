@@ -179,6 +179,15 @@ pub(crate) fn busy(message: &str) -> rusqlite::Error {
 }
 
 /// True when an insert failed because a row with the same key already exists.
+/// What kind of storage error this is, for the log. SQLite's message text can name paths,
+/// columns or values, so only the result code is written.
+pub(crate) fn error_class(e: &rusqlite::Error) -> String {
+    match e.sqlite_error_code() {
+        Some(code) => format!("{code:?}"),
+        None => "not a SQLite result".to_string(),
+    }
+}
+
 pub(crate) fn is_duplicate_key(e: &rusqlite::Error) -> bool {
     matches!(
         e,
@@ -2506,7 +2515,7 @@ impl Db {
     /// transactional variants (`command_insert_audited`) so that the action fails with the audit.
     pub fn audit(&self, actor: &str, action: &str, detail: &str, remote: &str) {
         if let Err(e) = self.audit_checked(actor, action, detail, remote) {
-            eprintln!("bridge-coordinator: audit write failed for {action}: {e}");
+            eprintln!("bridge-coordinator: audit write failed for {action}: {}", error_class(&e));
         }
     }
 

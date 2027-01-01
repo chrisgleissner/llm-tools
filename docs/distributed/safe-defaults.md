@@ -132,6 +132,7 @@ column holds the value as JSON text.
 | `ws_idle_timeout_secs` | `90` | Closing silent WebSockets after three ping intervals reclaims resources while allowing time for replies. |
 | `mutation_limit_per_token` | `30` | A per-token mutation budget limits the damage from a looping or compromised client. |
 | `mutation_limit_per_address` | `120` | An address-wide mutation budget bounds aggregate writes across tokens from one client address. |
+| `mutation_limit_global` | `600` | A coordinator-wide budget bounds signed-in writes from many addresses and tokens together; Internet exposure allows at most, and defaults to, `300`. Sign-in does not count against it. |
 | `max_token_lifetime_days` | `3650` | Ten years is a lifetime ceiling while token creation defaults to 90 days. |
 | `backup_interval_hours` | `24` | Daily automatic backups are on by default to limit data loss. |
 | `backup_keep` | `7` | Keeping seven automatic backups provides recovery history with bounded storage. |

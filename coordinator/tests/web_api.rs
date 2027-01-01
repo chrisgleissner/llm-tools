@@ -835,6 +835,27 @@ async fn passkey_routes_stay_unavailable_on_ip_origins_and_unknown_credentials_f
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn unknown_task_fields_event_parameters_and_method_overrides_are_rejected() {
+    let env = boot().await;
+    let api = env.admin().await;
+    let (status, body) = api
+        .post("/api/v1/missions/m1/tasks?worker=w1", json!({"title":"t","prompt":"p","admin":true}))
+        .await;
+    assert_eq!((status, body["code"].as_str()), (400, Some("invalid-request")), "{body}");
+    assert!(body["detail"].as_str().unwrap().contains("unknown field admin"), "{body}");
+
+    assert_eq!(api.get("/api/v1/events?worker=w1&after=0&limit=1").await.0, 200);
+    let (status, body) = api.get("/api/v1/events?debug=1").await;
+    assert_eq!((status, body["code"].as_str()), (400, Some("invalid-request")));
+
+    for header in ["x-http-method-override", "x-method-override", "x-http-method"] {
+        let (status, body) = api.send(api.rb(Method::GET, "/api/v1/events").header(header, "DELETE")).await;
+        assert_eq!((status, body["code"].as_str()), (400, Some("invalid-request")), "{header}");
+    }
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn bearer_mutations_are_rate_limited_and_audited_without_logging_the_secret() {
     let env = boot().await;
     let admin = env.admin().await;

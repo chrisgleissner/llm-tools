@@ -91,9 +91,19 @@ pub fn err(status: StatusCode, code: &'static str, message: impl Into<String>) -
     }
 }
 
+pub(crate) const CORRELATION_HEADER: &str = "x-correlation-id";
+
+/// A random ID for one 5xx answer, written to the log so that an operator can match a client's
+/// report to the log lines around it. The line holds nothing taken from the request.
+pub(crate) fn correlation_id(status: StatusCode, code: &str) -> String {
+    let id = auth::random_token();
+    eprintln!("coordinator internal error correlation_id={id} status={} code={code}", status.as_u16());
+    id
+}
+
 impl From<rusqlite::Error> for ApiError {
     fn from(e: rusqlite::Error) -> Self {
-        eprintln!("database error: {e}");
+        eprintln!("database error: {}", crate::db::error_class(&e));
         if crate::db::is_busy(&e) {
             let mut busy = err(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -110,18 +120,30 @@ impl From<rusqlite::Error> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.status;
+        // A 500 is a fault inside the coordinator: its message may come from a library and name
+        // paths or queries, so the response carries none of it. Other codes are chosen by this
+        // code and stay, because clients act on them (`database-busy`, `worker-offline`).
+        let internal = status == StatusCode::INTERNAL_SERVER_ERROR;
+        let message = if internal { "internal error".to_string() } else { self.message };
         let mut body = json!({
             "type": format!("https://llm-tools.dev/problems/{}", self.code),
             "title": "Coordinator request failed",
             "status": status.as_u16(),
-            "detail": self.message,
+            "detail": message,
             "code": self.code,
-            "error": {"code": self.code, "message": self.message}
+            "error": {"code": self.code, "message": message}
         });
-        if let Some(details) = self.details {
+        if let Some(details) = self.details.filter(|_| !internal) {
             body["error"]["details"] = details;
         }
+        let correlation = status.is_server_error().then(|| correlation_id(status, self.code));
+        if let Some(id) = &correlation {
+            body["correlation_id"] = json!(id);
+        }
         let mut r = (status, axum::Json(body)).into_response();
+        if let Some(value) = correlation.and_then(|id| id.parse().ok()) {
+            r.headers_mut().insert(CORRELATION_HEADER, value);
+        }
         r.headers_mut()
             .insert(header::CONTENT_TYPE, "application/problem+json".parse().expect("static content type"));
         if let Some(s) = self.retry_after {
@@ -598,6 +620,7 @@ impl FromRequestParts<St> for Authed {
                 let keys = [
                     (format!("token:{name}"), st.cfg.mutation_limit_per_token),
                     (format!("address:{address_key}"), st.cfg.mutation_limit_per_address),
+                    (auth::GLOBAL_MUTATION_BUDGET_KEY.to_string(), st.cfg.mutation_limit_global),
                 ];
                 if let Some(retry_after) = st.mutation_limiter.check(&keys) {
                     let mut error = err(
@@ -611,7 +634,7 @@ impl FromRequestParts<St> for Authed {
             }
         }
         if matches!(&principal, Principal::Session { .. }) && !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
-            check_address_mutation_limit(st, &remote)?;
+            check_session_mutation_limit(st, &remote)?;
         }
         Ok(Authed(principal, remote))
     }
@@ -1328,11 +1351,25 @@ async fn passkey_assert_finish(State(st): State<St>, Remote(ip): Remote, headers
 /// Session mutations and public passkey ceremonies have no token-specific budget. Share the
 /// coordinator's bounded per-address mutation budget so either path stays bounded.
 fn check_address_mutation_limit(st: &St, remote: &str) -> Result<(), ApiError> {
+    check_mutation_limit(st, remote, false)
+}
+
+/// A signed-in write also counts against the coordinator-wide budget. Public passkey ceremonies do
+/// not: requests without credentials must not be able to use up the budget of signed-in writers.
+fn check_session_mutation_limit(st: &St, remote: &str) -> Result<(), ApiError> {
+    check_mutation_limit(st, remote, true)
+}
+
+fn check_mutation_limit(st: &St, remote: &str, authenticated: bool) -> Result<(), ApiError> {
     let address = remote
         .parse::<std::net::IpAddr>()
         .map(|ip| auth::addr_key(&ip))
         .unwrap_or_else(|_| "unknown".to_string());
-    if let Some(retry_after) = st.mutation_limiter.check(&[(format!("address:{address}"), st.cfg.mutation_limit_per_address)]) {
+    let mut keys = vec![(format!("address:{address}"), st.cfg.mutation_limit_per_address)];
+    if authenticated {
+        keys.push((auth::GLOBAL_MUTATION_BUDGET_KEY.to_string(), st.cfg.mutation_limit_global));
+    }
+    if let Some(retry_after) = st.mutation_limiter.check(&keys) {
         let mut error = err(
             StatusCode::TOO_MANY_REQUESTS,
             "mutation-rate-limit",
@@ -3162,6 +3199,9 @@ async fn mission_task_show(
 }
 
 async fn list_events(State(st): State<St>, _a: Authed, Query(q): Query<HashMap<String, String>>) -> ApiResult {
+    if q.keys().any(|k| !["worker", "after", "limit"].contains(&k.as_str())) {
+        return Err(err(StatusCode::BAD_REQUEST, "invalid-request", "unknown query parameter"));
+    }
     let num = |k: &str, default: u64| -> Result<u64, ApiError> {
         q.get(k).map_or(Ok(default), |v| {
             v.parse()
@@ -4323,6 +4363,35 @@ mod problem_tests {
         assert!(listener_group_allows(Health, "/healthz"));
         assert!(!listener_group_allows(Health, "/api/v1/health"));
     }
+
+    #[tokio::test]
+    async fn an_internal_error_is_generic_and_carries_a_correlation_id() {
+        let response = err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "no such table: secrets in /srv/x").into_response();
+        let id = response.headers()[CORRELATION_HEADER].to_str().unwrap().to_string();
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let problem: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(problem["correlation_id"], id.as_str());
+        assert_eq!(problem["detail"], "internal error");
+        assert!(!String::from_utf8_lossy(&body).contains("secrets"));
+    }
+
+    #[tokio::test]
+    async fn a_deliberate_503_keeps_its_code_and_message() {
+        let response = err(StatusCode::SERVICE_UNAVAILABLE, "database-busy", "retry shortly").into_response();
+        assert!(response.headers().contains_key(CORRELATION_HEADER));
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let problem: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            (problem["code"].as_str(), problem["detail"].as_str()),
+            (Some("database-busy"), Some("retry shortly"))
+        );
+    }
+
+    #[test]
+    fn a_storage_error_is_logged_by_class_only() {
+        let error = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(13), Some("/srv/secret.db is full".into()));
+        assert_eq!(crate::db::error_class(&error), "DiskFull");
+    }
 }
 
 fn route_matches(template: &str, path: &str) -> bool {
@@ -4425,9 +4494,20 @@ fn build_router(st: St, group: Option<crate::config::ListenerGroup>) -> Router {
     };
     app.layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(axum::middleware::from_fn_with_state(st.clone(), reserve_gate))
+        .layer(axum::middleware::from_fn(reject_method_override))
         .layer(axum::middleware::from_fn(fetch_metadata_guard))
         .layer(axum::middleware::map_response(security_headers))
         .with_state(st)
+}
+
+/// The method on the request line is the only method: a header that asks for another one is
+/// refused, so that nothing between the client and this server can widen a request.
+async fn reject_method_override(req: Request, next: axum::middleware::Next) -> Response {
+    const OVERRIDE_HEADERS: [&str; 3] = ["x-http-method-override", "x-method-override", "x-http-method"];
+    if OVERRIDE_HEADERS.iter().any(|name| req.headers().contains_key(*name)) {
+        return err(StatusCode::BAD_REQUEST, "invalid-request", "method override headers are not supported").into_response();
+    }
+    next.run(req).await
 }
 
 /// The listener groups are enforced before dispatch, including the SPA and API fallbacks.

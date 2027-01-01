@@ -539,6 +539,9 @@ The coordinator ignores `Forwarded` and `X-Forwarded-For` unless the direct TCP 
 | Retention and vacuum passes | hourly and at start, on a blocking thread, 50 rows per statement with the database lock released between statements; databases created by this version use incremental auto-vacuum and each pass returns up to 8 MiB of free pages; the write-ahead log file is cut back to 16 MiB after a checkpoint. A database created earlier keeps its free pages until `compact` | fixed |
 | Login failures | 5 per minute per client address (IPv6 by /64) and per username; see below | fixed |
 | Bearer mutations | 30 per token and 120 per client address by default in a rolling 60-second window; rejected requests receive 429 with `Retry-After` | `mutation_limit_per_token`, `mutation_limit_per_address` (1–10,000) |
+| All signed-in writes | 600 per rolling 60 seconds, across sessions, tokens and addresses; 300 under Internet exposure | `mutation_limit_global` (1–10,000) |
+| Repeated sign-in failures | A client address that keeps failing gets a longer `Retry-After` each time, up to 15 minutes; restarting the coordinator clears it | — |
+| 5xx answers | `X-Correlation-ID` header and `correlation_id` field; the log line `coordinator internal error correlation_id=…` carries the same ID | — |
 
 Every bearer-authenticated API request also writes an audit row with the token name,
 granted scopes, method, path, client address and supplied request ID. The bearer

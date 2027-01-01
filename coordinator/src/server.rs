@@ -443,7 +443,7 @@ async fn accept_loop(task: ListenerTask) {
                     let db = db.clone();
                     maintenance_run = Some(tokio::task::spawn_blocking(move || {
                         if let Err(e) = db.maintenance() {
-                            eprintln!("maintenance failed: {e}");
+                            eprintln!("maintenance failed: {}", crate::db::error_class(&e));
                         }
                     }));
                 }
