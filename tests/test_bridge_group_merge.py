@@ -193,9 +193,9 @@ import os, signal, sys
 from llm_tools import bridge_group_merge as m
 from llm_tools.bridge import main
 real = m._save
-def save(group_id, state):
+def save(group_id, state, **event):
     if {point!r} == "merged" and state.get("merged"): os.kill(os.getpid(), signal.SIGKILL)
-    real(group_id, state)
+    real(group_id, state, **event)
     if {point!r} == "verified" and state["verified"] != state["previous"]: os.kill(os.getpid(), signal.SIGKILL)
 m._save = save
 sys.exit(main(["group", "merge", {group.id!r}]))

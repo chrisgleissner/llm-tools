@@ -107,6 +107,9 @@ A mission that waits for a place shows `waiting for a place`; the one that waite
 watching its pull request uses no place, and the others continue. If a controller is killed while its provider runs, the place stays taken until the
 provider ends.
 
+Each mission's events (`llm-bridge events --mission ID`) record that it joined the group, that its merge started and how it ended, and that the group was
+deleted.
+
 Exit status: 0 success, 1 a mission could not be started or stopped, 2 usage, 3 no such group, 4 wrong state or a mission was kept.
 
 ## Capacity
@@ -157,5 +160,5 @@ keeps it on another branch. If your branch moved on, the output says so, and the
 ## Limits of this version
 
 - With unreadable usage, no provider counts as low. Two routes on one provider count as the same capacity only inside one rotation.
-- An older llm-bridge opens the same database and ignores groups, including the limit.
+- llm-bridge 1.4.0 and older cannot open the database of this version, with or without groups.
 - Remote (`--target`) and MCP clients cannot create or control groups.
