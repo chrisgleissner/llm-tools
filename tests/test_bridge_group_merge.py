@@ -198,6 +198,19 @@ main(["group", "merge", {group.id!r}])
     assert group.merge()[0] == 0 and (group.tmp / "runs").read_text().split() == ["run"]
 
 
+def test_the_verifier_of_a_merge_starts_with_default_signals(group) -> None:
+    """Python ignores SIGPIPE and SIGXFSZ; a verifier that inherits this can write into a closed pipe for ever."""
+    seen, check = group.tmp / "ignored", group.tmp / "signals"
+    check.write_text(f"#!/bin/sh\ngrep SigIgn /proc/self/status > {seen}\n", encoding="utf-8")
+    check.chmod(0o755)
+    group.make(verifier=str(check))
+    _finish(group, 0, a_txt="a")
+    code, out, err = group.merge()
+    assert code == 0, out + err
+    ignored = int(seen.read_text().split()[1], 16)
+    assert not ignored & (1 << (signal.SIGPIPE - 1) | 1 << (signal.SIGXFSZ - 1))
+
+
 def test_sigkill_right_after_the_merge_and_before_the_state_is_saved(group) -> None:
     group.make()
     for index, name in enumerate("abc"):
