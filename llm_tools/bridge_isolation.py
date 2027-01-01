@@ -85,7 +85,7 @@ def newer(folder: Path, ended: float) -> Iterator[str]:
     for root, folders, files in os.walk(folder):
         links = [name for name in folders if os.path.islink(os.path.join(root, name))]
         folders[:] = [name for name in folders if name not in DISPOSABLE_FOLDERS]
-        for name in (*files, *links):
+        for name in sorted((*files, *links)):  # the folder order differs between file systems
             if os.lstat(os.path.join(root, name)).st_ctime > ended:
                 yield os.path.relpath(os.path.join(root, name), folder)
 
