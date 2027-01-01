@@ -11,7 +11,7 @@ none of them was run. "Not found" means that the review did not find it, not tha
 |---|---|---|---|---|
 | Form | terminal, optional web console | terminal multiplexer | desktop app, daemon | IDE |
 | Move work to another provider at a usage limit | automatic | not found | the user picks the agent; can also resume after the limit | not found; shows limits |
-| Verifier must pass before a task is done | passes, or you approve by hand; evidence is stored | not found | CI on the pull request | not found |
+| Verifier must pass before a task is done | passes, or you approve by hand (a failed verifier is shown); evidence is stored | not found | CI on the pull request | not found |
 | Task dependencies | yes | not found | not found | tracked, not enforced |
 | Limits on runs, time and spend | yes | not found | token budget for Codex goals | not found; shows session cost |
 | Suspend the computer until capacity returns | yes (Linux) | not found | not found | not found |

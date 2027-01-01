@@ -22,7 +22,7 @@ Scripts: exit statuses and `--json` error objects now follow the [command-line c
 
 - Distributed Bridge (optional): a Rust coordinator, a worker service (`llm-bridge worker`), a web console with passkey sign-in, a REST API and a remote CLI (`llm-bridge --target`), with a container image. See [distributed use](./docs/distributed/overview.md).
 - For scripts and agents: `llm-bridge wait`, an MCP server (`llm-bridge mcp`), `llm-bridge skill --install`, and `task output` and `task diff` to read what a run did ([agent interface](./docs/llm-bridge/agent-api.md)).
-- Missions: TOML templates (`mission create --template`, `mission export`), a git worktree per mission (`--isolate worktree`), budgets (`--budget-runs`, `--budget-minutes`, `--budget-provider-changes`, `--budget-spend`) and `mission delete`.
+- Missions: TOML templates (`mission create --template`, `mission export`), a git worktree per mission (`--isolate worktree`), budgets (`--budget-runs`, `--budget-minutes`, `--budget-provider-changes`, `--budget-spend`) and `mission delete`. With `--isolate worktree` and a verifier, Bridge commits each task after it passes (`--commit none` turns that off).
 - Git and GitHub: Bridge can commit and push after a verified task (`--commit`, `--push`), take the objective from an issue (`--issue`), open a pull request (`--pr`) and turn failed checks and reviews into tasks (`--pr-feedback`). It never merges ([GitHub](./docs/llm-bridge/github.md)).
 - Notifications on the desktop, by command or by webhook, off until `[bridge.notify]` is set.
 - A usage-limit notice on a native provider's screen is detected; Bridge then rotates to another provider or shows that it waits.
@@ -31,7 +31,8 @@ Scripts: exit statuses and `--json` error objects now follow the [command-line c
 
 ### Changed
 
-- After repeated failures that are not rate limits, the next launch of the same provider or route is delayed.
+- A provider that prints its usage-limit notice and exits hands over at once. A crash is retried after 60, 180 and 600 seconds, and `status` shows the next try. Repeated failures delay the next launch. A provider that is installed and signed in starts at once even when its usage cannot be read. Commands accept a mission's unique name, and `wait` without one uses the current folder.
+- `status` and the console show `verifier failed (exit N)`, and `task output --verifier` prints the verifier's output. `llm-usage` names providers that are not installed in one line.
 - Text printed by `llm-bridge` and the console was reworded after a usability review; `LLM_BRIDGE_ASCII=1` selects plain ASCII symbols.
 - CI covers macOS and Windows for the parts that support them, and Linux ARM64 ([platforms](./docs/reference.md#platforms)).
 

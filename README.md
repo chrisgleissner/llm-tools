@@ -75,7 +75,7 @@ A mission is a saved objective with a list of tasks. Run this in a folder you ar
 
 1. Run `llm-bridge` and press `N`. The home screen starts no provider.
 2. Type the task, for example `Create a file named hello.txt containing the word hello, then stop.`
-3. The form selects the first provider that is installed and signed in, shown as `[1] claude`. Press `F5`, or `Tab` to **Start and open provider** and press `Enter`. This is the step that uses paid capacity.
+3. The form selects the first provider that is installed and signed in, shown as `[1] claude`. Press `F5`, or `Tab` to **Start and open provider** and press `Enter`. This is the step that uses paid capacity. A provider whose usage cannot be read also starts at once.
 4. The provider opens in a Bridge station: a private `tmux` session that holds the provider's own terminal and the Bridge controls. Claude Code may first ask whether you trust the folder. Choose **Yes, I trust this folder**. The first option is **No, exit**; if you pick it, Bridge holds the task until you run `/start` again.
 5. When the provider says it is done, exit it with `/exit`. Bridge then shows:
 
@@ -94,12 +94,12 @@ The same flow from a script:
 llm-bridge mission create --file task.md --name demo --mode native
 llm-bridge start                       # the mission is inferred from the folder
 llm-bridge status                      # "Needs you" shows the approve command
-llm-bridge task output --task 1        # what the provider did
+llm-bridge task output --task 1        # what the provider did (--verifier: what the verifier printed)
 llm-bridge task diff --task 1          # the files it changed
 llm-bridge task approve --task 1
 ```
 
-Exit codes and `--json` errors are listed under [command-line conventions](./docs/llm-bridge/operations.md#command-line-conventions).
+Commands accept a mission's unique name; `llm-bridge wait` without one uses the current folder. Exit codes and `--json` errors are listed under [command-line conventions](./docs/llm-bridge/operations.md#command-line-conventions).
 
 ## The 60-second tour
 
@@ -107,7 +107,7 @@ Exit codes and `--json` errors are listed under [command-line conventions](./doc
 llm-usage
 ```
 
-`llm-usage` queries every installed provider at the same time. On an empty cache the table appears after about 3 seconds, with any provider still being read shown as `reading…`, and it redraws in place when they finish. With the sampler service running it is instant. A spinner on stderr shows progress. Example, trimmed:
+`llm-usage` queries every installed provider at the same time, and in a terminal names the ones that are not installed in one line. On an empty cache the table appears after about 3 seconds, with any provider still being read shown as `reading…`, and it redraws in place when they finish. With the sampler service running it is instant. A spinner on stderr shows progress. Example, trimmed:
 
 ```text
 Provider   Ready   Scope    Remaining        Guidance              Resets in
@@ -126,32 +126,23 @@ Your agents work. Bridge keeps the plan, the evidence and the controls. Close th
 Bridge owns the saved mission and decides which provider runs next. The provider CLI does the work, including any agents it starts itself.
 
 <p>
-<img src="./docs/img/llm-bridge-dark.png" width="49%" alt="@@ALTDARK@@"/>
-<img src="./docs/img/llm-bridge-light.png" width="49%" alt="@@ALTLIGHT@@"/>
+<img src="./docs/img/llm-bridge-dark.png" width="49%" alt="Overview of a demo mission in a dark terminal: task 1 awaits review"/>
+<img src="./docs/img/llm-bridge-light.png" width="49%" alt="Tasks view of a demo mission in a light terminal, with the selected task previewed below the list"/>
 </p>
 
 - **Missions outlive your session.** Tasks, evidence and history live in a local database.
 - **Providers keep their own interface.** In native mode the real CLI runs in the station.
-- **You approve, not the exit code.** Finished work waits in `REVIEW` until you approve it, or a verifier you configured passes.
+- **You approve, not the exit code.** Finished work waits in `REVIEW` until you approve it, or a verifier you configured passes. A failed verifier shows as `verifier failed (exit 1)`; you can still approve.
+- **Limits hand over.** When a provider prints its usage-limit notice and exits, Bridge and `ralph-robin` move to the next usable provider at once. A crash is retried after 60, 180 and 600 seconds, and `status` shows the next try.
+- **Worktree isolation:** with `--isolate worktree` and a verifier, Bridge commits each task after the verifier passes (`--commit none` turns that off).
 - **Capacity stays visible:** `claude · 5h 77% left, resets 4h 43m · weekly 56% left, resets 6d 5h`.
 - **Capacity waits stay awake by default.** A mission can opt in to [sleeping until credits recover](./docs/llm-bridge/operations.md#suspend-until-credits-recover).
-- **Many missions, many repositories.** `Ctrl-]` then `m` switches between them.
 - **Reusable missions** from [TOML templates](./docs/llm-bridge/templates.md).
 - **Scripts and agents** can use `llm-bridge wait` and `llm-bridge mcp`: [agent interface](./docs/llm-bridge/agent-api.md).
 - **GitHub issues and pull requests:** a mission can take its objective from an issue and open a pull request. It never merges. See [GitHub](./docs/llm-bridge/github.md).
-- **Notifications** (desktop, command or webhook) are off until [configured](./docs/llm-bridge/operations.md#notifications).
-- **Cleanup:** `llm-bridge mission delete ID` [removes a finished mission](./docs/llm-bridge/operations.md#deleting-a-mission).
+- **Notifications** are off until [configured](./docs/llm-bridge/operations.md#notifications). `llm-bridge mission delete` removes a finished mission.
 
-In a station, `Ctrl-]` is the prefix:
-
-| Keys | Action |
-| --- | --- |
-| `Ctrl-]` then `B` | Bridge controls |
-| `Ctrl-]` then `P` | Back to the provider |
-| `Ctrl-]` then `m` | Mission picker |
-| `Ctrl-]` then `z` | Toggle zoom |
-| `Ctrl-]` then `d` | Detach; the mission keeps running |
-| `Ctrl-]` then `?` | Help |
+In a station, `Ctrl-]` is the prefix: then `B` for the Bridge controls, `P` for the provider, `m` for the mission picker, `d` to detach (the mission keeps running) and `?` for help.
 
 The controls have nine tabs on `F1` to `F9` (Overview, Tasks, Providers, Activity, Sessions, Health, Actions, Usage, Agents), `Ctrl-K` for actions and slash commands such as `/start` and `/approve`.
 
