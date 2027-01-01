@@ -163,7 +163,7 @@ export function timeEl(value: string | number | null | undefined, empty = "-"): 
   );
 }
 
-let clockTimer = 0;
+let clockTimer: ReturnType<typeof setTimeout> | 0 = 0;
 /** Keeps the relative half of every `<time class="ts">` current. */
 export function startClock(): void {
   if (clockTimer) return;
@@ -386,7 +386,7 @@ export function field(id: string, label: string, type = "text", extra: Attrs = {
 
 /** Debounce helper for search boxes. */
 export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
-  let t = 0;
+  let t: ReturnType<typeof setTimeout> | 0 = 0;
   return (...a: A) => {
     clearTimeout(t);
     t = setTimeout(() => fn(...a), ms);

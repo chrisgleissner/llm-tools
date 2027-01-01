@@ -95,7 +95,7 @@ function showToast(spec: ToastSpec): void {
     h("div", { class: "toast-text" }, spec.message, spec.detail ? h("div", { class: "muted small" }, spec.detail) : null, actions),
     close,
   );
-  let timer = 0;
+  let timer: ReturnType<typeof setTimeout> | 0 = 0;
   const dismiss = () => {
     clearTimeout(timer);
     el.remove();

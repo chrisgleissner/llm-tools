@@ -127,11 +127,11 @@ export async function refresh(): Promise<void> {
 }
 
 let ws: WebSocket | null = null;
-let timer: number | undefined;
-let poll: number | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let poll: ReturnType<typeof setTimeout> | undefined;
 let attempts = 0;
 let wanted = false;
-let refreshTimer: number | undefined;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** True while the stream's first connection attempt is still open: `store.conn` is "offline" then, only because nothing has connected yet. */
 export const streamConnecting = (): boolean => ws?.readyState === WebSocket.CONNECTING;

@@ -963,6 +963,6 @@ Second review follow-up. Replayed summaries (`replay: true` on the deferred `eve
 
 Decided by the lead under the maintainer's delegation of 2026-12-31.
 
-- Routes `jsRaw`: 114900 to 117000 bytes (measured 116937). Routes `jsGzip`: 47000 to 47800 bytes (measured 47705). Each cap is the measured size, with the release-engineering enrolment steps and the other merged web work included, rounded up to the next 100 bytes, without reserve.
+- Routes `jsRaw`: 114900 to 117000 bytes (measured 116914). Routes `jsGzip`: 47000 to 47700 bytes (measured 47692). Each cap is the measured size, with feat/bridge-agent-api (#132, which contains #100, #107 and #108) merged, rounded up to the next 100 bytes, without reserve.
 - The growth is the diagnostics view: the overall status, one row per check with its fix, and the backup panel. It is lazily loaded.
 - Unchanged: the initial-load caps (`jsGzip` 32000, `cssRaw` 34000, `totalGzip` 40000) and the 2.5 s LCP limit, because every visit pays for them.
