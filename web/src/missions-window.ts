@@ -43,7 +43,7 @@ export function missionWindow({ list, specs, threshold, stopped, h, reconcile }:
     const focus = document.activeElement as HTMLElement | null;
     const focused = focus && list.contains(focus) ? focus.closest<HTMLElement>("[data-row-key]")?.dataset["rowKey"] : undefined;
     const pinned = focused ? flat.findIndex((e) => keyOf(e) === focused) : -1;
-    const slice = windowByHeights(all, -list.getBoundingClientRect().top, window.innerHeight, window.innerHeight / 2, threshold);
+    const slice = windowByHeights(all, -list.getBoundingClientRect().top, innerHeight, innerHeight / 2, threshold);
     const mark = `${slice.start}-${slice.end}-${pinned}-${flat.length}-${all.join(",")}`;
     if (!force && mark === painted) return;
     painted = mark;
@@ -114,7 +114,7 @@ export function missionWindow({ list, specs, threshold, stopped, h, reconcile }:
     });
   };
   document.addEventListener("scroll", onScroll, { capture: true, passive: true });
-  window.addEventListener("resize", onScroll);
+  addEventListener("resize", onScroll);
 
   return {
     set(active, headings) {
@@ -124,7 +124,7 @@ export function missionWindow({ list, specs, threshold, stopped, h, reconcile }:
     dispose() {
       cancelAnimationFrame(frame);
       document.removeEventListener("scroll", onScroll, { capture: true });
-      window.removeEventListener("resize", onScroll);
+      removeEventListener("resize", onScroll);
     },
   };
 }

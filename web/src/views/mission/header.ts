@@ -46,7 +46,7 @@ export interface HeaderHandlers {
   takeControl(): void;
 }
 
-const wide = window.matchMedia("(min-width: 30rem)");
+const wide = matchMedia("(min-width: 30rem)");
 // Pause and Stop carry an icon; on a phone Stop shows the icon alone (the label stays for screen readers) so the actions fit one row.
 const ICONS: Record<string, IconName> = { pause: "pauseBars", stop: "square" };
 /** Why a button or menu item that needs the task `t` is off: the page is blocked, or the task list has not loaded it yet. */
