@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
+import signal
 from pathlib import Path
 
 import pytest
 
 from llm_tools import bridge_commands as commands
 from llm_tools import bridge_remote as remote
+from llm_tools import bridge_setup
 from llm_tools.bridge import _build_parser
 from llm_tools.bridge_groups import _wrap
 from llm_tools.bridge_store import BridgeStore, store_path
@@ -155,7 +159,7 @@ def test_f5_mission_set_changes_a_wrong_setup(world, capsys) -> None:
         remote.request_for(request, "w1")
 
 
-@pytest.mark.parametrize("command", ["touch a && touch b", "npm ci || true", "cd x; make", "make | tee log", "make > log"])
+@pytest.mark.parametrize("command", ["touch a && touch b", "npm ci || true", "cd x; make", "make | tee log", "make > log", "a&&b", "cd x", "FOO=1 npm ci", "cmd 2>/dev/null"])
 def test_f6_shell_operators_are_refused(world, capsys, command) -> None:
     code, _out, err = _run(capsys, "mission", "create", "--prompt", "x", "--isolate", "worktree", "--setup", command)
     assert code == 2 and "sh -c '...'" in err
@@ -189,3 +193,96 @@ def test_f12_the_events_name_only_the_program_and_export_says_what_it_leaves_out
     assert len(events) == 2 and "s3cret" not in "".join(events)
     code, _out, err = _run(capsys, "mission", "export", "--mission", mission_id, "--template", "-")
     assert code == 0 and "--setup" in err
+
+
+def _merged_mission(world, capsys, setup: str, ignore: str) -> tuple[str, Path]:
+    """A completed mission whose work is committed and merged; its worktree is still there."""
+    (world.repo / ".gitignore").write_text(ignore, encoding="utf-8")
+    _git(world.repo, "add", ".gitignore")
+    _git(world.repo, "commit", "-q", "-m", "ignore")
+    mission_id = _create(world, capsys, setup)
+    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["status"] == "COMPLETED", timeout=60, message="the mission finishes")
+    wait_for(lambda: _free(mission_id), timeout=60, message="the controller exits")
+    worktree = Path(_mission(mission_id)["worktree_path"])
+    _git(worktree, "add", "-A")
+    _git(worktree, "commit", "-q", "-m", "work")
+    _git(world.repo, "merge", "-q", _mission(mission_id)["branch"])
+    return mission_id, worktree
+
+
+def test_s1_delete_removes_only_what_setup_made(world, capsys) -> None:
+    mission_id, worktree = _merged_mission(world, capsys, "sh -c 'mkdir node_modules; touch node_modules/x prepared; echo a > made.cfg'",
+                                           "node_modules/\nprepared\noutput/\n.env\nhand.txt\nmade.cfg\n")
+    (worktree / "output").mkdir()
+    for name in (".env", "output/report.txt", "hand.txt"):
+        (worktree / name).write_text("mine", encoding="utf-8")
+    (worktree / "made.cfg").write_text("edited", encoding="utf-8")
+    code, _out, err = _run(capsys, "mission", "delete", mission_id, "--yes")
+    assert code == 4, err
+    for name in (".env", "output/", "hand.txt", "made.cfg (changed since --setup)"):
+        assert name in err
+        assert (worktree / name.split()[0]).exists()
+    assert "node_modules" not in err
+    for name in (".env", "output/report.txt", "hand.txt", "made.cfg"):
+        (worktree / name).unlink()
+    branch = _mission(mission_id)["branch"]
+    code, _out, err = _run(capsys, "mission", "delete", mission_id)  # no terminal: the question is only printed
+    assert code == 2 and str(worktree) in err and branch in err and "node_modules/" in err
+    code, out, err = _run(capsys, "mission", "delete", mission_id, "--yes")
+    assert code == 0 and not worktree.exists(), out + err
+    assert str(worktree) in out and branch in out and "node_modules/" in out
+
+
+def test_s1_group_delete_names_what_it_removes_and_a_failed_setup_counts_too(world, capsys) -> None:
+    (world.repo / ".gitignore").write_text("node_modules/\noutput/\n", encoding="utf-8")
+    _git(world.repo, "add", ".gitignore")
+    _git(world.repo, "commit", "-q", "-m", "ignore")
+    world.plan.write_text("## alpha\na\n## beta\nb\n", encoding="utf-8")
+    code, out, err = _run(capsys, "group", "create", "--file", str(world.plan), "--verifier", "true", "--command-template", str(world.provider),
+                          "--setup", "sh -c 'mkdir node_modules; touch node_modules/x; exit 1'", "--json")
+    assert code == 0, err
+    value = json.loads(out)
+    ids, group_id = [m["mission"] for m in value["members"]], value["group"]["id"]
+    assert _run(capsys, "group", "start", group_id)[0] == 0
+    wait_for(lambda: all(_mission(i)["status"] == "PAUSED" for i in ids), timeout=30, message="both are held")
+    trees = [Path(_mission(i)["worktree_path"]) for i in ids]
+    (trees[0] / "output").mkdir()
+    (trees[0] / "output" / "r").write_text("mine", encoding="utf-8")
+    assert _run(capsys, "group", "cancel", group_id, "--yes")[0] == 0
+    wait_for(lambda: all(_free(i) for i in ids), timeout=30, message="the controllers exit")
+    code, out, err = _run(capsys, "group", "delete", group_id, "--yes")
+    assert (trees[0] / "output" / "r").exists() and not trees[1].exists(), out + err
+    flat = " ".join(out.split())
+    assert "output/" in flat and "node_modules/" in flat and str(trees[1]) in flat
+
+
+def test_s2_setup_cannot_be_changed_while_it_runs(world, capsys) -> None:
+    flag = world.tmp / "running"
+    mission_id = _create(world, capsys, f"sh -c 'touch {flag}; sleep 60'")
+    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
+    wait_for(flag.exists, timeout=30, message="the setup runs")
+    code, out, err = _run(capsys, "mission", "set", "--mission", mission_id, "--setup", "true")
+    assert code == 4 and f"llm-bridge stop --mission {mission_id[:8]}" in err, out + err
+    assert _mission(mission_id)["config"]["setup"]["argv"][0] == "sh"
+    assert _run(capsys, "stop", "--mission", mission_id)[0] == 0
+    wait_for(lambda: _mission(mission_id)["status"] == "STOPPED", timeout=30, message="stopped")
+    assert _run(capsys, "mission", "set", "--mission", mission_id, "--setup", "true")[0] == 0
+
+
+def test_s3_stop_does_not_wait_for_a_detached_child(world, capsys) -> None:
+    pid_file = world.tmp / "detached"
+    mission_id = _create(world, capsys, f"sh -c '(setsid sh -c \"echo \\$\\$ > {pid_file}; exec sleep 60\" &) ; sleep 100'")
+    assert _run(capsys, "start", "--mission", mission_id)[0] == 0
+    wait_for(lambda: pid_file.exists() and pid_file.read_text().strip(), timeout=30, message="the detached child runs")
+    try:
+        assert _run(capsys, "stop", "--mission", mission_id)[0] == 0
+        wait_for(lambda: _mission(mission_id)["status"] == "STOPPED", timeout=15, message="stop does not wait for it")
+        wait_for(lambda: _free(mission_id), timeout=15, message="the controller exits")
+    finally:
+        os.kill(int(pid_file.read_text()), signal.SIGKILL)  # this test's own child
+
+
+@pytest.mark.parametrize("command", ["curl 'http://x/?a=1&b=2'", 'sh -c "a && b; c > d"', "find . -exec rm {} \\;", "env FOO=1 npm ci"])
+def test_s4_quoted_and_escaped_operators_are_plain_arguments(command) -> None:
+    assert bridge_setup.config_from(argparse.Namespace(setup=command, setup_timeout=None, isolate="worktree"))

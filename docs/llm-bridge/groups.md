@@ -57,16 +57,19 @@ llm-bridge group create --issue 12,13 --setup "npm ci" --verifier "npm test"
 llm-bridge mission create --isolate worktree --setup "uv sync" --prompt "Fix the parser"
 ```
 
-The command is split into words and not run through a shell; `&&`, `||`, `|`, `;`, `>` and `<` are refused (use `sh -c '...'` for a shell). It has 600 seconds (`--setup-timeout`), and its output
-is in `runtime/mission-<id>/setup.log` under the Bridge state directory. While it runs, `status` shows `setting up`, and `stop` ends it with its
-child processes. When it fails, the mission is held: `status` shows the program, the exit status and the log path; events hold the program name
+There is no shell: the command is split into words. Unquoted `;`, `&`, `|`, `<` and `>`, a leading `cd` and a leading `NAME=value` are refused
+(use `sh -c '...'` for a shell). It has 600 seconds (`--setup-timeout`), and its output
+is in `runtime/mission-<id>/setup.log` under the Bridge state directory. While it runs, `status` shows `setting up`, `mission set --setup` is refused, and `stop` ends it with
+its child processes. A process that the command detaches from itself (a daemon) is not stopped. When it fails, the mission is held: `status` shows the program, the exit status and the log path; events hold the program name
 only, not its arguments. Fix the cause, or change the command with `llm-bridge mission set --mission ID --setup CMD`, and run
 `llm-bridge resume --mission ID`, which runs the command again. Setup uses no place of the group, so
 several can run at the same time. Like a verifier it can only be set by the local operator, not through a coordinator or MCP.
 
-A setup command usually creates git-ignored files. In a worktree where `--setup` ran they do not count as your work: once the branch is merged,
-`group delete` and `mission delete` remove the worktree. Uncommitted changes, untracked files that are not ignored, and unmerged commits still
-keep it. `mission export` does not save the setup command.
+A setup command usually creates git-ignored files. When it ends, Bridge records the ignored paths that were not there before it. Once the branch
+is merged, `group delete` and `mission delete` remove the worktree if it holds no other ignored file and no recorded single file that changed
+since. A recorded folder, such as `node_modules/`, is removed with everything in it, also what was put there later. Any other ignored file, an
+uncommitted change, an untracked file or an unmerged commit keeps the worktree. The question and the result name the worktree, the branch and what
+is removed. `mission export` does not save the setup command.
 
 ## Status, stop and delete
 
@@ -83,8 +86,14 @@ keep it. `mission export` does not save the setup command.
 `mission list --json` shows `group` for each mission. `group status --json` returns `group`, `counts` and `members`.
 
 `group stop` is the ordinary `stop` for every mission: a provider run in progress ends first, and its result then waits for you, as for a single
-mission (`task approve` or `task reject`). Until then the group shows `stopping`, `group start` refuses those members with exit status 1, and
-`group stop` prints the `wait` command that returns when they have stopped.
+mission (`task approve` or `task reject`). Until then the group shows `stopping` and `group start` refuses those members with exit status 1.
+To restart, wait first:
+
+```bash
+llm-bridge group stop GROUP
+llm-bridge wait --group GROUP --for stopped,finished,failed,created,paused
+llm-bridge group start GROUP
+```
 
 A mission that waits for a place shows `waiting for a place`; the one that waited longest is next. A mission that is blocked, failed, paused or
 watching its pull request uses no place, and the others continue. If a controller is killed while its provider runs, the place stays taken until the

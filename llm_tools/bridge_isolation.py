@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import glob
 import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -34,13 +34,26 @@ class IsolationError(ValueError):
     """The mission cannot be isolated; the message says why and what to do."""
 
 
-def _git(directory: str | Path, *args: str, env: dict[str, str] | None = None, pass_fds: tuple[int, ...] = ()) -> subprocess.CompletedProcess[str]:
+def _git(directory: str | Path, *args: str, pass_fds: tuple[int, ...] = ()) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(["git", "-C", str(directory), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True, timeout=_GIT_TIMEOUT_SECONDS, check=False, pass_fds=pass_fds,
-                              env={**os.environ, **env} if env else None)
+                              text=True, timeout=_GIT_TIMEOUT_SECONDS, check=False, pass_fds=pass_fds)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise IsolationError(f"git could not run in {directory}: {exc}") from exc
+
+
+def ignored(worktree: str | Path) -> dict[str, list[int] | None]:
+    """The git-ignored paths, whole folders as one entry: ``None`` for a folder, ``[size, mtime_ns]`` for a file."""
+    status = _git(worktree, "status", "--porcelain", "--ignored", "-z")
+    if status.returncode != 0:
+        raise IsolationError(f"git status failed in the worktree: {status.stderr.strip()}")
+    found: dict[str, list[int] | None] = {}
+    for entry in status.stdout.split("\0"):
+        if entry.startswith("!! "):
+            path = Path(worktree) / entry[3:]
+            stat = None if entry.endswith("/") else path.lstat()
+            found[entry[3:]] = None if stat is None else [stat.st_size, stat.st_mtime_ns]
+    return found
 
 
 def mission_slug(name: str) -> str:
@@ -58,21 +71,21 @@ def worktrees_root(state_dir: Path) -> Path:
     return state_dir / "worktrees"
 
 
-def source_facts(origin_cwd: str | Path) -> tuple[Path, Path, str]:
+def source_facts(origin_cwd: str | Path, in_place: str = "omit --isolate") -> tuple[Path, Path, str]:
     """``(folder, repository root, HEAD commit)``; raises ``IsolationError`` when a worktree could not be made from it."""
     origin = Path(origin_cwd).expanduser().resolve(strict=True)
     top = _git(origin, "rev-parse", "--show-toplevel")
     if top.returncode != 0:
-        raise IsolationError(f"cannot isolate {origin}: it is not inside a git repository; run the mission in place (omit --isolate) or run git init first")
+        raise IsolationError(f"cannot isolate {origin}: it is not inside a git repository; {f'{in_place} or ' if in_place else ''}run git init first")
     root = Path(top.stdout.strip()).resolve()
     head = _git(root, "rev-parse", "--verify", "HEAD")
     if head.returncode != 0:
-        raise IsolationError(f"cannot isolate {root}: the repository has no commit yet; commit first or omit --isolate")
+        raise IsolationError(f"cannot isolate {root}: the repository has no commit yet; commit first{f' or {in_place}' if in_place else ''}")
     dirty = _git(root, "status", "--porcelain")
     if dirty.returncode != 0:
         raise IsolationError(f"cannot read the git status of {root}: {dirty.stderr.strip()}")
     if dirty.stdout.strip():
-        raise IsolationError(f"cannot isolate {root}: the working tree has uncommitted changes, which the worktree would not contain; commit or stash them, or omit --isolate")
+        raise IsolationError(f"cannot isolate {root}: the working tree has uncommitted changes, which the worktree would not contain; commit or stash them{f', or {in_place}' if in_place else ''}")
     return origin, root, head.stdout.strip()
 
 
@@ -156,34 +169,34 @@ def _tip(origin: str, branch: str) -> str:
     return _git(origin, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").stdout.strip()
 
 
-def _beyond_start(facts: dict[str, str]) -> str | None:
-    """What the leftover holds that its start commit does not; a file that is merely missing does not count."""
-    origin, path, base = facts["origin"], Path(facts["path"]), facts["base"]
-    heads = [_tip(origin, facts["branch"])]
-    if (path / ".git").exists():
-        heads.append(_git(path, "rev-parse", "--verify", "--quiet", "HEAD").stdout.strip())
+def _remove_leftover(facts: dict[str, str]) -> str | None:
+    """Remove what an interrupted create made; git itself refuses changed and untracked files. Returns why it was kept."""
+    origin, path, branch, base = facts["origin"], Path(facts["path"]), facts["branch"], facts["base"]
+    checkout = (path / ".git").exists()
+    heads = [_tip(origin, branch), _git(path, "rev-parse", "--verify", "--quiet", "HEAD").stdout.strip() if checkout else ""]
     if any(head and head != base for head in heads):
         return "it has commits of its own"
-    if not path.is_dir():
-        return None
-    git_dir = _git(origin, "rev-parse", "--absolute-git-dir").stdout.strip()
-    with tempfile.TemporaryDirectory() as scratch:  # a fresh index of the start commit: the leftover's own may be half written
-        where, env = ("--git-dir", git_dir, "--work-tree", str(path)), {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
-        if _git(path, *where, "read-tree", base, env=env).returncode != 0:
-            return "its files cannot be compared with its start commit"
-        _git(path, *where, "update-index", "-q", "--refresh", env=env)
-        changed = _git(path, *where, "diff-files", "--name-only", "--diff-filter=d", env=env)
-        extra = _git(path, *where, "ls-files", "--others", env=env)
-    if changed.returncode != 0 or extra.returncode != 0:
-        return "its files cannot be compared with its start commit"
-    names = (changed.stdout + extra.stdout).splitlines()
-    return f"it holds files that are not in its start commit ({', '.join(names[:5])})" if names else None
+    own = _git(path, "status", "--porcelain", "--ignored").stdout.splitlines() if checkout else []
+    if own:
+        return f"it holds changed, untracked or ignored files ({', '.join(line[3:] for line in own[:5])})"
+    if path.exists():
+        _git(origin, "worktree", "unlock", str(path))  # an interrupted `worktree add` leaves it locked
+        removed = _git(origin, "worktree", "remove", str(path))
+        if removed.returncode != 0:
+            return removed.stderr.strip()
+    _git(origin, "worktree", "prune")
+    if _tip(origin, branch) and _git(origin, "branch", "-D", branch).returncode != 0:
+        return f"git could not delete branch {branch}"
+    return None
 
 
 def discard_leftovers(state_dir: Path, prefix: str, exists: Callable[[str], bool]) -> list[tuple[str, str | None]]:
-    """Remove what a killed ``mission create`` or ``group create`` left: ``(mission id, why it was kept or None)``."""
+    """Remove what a killed ``mission create`` or ``group create`` left: ``(mission id, why it was kept or None)``.
+
+    Something kept is reported once, and again only when ``prefix`` names it.
+    """
     found: list[tuple[str, str | None]] = []
-    for marker in sorted(worktrees_root(state_dir).glob(f"{prefix}*.intent")):
+    for marker in sorted(worktrees_root(state_dir).glob(f"{glob.escape(prefix)}*.intent")):
         with marker.open("rb") as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -193,22 +206,19 @@ def discard_leftovers(state_dir: Path, prefix: str, exists: Callable[[str], bool
             if facts is None or exists(marker.stem):
                 marker.unlink(missing_ok=True)
                 continue
-            origin, path, branch = facts["origin"], facts["path"], facts["branch"]
             try:
-                reason = _beyond_start(facts)
-                if reason is None:
-                    _git(origin, "worktree", "unlock", path)  # an interrupted `worktree add` leaves it locked
-                    shutil.rmtree(path, ignore_errors=True)
-                    _git(origin, "worktree", "prune")
-                    if _tip(origin, branch) and _git(origin, "branch", "-D", branch).returncode != 0:
-                        reason = f"git could not delete branch {branch}"
+                reason = _remove_leftover(facts)
             except IsolationError as exc:
                 reason = str(exc)
             if reason is None:
                 marker.unlink(missing_ok=True)
+            elif facts.get("told") and not prefix:
+                continue
             else:
-                reason = (f"kept the worktree {path} and branch {branch} of an interrupted create: {reason}; "
-                          f"discard it with: git -C {shlex.quote(origin)} worktree remove -f -f {shlex.quote(path)}")
+                marker.write_text(json.dumps({**facts, "told": True}), encoding="utf-8")
+                git = f"git -C {shlex.quote(facts['origin'])}"
+                reason = (f"kept what an interrupted create left, worktree {facts['path']} and branch {facts['branch']}: {reason}; discard it with: "
+                          f"{git} worktree remove -f -f {shlex.quote(facts['path'])}; {git} branch -D {facts['branch']}")
             found.append((marker.stem, reason))
     return found
 
@@ -233,9 +243,10 @@ def unmerged_reason(mission: dict[str, Any]) -> str | None:
                 return f"git status failed in the worktree: {state.stderr.strip()}"
             if state.stdout.strip():
                 return "the worktree has uncommitted changes"
-            ignored = _git(path, "status", "--porcelain", "--ignored")
-            names = [line[3:] for line in ignored.stdout.splitlines() if line.startswith("!! ")]
-            if names and not mission.get("setup_ran"):  # what `--setup` installed is not the operator's work
+            made = (mission.get("config") or {}).get("setup_paths") or {}
+            names = [name + (" (changed since --setup)" if name in made else "")
+                     for name, signature in ignored(path).items() if name not in made or made[name] != signature]
+            if names:
                 shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
                 return f"the worktree holds git-ignored files that deleting it would lose ({shown})"
         into = f"refs/heads/{target}" if target else "HEAD"
@@ -254,6 +265,22 @@ def unmerged_reason(mission: dict[str, Any]) -> str | None:
     return None
 
 
+def removal_preview(mission: dict[str, Any]) -> str:
+    """What deleting an isolated mission does with its worktree and branch, for the question before it."""
+    path, branch = mission.get("worktree_path"), mission.get("branch")
+    reason = unmerged_reason(mission)
+    if reason:
+        return f"Keeps worktree {path} and branch {branch}: {reason}"
+    return f"Removes worktree {path} and branch {branch}{_with_setup_files(mission)}"
+
+
+def _with_setup_files(mission: dict[str, Any]) -> str:
+    """The ignored paths that go with the worktree; only ``--setup`` can have made them."""
+    path = Path(str(mission.get("worktree_path") or ""))
+    names = list(ignored(path)) if path.is_dir() else []
+    return f", with what --setup made there: {', '.join(names)}" if names else ""
+
+
 def release(mission: dict[str, Any]) -> dict[str, Any]:
     """Remove a deleted mission's worktree and branch when ``unmerged_reason`` finds nothing to lose; otherwise keep them.
 
@@ -268,6 +295,7 @@ def release(mission: dict[str, Any]) -> dict[str, Any]:
         result["reason"] = reason
         return result
     try:
+        result["with"] = _with_setup_files(mission)
         if path.is_dir():
             gone = _git(origin, "worktree", "remove", str(path))
             if gone.returncode != 0:

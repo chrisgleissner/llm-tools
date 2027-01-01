@@ -16,7 +16,7 @@ from typing import Any, Collection
 _ACTIVE = "('INTENT','PREPARED','RUNNING')"
 _TABLES = (
     "CREATE TABLE IF NOT EXISTS mission_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, at_once INTEGER NOT NULL, "
-    "expected INTEGER NOT NULL, origin_cwd TEXT NOT NULL, origin_branch TEXT, created_at TEXT NOT NULL, merge_json TEXT, "
+    "expected INTEGER NOT NULL, origin_cwd TEXT NOT NULL, origin_branch TEXT, created_at TEXT NOT NULL, "
     "complete INTEGER NOT NULL DEFAULT 0)",
     "CREATE TABLE IF NOT EXISTS mission_group_members (mission_id TEXT PRIMARY KEY REFERENCES missions(id) ON DELETE CASCADE, "
     "group_id TEXT NOT NULL, position INTEGER NOT NULL, waiting_since REAL)",

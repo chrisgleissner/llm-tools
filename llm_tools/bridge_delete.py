@@ -94,8 +94,6 @@ def delete_mission(mission_id: str, *, force: bool = False) -> dict[str, Any]:
     state = default_state_dir()
     with BridgeStore(store_path(), readonly=True) as reader:
         before = reader.get_mission(mission_id)
-        before["setup_ran"] = bool((before.get("config") or {}).get("setup_done") or reader.db.execute(
-            "SELECT 1 FROM managed_processes WHERE mission_id=? AND kind='setup'", (mission_id,)).fetchone())
     status = str(before["status"])
     if status not in DELETABLE_MISSION_STATUSES:
         raise TransitionError(mission_delete_refusal(mission_id, status))
@@ -156,7 +154,7 @@ def _worktree_note(worktree: dict[str, Any] | None) -> str:
     if worktree is None:
         return ""
     if worktree["removed"]:
-        return f" · removed worktree {worktree['path']} and branch {worktree['branch']}"
+        return f" · removed worktree {worktree['path']} and branch {worktree['branch']}{worktree['with']}"
     return (f" · kept worktree {worktree['path']} on branch {worktree['branch']}: {worktree.get('reason', 'unmerged work')}; "
             f"merge it from the repository with: git merge {worktree['branch']}; "
             f"discard it with: git worktree remove --force {shlex.quote(worktree['path'])}")

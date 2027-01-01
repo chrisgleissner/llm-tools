@@ -299,10 +299,9 @@ _PUBLISH_BUDGET_PARAMS = ("commit", "push", "push_default_branch", "budget_runs"
 
 def _mission_settings_patch(store: BridgeStore | None, request: CommandRequest, params: dict[str, Any]) -> dict[str, Any]:
     assert request.mission_id is not None
-    if all(params[name] is None for name in ("auto_continue", "teams", "token_spend", "suspend_when_rate_limited", "colour", "setup", "setup_timeout",
-                                             *_PUBLISH_BUDGET_PARAMS)):
+    if all(params[name] is None for name in ("auto_continue", "teams", "token_spend", "suspend_when_rate_limited", "colour", *_PUBLISH_BUDGET_PARAMS)):
         raise CommandFailure("invalid-argument", "mission.settings.patch requires at least one setting")
-    local_only = [name for name in ("commit", "push", "push_default_branch", "setup", "setup_timeout") if params[name] is not None]
+    local_only = [name for name in ("commit", "push", "push_default_branch") if params[name] is not None]
     if request.remote and local_only:
         # Bridge commits and pushes with the operator's own git identity and credentials on the worker; a coordinator may not change that.
         raise CommandFailure("unsupported-remote-option", "mission.settings.patch does not support remote option(s): " + ", ".join(local_only),
@@ -328,28 +327,12 @@ def _mission_settings_patch(store: BridgeStore | None, request: CommandRequest, 
     if colour is not None and not (colour == "auto" or (colour.isdigit() and 1 <= int(colour) <= cli.MISSION_COUNT)):
         raise CommandFailure("invalid-argument", f"colour must be a number from 1 to {cli.MISSION_COUNT}, or auto")
     result: dict[str, Any] = {"schema_version": 1, "mission_id": request.mission_id}
-    setup: dict[str, Any] = {}
-    import argparse
-
-    if params["setup"] is not None or params["setup_timeout"] is not None:
-        from . import bridge_setup
-
-        with cli.open_store(readonly=True) as reader:
-            isolation = reader.get_mission(request.mission_id).get("isolation")
-        try:
-            setup = bridge_setup.config_from(argparse.Namespace(setup=params["setup"], setup_timeout=params["setup_timeout"], isolate=isolation))
-        except ValueError as exc:
-            raise CommandFailure("invalid-argument", str(exc)) from None
     try:
         policy_change, budget_change = cli.validated_orchestration_patch(request.mission_id, {name: params[name] for name in _PUBLISH_BUDGET_PARAMS})
     except ValueError as exc:
         raise CommandFailure("invalid-argument", str(exc)) from None
     with cli.open_store() as writer:
         details: list[str] = []
-        if setup:
-            writer.set_mission_config_values(request.mission_id, {**setup, "setup_done": False}, event_kind="mission-setup-changed",
-                                             event_data={"program": setup["setup"]["argv"][0]})
-            details.append("Setup command changed")
         if policy_change:
             changed = cli._set_mission_commit_policy(writer, request.mission_id, policy_change)
             details.append(changed.pop("detail"))
@@ -832,8 +815,7 @@ OPERATIONS: dict[str, OperationSpec] = {
                       {"auto_continue": Param(bool), "teams": Param(bool), "token_spend": Param(str),
                        "suspend_when_rate_limited": Param(bool), "colour": Param(str),
                        "commit": Param(str), "push": Param(str), "push_default_branch": Param(bool), "budget_runs": Param(int), "budget_minutes": Param(int),
-                       "budget_provider_changes": Param(int), "budget_spend": Param(float), "budget_currency": Param(str),
-                       "setup": Param(str), "setup_timeout": Param(float)}, _mission_settings_patch),
+                       "budget_provider_changes": Param(int), "budget_spend": Param(float), "budget_currency": Param(str)}, _mission_settings_patch),
         OperationSpec("mission.steer", "Queue typed steering for a mission task or safe boundary", True, True,
                       {"kind": Param(str, required=True), "task": Param(int), "task_id": Param(int),
                        "route": Param(str), "prompt": Param(str, default="")}, _mission_steer),

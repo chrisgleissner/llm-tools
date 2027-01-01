@@ -40,7 +40,7 @@ EXCLUDED_OPERATIONS = frozenset({"mission.delete", "mission.suspend_until_credit
 # the registry refuses (isolate, unsupported_options), and large unbounded output (include_config, full).
 # Also host power (suspend_when_rate_limited) and what Bridge commits and pushes with the operator's git identity.
 EXCLUDED_PARAMS = frozenset({"trust_folder", "isolate", "unsupported_options", "include_config", "full",
-                             "suspend_when_rate_limited", "commit", "push", "push_default_branch", "setup", "setup_timeout"})
+                             "suspend_when_rate_limited", "commit", "push", "push_default_branch"})
 # Deciding about finished or proposed work needs --allow-approval, so that a provider cannot
 # approve its own work with a server that was registered for control.
 APPROVAL_OPERATIONS = frozenset({"task.verify", "task.reject", "proposal.accept", "proposal.reject", "proposal.decide"})

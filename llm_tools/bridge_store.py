@@ -2584,7 +2584,8 @@ class BridgeStore:
                     "UPDATE missions SET config_json=?,updated_at=? WHERE id=?",
                     (self._json(config), utc_now(), mission_id),
                 )
-                self._event(mission_id, event_kind, event_data or {"values": changed})
+                if event_kind:
+                    self._event(mission_id, event_kind, event_data or {"values": changed})
         return self.get_mission(mission_id)
 
     def record_pruned_operation_log(self, mission_id: str, path: str, *, size_bytes: int, sha256: str) -> int:

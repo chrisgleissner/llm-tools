@@ -1547,6 +1547,10 @@ def _mission_delete_command(args: argparse.Namespace) -> int:
     status = str(saved["status"])
     if status not in DELETABLE_MISSION_STATUSES:
         raise TransitionError(mission_delete_refusal(args.mission, status))
+    if saved.get("isolation") == "worktree" and not getattr(args, "yes", False):
+        from .bridge_isolation import removal_preview
+
+        print(removal_preview(saved), file=sys.stderr)
     if not _confirm_delete(args, fmt.short_id(args.mission), fmt.clipped_name(saved.get("name", ""))):
         return EXIT_USAGE
     result = commands.dispatch(commands.CommandRequest("mission.delete", {"confirm": True, "force": bool(getattr(args, "force", False))}, mission_id=args.mission))
@@ -2499,19 +2503,13 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command != "_controller":
             try:
                 _resolve_parsed_mission(args, optional=args.command == "doctor")
-            except MissionNotFound:
-                # An ID that only a killed `mission create` knows: its branch name ends in it.
-                if getattr(args, "mission_action", "") != "delete" or not re.fullmatch(r"[0-9a-f]{6,32}", str(args.mission)):
-                    raise
+            except MissionNotFound:  # an ID that only a killed `mission create` knows: its branch name ends in it
                 from .bridge_delete import sweep_interrupted
 
-                found = sweep_interrupted(args.mission)
+                found = sweep_interrupted(args.mission) if getattr(args, "mission_action", "") == "delete" and len(args.mission or "") >= MIN_MISSION_PREFIX else []
                 if not found:
                     raise
-                if any(reason for _mission_id, reason in found):
-                    return EXIT_WRONG_STATE
-                print("Removed the worktree and branch that an interrupted create left")
-                return 0
+                return EXIT_WRONG_STATE if any(reason for _id, reason in found) else 0
             if _managed_session() and _managed_scope_violation(args):
                 reference = getattr(args, "mission", getattr(args, "agent_mission", None))
                 return _fail(f"{MANAGED_SCOPE_REFUSAL}; mission {str(reference or 'all missions')[:8]} is not yours", "refused-in-managed-session", EXIT_USAGE, bool(getattr(args, "json", False)))
@@ -2721,6 +2719,11 @@ def _main(argv: list[str] | None = None) -> int:
                     prompt, config = _mission_creation_inputs(args, auto_continue=bool(args.auto_continue))
                     _warn_existing_folder_mission(store, args)
                     result = _create_mission_with_task(store, args, prompt, config)
+                elif args.mission_action == "set" and (args.setup is not None or args.setup_timeout is not None):
+                    from . import bridge_setup
+
+                    _print_result(bridge_setup.change(args), bool(args.json), lambda value: value["detail"])
+                    return 0
                 elif args.mission_action == "set":
                     result = commands.dispatch(commands.CommandRequest("mission.settings.patch", {
                         "auto_continue": None if args.auto_continue is None else args.auto_continue == "on",
@@ -2729,7 +2732,6 @@ def _main(argv: list[str] | None = None) -> int:
                         "suspend_when_rate_limited": None if args.suspend_when_rate_limited is None else args.suspend_when_rate_limited == "on",
                         "colour": None,
                         **orchestration_patch_params(args),
-                        "setup": args.setup, "setup_timeout": args.setup_timeout,
                     }, mission_id=args.mission))
                     _print_result(result, bool(getattr(args, "json", False)), lambda value: value["detail"])
                     return 0

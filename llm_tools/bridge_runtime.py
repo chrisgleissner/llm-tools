@@ -1592,13 +1592,19 @@ def _run_bounded_verifier(
     should_stop: Callable[[], bool] | None = None,
     stop_check_seconds: float = VERIFIER_STOP_CHECK_SECONDS,
     on_tick: Callable[[], None] | None = None,
+    kill: Callable[[subprocess.Popen[bytes]], None] | None = None,
 ) -> dict[str, Any]:
     """Drain verifier output to a capped private log without unbounded RAM/disk.
 
     ``should_stop`` is asked every ``stop_check_seconds``; when it returns true the verifier's process group is
     terminated and the result says ``interrupted`` (INT-016). ``on_tick`` runs at the same interval so the caller
-    can show that its loop is still running.
+    can show that its loop is still running. ``kill`` replaces the default, which ends the process group.
+
+    After a timeout or an interruption the output is read only briefly once the process has ended: a detached child
+    may hold the pipe open, and it is not waited for.
     """
+    kill = kill or _kill_process_group
+    drain_until = None
     log_limit = 10 * 1024 * 1024
     result_limit = 1024 * 1024
     started = time.monotonic()
@@ -1626,17 +1632,21 @@ def _run_bounded_verifier(
             os.chmod(log_path, 0o600)
             while True:
                 remaining = timeout - (time.monotonic() - started)
-                if remaining <= 0:
+                if remaining <= 0 and not timed_out:
                     timed_out = True
-                    _kill_process_group(proc)
+                    kill(proc)
                 if not interrupted and time.monotonic() >= next_check:
                     next_check = time.monotonic() + stop_check_seconds
                     if on_tick is not None:
                         on_tick()
                     if should_stop is not None and should_stop():
                         interrupted = True
-                        _kill_process_group(proc)
-                readable, _, _ = select.select([proc.stdout], [], [], min(0.05, max(0, remaining)))
+                        kill(proc)
+                if (interrupted or timed_out) and proc.poll() is not None:
+                    drain_until = drain_until or time.monotonic() + 0.5
+                    if time.monotonic() >= drain_until:
+                        break
+                readable, _, _ = select.select([proc.stdout], [], [], 0.05 if timed_out else min(0.05, max(0, remaining)))
                 if readable:
                     chunk = os.read(proc.stdout.fileno(), 65536)
                     if chunk:
@@ -2546,10 +2556,10 @@ def _own_mission(mission_id: str, notifiers: list[Notifier], *, headless: bool, 
                     _terminate_owned_process_group(int(process_pid), str(process_start))
                 terminated_pids.add(int(process_pid))
             elif operation["status"] == "RUNNING" and (prior_headless or prior_handle is None):
-                raise RuntimeError(
-                    f"cannot prove identity of surviving provider operation {operation['id']}; refusing to start replacement work "
-                    f"· if no provider is running, acknowledge that with: llm-bridge stop --force --mission {mission_id[:8]}, then start again"
-                )
+                way_out = f"llm-bridge stop --force --mission {mission_id[:8]}"
+                refusal = f"cannot prove identity of surviving provider operation {operation['id']}; refusing to start replacement work"
+                record_controller_failure(store, mission_id, refusal + " while a provider may run", way_out)
+                raise RuntimeError(f"{refusal} · if no provider is running, acknowledge that with: {way_out}, then start again")
         # Ownership is established before recovery. An unresolved operation is
         # uncertain; its task is blocked and is never replayed automatically.
         store.reconcile_interrupted_operations(mission_id)

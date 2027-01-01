@@ -30,6 +30,7 @@ from .bridge_store import TransitionError, utc_now
 
 MIN_MEMBERS, MAX_MEMBERS = 2, 8
 DEFAULT_AT_ONCE = 3
+_STOPPED = "stopped,finished,failed,created,paused"  # every status a member can be in when `group stop` is over
 _WIDTH = 80
 
 
@@ -64,12 +65,6 @@ def _incomplete(group: dict[str, Any], created: int) -> bool:
 
 def _stopping(members: list[dict[str, Any]]) -> int:
     return sum(1 for m in members if m["status"] == "STOPPING" and m["_live"])
-
-
-def _wait_stopped(short: str, statuses: list[str]) -> str:
-    """The ``wait`` that returns once no member is stopping; a member the stop leaves as it is must match too."""
-    names = ["finished" if s in FINISHED_MISSION_STATUSES else "stopped" if s == "STOPPING" else s.lower() for s in statuses]
-    return f"llm-bridge wait --group {short} --for {','.join(dict.fromkeys(['stopped', 'finished', *names]))}"
 
 
 def _unfinished(store: Any, group: dict[str, Any]) -> bool:
@@ -271,7 +266,7 @@ def _next_lines(value: dict[str, Any], incomplete: bool) -> list[str]:
     if incomplete:
         return [f"Next  llm-bridge group delete {short}"]
     if state == "stopping":
-        return [f"Next  {_wait_stopped(short, [m['status'] for m in members])}"]
+        return [f"Next  llm-bridge wait --group {short} --for {_STOPPED}"]
     if state == "needs-you":
         blocked = next(m for m in members if m["needs_you"])
         return [f"Next  llm-bridge status --mission {fmt.short_id(blocked['mission'])}"]
@@ -351,11 +346,9 @@ def create(args: argparse.Namespace) -> dict[str, Any]:
     args.cwd = bridge._validated_cwd(args.cwd)
     requests = _member_requests(args)
     try:
-        origin, root, _head = bridge_isolation.source_facts(args.cwd)
+        origin, root, _head = bridge_isolation.source_facts(args.cwd, in_place="")  # a group cannot run in place
     except bridge_isolation.IsolationError as exc:
-        # A group cannot run in place, so the advice to leave --isolate out does not apply.
-        raise TransitionError(re.sub(r"run the mission in place \(omit --isolate\) or | (or )?omit --isolate|, or omit --isolate", "", str(exc))
-                              .replace(", or", " or").rstrip(" ;,")) from None
+        raise TransitionError(str(exc)) from None
     if args.push not in (None, "never"):
         _check_push(root)
     notes = io.StringIO()
@@ -406,6 +399,13 @@ def _save(args: argparse.Namespace, origin: Path, prepared: list[tuple[argparse.
     return group_id
 
 
+def _interrupted(before: set[str]) -> str:
+    """What Ctrl-C left: the group, when it was already saved."""
+    with _bridge().open_store(readonly=True) as store:
+        saved = [row["id"] for row in store_ops.groups(store.db) if row["id"] not in before]
+    return f"interrupted · the group was saved: llm-bridge group status {fmt.short_id(saved[0])}" if saved else "interrupted · nothing was created"
+
+
 def _discard(missions: list[dict[str, Any]]) -> None:
     from .bridge_delete import delete_mission
 
@@ -443,7 +443,7 @@ def _start_member(mission: dict[str, Any]) -> str:
         if status in {"RUNNING", "CREATED"}:
             return "already running"
         if status == "STOPPING":
-            raise TransitionError(f"still stopping, not started; wait for it, then run group start again: llm-bridge wait {mission_id[:8]} --for stopped,finished")
+            raise TransitionError(f"still stopping, not started; wait for it, then run group start again: llm-bridge wait {mission_id[:8]} --for {_STOPPED}")
         if status != "PAUSED":  # it has stopped and its controller is about to exit
             deadline = time.monotonic() + 10
             while controller_running(mission_id):
@@ -459,26 +459,12 @@ def _start_member(mission: dict[str, Any]) -> str:
     from .bridge_runtime import launch_controller
 
     bridge.require_launchable_rotation(config, config.get("providers"), config.get("routes"), explicit=False)
-    with bridge.open_store(readonly=True) as store:
-        unproven = store.db.execute("SELECT 1 FROM operations WHERE mission_id=? AND status='RUNNING' AND process_pid IS NULL", (mission_id,)).fetchone()
-    def launch() -> int:
-        with contextlib.redirect_stdout(io.StringIO()):
-            return int(launch_controller(mission_id, headless=bool(config.get("headless", False)), native_tui=bool(config.get("native_tui", False)),
-                                         providers=config.get("providers"), routes=config.get("routes"), attach=False))
-
-    try:
-        try:
-            code = launch()
-        except RuntimeError:
-            with bridge.open_store(readonly=True) as store:
-                # A controller that died while stopping left STOPPING; that launch only recorded STOPPED.
-                if status != "STOPPING" or store.get_mission(mission_id)["status"] != "STOPPED":
-                    raise
-            code = launch()
-    except RuntimeError as exc:
-        if not unproven:
-            raise
-        raise RuntimeError(f"{exc} · if no provider is running, run: llm-bridge stop --force --mission {mission_id[:8]}") from None
+    if status == "STOPPING":
+        with bridge.open_store() as store:
+            store.set_mission_status(mission_id, "STOPPED")  # its controller died while stopping
+    with contextlib.redirect_stdout(io.StringIO()):
+        code = launch_controller(mission_id, headless=bool(config.get("headless", False)), native_tui=bool(config.get("native_tui", False)),
+                                 providers=config.get("providers"), routes=config.get("routes"), attach=False)
     return "started" if code == 0 else "already running"
 
 
@@ -515,9 +501,11 @@ def _delete_member(mission: dict[str, Any]) -> str:
         raise TransitionError("still running")
     result = delete_mission(str(mission["id"]))
     worktree = result.get("worktree") or {}
-    if worktree and not worktree["removed"]:
+    if not worktree:
+        return "deleted"
+    if not worktree["removed"]:
         return f"deleted; worktree kept: {worktree.get('reason')}"
-    return "deleted"
+    return f"deleted; removed worktree {worktree['path']} and branch {worktree['branch']}{worktree['with']}"
 
 
 _ACTIONS: dict[str, Callable[[dict[str, Any]], str]] = {"start": _start_member, "stop": _stop_member, "cancel": _cancel_member, "delete": _delete_member}
@@ -555,9 +543,7 @@ def format_results(action: str, group_id: str, results: list[dict[str, Any]]) ->
     if action == "start":
         lines.append(f"Next  llm-bridge group status {short}")
     elif stopping:
-        with _bridge().open_store(readonly=True) as store:
-            statuses = [str(store.get_mission(r["mission"])["status"]) for r in results]
-        lines.append(f"Next  {_wait_stopped(short, statuses)}")
+        lines.append(f"Next  llm-bridge wait --group {short} --for {_STOPPED}")
     elif action == "delete" and any(r["outcome"] == "still running" for r in failed):
         lines.append(f"Next  llm-bridge group stop {short}")
     elif action == "delete" and failed:
@@ -572,6 +558,10 @@ def _confirm(args: argparse.Namespace, action: str, short: str) -> bool:
         return True
     what = ("Cancel every unfinished mission of group" if action == "cancel" else "Delete the merged missions, tasks and logs of group")
     question = f"{what} {short}? This cannot be undone."
+    if action == "delete":
+        with _bridge().open_store(readonly=True) as store:
+            missions = [store.get_mission(mission_id) for mission_id in member_ids(short)]
+        question = "\n".join([bridge_isolation.removal_preview(mission) for mission in missions] + [question])
     if sys.stdin.isatty() and sys.stderr.isatty():
         print(f"{question} Type y to go on, anything else keeps them: ", end="", file=sys.stderr, flush=True)
         try:
@@ -599,10 +589,12 @@ def run_group(args: argparse.Namespace) -> int:
     if action == "create":
         from .bridge_github import GithubError
 
+        with bridge.open_store() as store:
+            before = {row["id"] for row in store_ops.groups(store.db)}
         try:
             value = create(args)
         except KeyboardInterrupt:
-            return int(bridge._fail("interrupted · nothing was created", "failed", 130, as_json))
+            return int(bridge._fail(_interrupted(before), "failed", 130, as_json))
         except GithubError as exc:
             if not str(exc).startswith("cannot read issue"):
                 raise

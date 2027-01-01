@@ -548,6 +548,7 @@ def test_f2_start_after_stop_never_claims_to_start_a_stopping_member(world, caps
     code, out, err = _run(capsys, "group", "stop", group_id)
     assert code == 0 and out.startswith(f"Group {group_id[:8]}: stopping"), out + err
     advice = next(line for line in out.splitlines() if line.startswith("Next  llm-bridge wait"))
+    assert advice.endswith("--for stopped,finished,failed,created,paused")  # a member may fail while stopping
     code, out, _ = _run(capsys, "group", "status", group_id)
     assert "· stopping ·" in out and "no controller" not in out and advice.strip() in out
     code, out, _ = _run(capsys, "group", "start", group_id)
@@ -683,3 +684,28 @@ def test_f14_a_group_that_was_complete_starts_after_a_member_vanished(world, cap
         store.db.execute("DELETE FROM missions WHERE id=?", (value["members"][0]["mission"],))
     code, out, err = _run(capsys, "group", "start", value["group"]["id"])
     assert code == 0, out + err
+
+
+def test_s4_ctrl_c_after_the_group_was_saved_says_that_it_exists(world, capsys, monkeypatch) -> None:
+    from llm_tools import bridge_groups
+
+    def interrupted(_group_id):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(bridge_groups, "report", interrupted)
+    code, _out, err = _run(capsys, "group", "create", "--file", str(world.plan), "--verifier", "true")
+    assert code == 130 and "nothing was created" not in err and "llm-bridge group status " in err
+
+
+def test_s4_a_kept_leftover_is_named_once_with_both_commands(world, capsys) -> None:
+    _killed_in_worktree_add(world, "mission", "create", "--prompt", "x", "--isolate", "worktree")
+    path = next((default_state_dir() / "worktrees").glob("*/README.md")).parent
+    (path / "notes.txt").write_text("mine", encoding="utf-8")
+    errors = []
+    for _ in range(2):
+        code, out, err = _run(capsys, "mission", "create", "--prompt", "y", "--json")
+        assert code == 0, err
+        code, _out, err = _run(capsys, "mission", "delete", json.loads(out)["mission"]["id"], "--yes")
+        assert code == 0, err
+        errors.append(err)
+    assert "worktree remove" in errors[0] and "branch -D bridge/" in errors[0] and "interrupted create" not in errors[1]
