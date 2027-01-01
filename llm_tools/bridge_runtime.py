@@ -1110,7 +1110,7 @@ class BridgeMissionHooks:
                 from .scheduler import SchedulerConfig, judge_usage_limit
 
                 config = scheduler_config or SchedulerConfig(provider=provider, route_id=route_id)
-                self._limit_watch = operation_id, LimitWatch(provider, lambda notice: judge_usage_limit(config, notice))
+                self._limit_watch = operation_id, LimitWatch(provider, lambda notice: judge_usage_limit(config, notice), self._pane_holds_draft)
                 self._limit_next_look = 0.0
             watch = self._limit_watch[1]
             moment = time.monotonic()
@@ -1174,6 +1174,20 @@ class BridgeMissionHooks:
         except (OSError, PermissionError, TimeoutError, KeyError, ValueError):
             return False
         return True
+
+    def _pane_holds_draft(self) -> bool:
+        """Whether the operator has typed text into the provider's input line that is not sent yet."""
+        try:
+            return self.handle is not None and bridge_task_notice.holds_draft(TmuxTerminalBackend().capture(self.handle, pane="provider", ansi=True))
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            return True  # unreadable for now; the next look decides
+
+    def unknown_limit_seconds(self) -> float:
+        """Awake time for which every launch ended at a limit with unknown usage, kept over controller restarts."""
+        return float(self.store.get_mission(self.mission_id)["config"].get("unknown_limit_seconds") or 0)
+
+    def save_unknown_limit_seconds(self, seconds: float) -> None:
+        self.store.set_mission_config_values(self.mission_id, {"unknown_limit_seconds": int(seconds)}, event_kind="unknown-limit-time")
 
     def hold_at_limit(self, text: str) -> None:
         """Hold the mission: for a day, every launch ended at a usage limit that usage data does not confirm."""

@@ -56,6 +56,7 @@ def native(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         return epoch, (None if seen_epoch == epoch else shown["text"])  # tmux skips the capture while the pane is unchanged
 
     monkeypatch.setattr(TmuxTerminalBackend, "pane_activity_screen", activity_screen)
+    monkeypatch.setattr(TmuxTerminalBackend, "capture", lambda *_a, **_k: shown["text"])
     store = BridgeStore(tmp_path / "state" / "bridge.sqlite3")
     handle = TerminalHandle(tmp_path / "s.sock", tmp_path / "s.conf", "m-test", "%1", "%2", 8)
 
@@ -249,6 +250,10 @@ def test_a_notice_ends_a_session_only_when_the_provider_waits_at_it(usage: str, 
     if expected or usage == "unknown" and not text:
         wait_for(lambda: bool(checked) and bool(watch._answer), timeout=5, interval=0.01)
     found = watch.look(shown, 1000.0 + quiet)
+    if usage == "unknown" and expected:
+        assert found is None  # the usage is read once more first
+        wait_for(lambda: len(checked) == 2 and bool(watch._answer), timeout=5, interval=0.01)
+        found = watch.look(shown, 1002.0 + quiet)
     assert (found[0] if found else None) == expected
     if text in (WORKING, CONTINUED):
         assert not checked  # the usage is not even read
@@ -277,6 +282,62 @@ def test_a_contradicted_notice_is_checked_again_because_usage_can_lag() -> None:
             found.extend([seen[0]] if seen else [])
             wait_for(lambda: watch._answer is None or bool(watch._answer), timeout=5, interval=0.01)
     assert found[:2] == ["report", "end"]
+
+
+def _answers(*usages: str, has_draft: Any = lambda: False) -> Any:
+    """Looks at a waiting notice; each usage check gives the next of ``usages``."""
+    left = list(usages)
+    watch = bridge_limit_watch.LimitWatch("claude", lambda notice: scheduler.ReachedLimit(notice, left.pop(0), 0), has_draft)
+
+    def look(moment: float, text: str = screen("claude_usage_limit_reached.txt")) -> list[str]:
+        found = []
+        for _ in range(3):
+            seen = watch.look(text, moment)
+            found.extend([seen[0]] if seen else [])
+            wait_for(lambda: watch._answer is None or bool(watch._answer), timeout=5, interval=0.01)
+        return found
+
+    return look
+
+
+def test_an_unreadable_usage_does_not_take_back_that_it_contradicted_the_notice() -> None:
+    look = _answers("contradicted", "unknown", "unknown", "unknown", "confirmed")
+    assert look(0.0) == ["report"]
+    assert look(600.0) == [] and look(1200.0) == []
+    assert look(1300.0, "● Done.\n\n❯ \n") == ["gone"]
+    assert look(1400.0) == ["report"]  # the same notice again, now with unknown usage
+    assert look(1900.0) == []
+    assert look(2100.0)[0] == "end"
+
+
+def test_usage_that_is_readable_again_after_the_quiet_minute_keeps_the_session() -> None:
+    look = _answers("unknown", "contradicted")
+    assert look(0.0) == [] and look(59.0) == []
+    assert look(60.0) == ["report"]
+
+
+def test_typed_text_keeps_a_session_whose_usage_is_unknown() -> None:
+    draft = [True]
+    look = _answers("unknown", "unknown", has_draft=lambda: draft[0])
+    assert look(0.0) == [] and look(60.0) == [] and look(300.0) == []
+    draft[0] = False
+    assert look(302.0)[0] == "end"
+    assert _answers("confirmed", has_draft=lambda: True)(0.0)[0] == "end"
+
+
+@pytest.mark.parametrize(("line", "expected"), [
+    ("❯ ", False),
+    ("❯ please change the parser", True),
+    ("│ > please change the parser │", True),
+    ("❯ \x1b[2mTry \"fix the tests\"\x1b[0m", False),
+    ("› \x1b[90mAsk Codex to do anything\x1b[0m", False),
+    ("❯ 1. Stop and wait for limit to reset", False),
+    ("no input line", False),
+])
+def test_typed_text_is_told_from_a_placeholder_and_a_menu(native, line: str, expected: bool) -> None:
+    native.patch.setattr(TmuxTerminalBackend, "capture", lambda *_a, **_k: f"  ⎿  Usage limit reached\n\n{line}\n  ? for shortcuts\n")
+    _mission_id, hooks = native.mission("claude")
+    assert hooks._pane_holds_draft() is expected
 
 
 def test_prose_that_mentions_a_usage_limit_does_not_end_the_run(native) -> None:

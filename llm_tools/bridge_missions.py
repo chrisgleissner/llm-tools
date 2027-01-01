@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from .bridge_states import FINISHED_MISSION_STATUSES, LIVE_MISSION_STATUSES
+from .bridge_states import FINISHED_MISSION_STATUSES, LIVE_MISSION_STATUSES, CONTROLLED_MISSION_STATUSES
 from .bridge_store import controller_running
 
 if TYPE_CHECKING:
@@ -142,7 +142,10 @@ def _only_active(pool: list[Any], *, running: bool) -> list[Any]:
 
 
 def _only_startable(candidates: list[Any]) -> list[Any]:
-    """The one mission of ``candidates`` that ``start`` can start, or all of them."""
+    """The one mission of ``candidates`` that ``start`` can start, or all of them; a new one comes before stopped and failed ones."""
+    new = [row for row in candidates if row["status"] == "CREATED"]
+    if len(new) == 1 and not any(row["status"] in CONTROLLED_MISSION_STATUSES for row in candidates):
+        return new
     startable = [row for row in candidates if row["status"] not in {"RUNNING", "STOPPING"} or not controller_running(str(row["id"]))]
     return startable if len(startable) == 1 else candidates
 
@@ -178,8 +181,8 @@ def resolve_mission_ref(
     ``deleting`` refuses a reused name, and a name that reads like an ID prefix.
     Missions that never started do not compete with the only started one for a
     ``read_only`` command, nor with the only running one for a ``controlling``
-    command (rotation, stop, cancel). ``starting`` takes the only mission that
-    can be started. ``notify`` is told about the missions that were passed over.
+    command (rotation, pause, stop, cancel). ``starting`` takes the only mission
+    that can be started, or the only new one beside stopped and failed ones. ``notify`` is told about the missions that were passed over.
     """
     if ref:
         exact = store.mission_id_if_exists(ref)

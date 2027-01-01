@@ -70,5 +70,6 @@ task-ready	Task updated
 task-rejected	Task sent back
 task-status	Task updated
 task-status-transition	Task  → 
+unknown-limit-time	time at a usage limit that usage data cannot confirm updated
 verification-failed	Task verification failed`.split("\n").map((line) => line.split("\t") as [string, string]),
 );
