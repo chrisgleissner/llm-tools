@@ -46,7 +46,7 @@ Scripts: exit statuses and `--json` error objects now follow the [command-line c
 
 ### Fixed
 
-- Warning, traceback and quoted lines are no longer taken for a provider's question.
+- `status`, `group status`, `wait` and notifications no longer report a task as failed while Bridge itself continues it after a failed provider run. Warning, traceback and quoted lines are no longer taken for a provider's question.
 - The stop status of a native provider, the folder-trust and tmux review hints, and a console navigation race.
 
 ### Security
