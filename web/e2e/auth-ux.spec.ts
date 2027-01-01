@@ -35,7 +35,7 @@ async function tokenAccount(page: Page, coord: Coordinator, browserName: string)
     if (route.request().method() !== "POST") return route.fallback();
     const { name, scopes } = route.request().postDataJSON() as TokenRequest;
     const out = coord.cli("token", "create", name, ...scopes.flatMap((scope) => ["--scope", scope]));
-    await route.fulfill({ status: 201, json: { token: { name }, secret: /lbr_pat_\w+/.exec(out)?.[0] } });
+    await route.fulfill({ status: 201, json: { token: { name }, secret: /[A-Za-z0-9_-]{30,}/.exec(out)?.[0] } });
   });
   await page.goto("/account");
   return { passkey: false, sent, approve: async () => {} };
