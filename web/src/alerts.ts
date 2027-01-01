@@ -83,7 +83,7 @@ export function claim(key: string, now = Date.now()): boolean {
 const notified = new Map<string, number>();
 
 /** A browser notification for `key` while the tab is hidden and permission is granted, at most one per key in 5 minutes. The shell's "needs you" uses it too. */
-export function notify(key: string, text: string, path: string, go: (path: string) => void): void {
+function notify(key: string, text: string, path: string, go: (path: string) => void): void {
   if (!("Notification" in window) || Notification.permission !== "granted" || !document.hidden || Date.now() - (notified.get(key) ?? 0) < NOTIFY_GAP_MS) return;
   notified.set(key, Date.now());
   try {
@@ -92,6 +92,11 @@ export function notify(key: string, text: string, path: string, go: (path: strin
   } catch {
     /* the browser refused: the toast, or the tab title and favicon, still show it */
   }
+}
+
+/** The "needs you" entries (key, title, page) that were not there before. */
+export function notifyNew(list: Array<[string, string, string]>, seen: Set<string> | null, go: (path: string) => void): void {
+  for (const [key, title, path] of list) if (seen && !seen.has(key)) notify(key, title, path, go);
 }
 
 export async function askNotify(): Promise<void> {
@@ -105,6 +110,8 @@ export async function askNotify(): Promise<void> {
 
 /** The opt-in panel under the header: a button the operator presses, never a prompt on load. */
 export function fillOffer(offer: HTMLElement, ask: () => void, dismiss: () => void): void {
+  offer.className = "panel notify-offer";
+  offer.setAttribute("aria-label", "Browser notifications");
   offer.replaceChildren(
     h("p", {}, "Get a browser notification when something needs you and this tab is in the background."),
     hc("div", "actions", h("button", { type: "button", class: "btn primary small", onclick: ask }, "Turn on notifications"), h("button", { type: "button", class: "btn small", onclick: dismiss }, "Not now")),

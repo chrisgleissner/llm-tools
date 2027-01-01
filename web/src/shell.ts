@@ -6,8 +6,7 @@ import { capacityChips } from "./capacity";
 import { absTime, h } from "./dom";
 import { icon, type IconName } from "./icons";
 import { menu, type MenuItem } from "./menu";
-import type { DerivedState } from "./state";
-import { attentionCount, attentionGaps, hasStatus, loadStatuses, onDetails } from "./rows";
+import { attentionCount, attentionGaps, hasStatus, loadStatuses, missionHref, onDetails } from "./rows";
 import { missionState, store, subscribe } from "./store";
 import { openPanel, say } from "./ui";
 
@@ -82,12 +81,8 @@ export function toggleDensity(): Density {
 applyDensity(savedDensity());
 
 // ---- what needs the operator: the Inbox badge, the tab title, the favicon and browser notifications
-interface Needing {
-  key: string;
-  name: string;
-  path: string;
-  state: DerivedState;
-}
+/** Key, title and page of a mission that needs the operator. */
+type Needing = [string, string, string];
 type Summary = api.MissionInfo & { attention?: api.NeedsYou | null; task_counts?: Record<string, number> | null };
 
 function needing(): Needing[] {
@@ -95,7 +90,7 @@ function needing(): Needing[] {
   for (const m of store.missions) {
     const info = m.mission as Summary;
     const state = missionState(m, { needsYou: info.needs_you ?? info.attention ?? null, taskCounts: info.task_counts ?? null });
-    if (state.rank <= 2) out.push({ key: `${m.worker}/${info.id}`, name: info.name, path: `/missions/${encodeURIComponent(m.worker)}/${encodeURIComponent(info.id)}`, state });
+    if (state.rank <= 2) out.push([`${m.worker}/${info.id}`, `${state.label}: ${info.name}`, missionHref(m)]);
   }
   return out;
 }
@@ -107,7 +102,7 @@ function faviconHref(dot: boolean): string {
 }
 
 /** True while the browser has notifications and the operator has not answered the permission question. */
-const canAsk = (): boolean => "Notification" in window && Notification.permission === "default";
+const canAsk = (): boolean => window.Notification?.permission === "default";
 
 // ---- keyboard map: one table feeds the handlers and the `?` dialog
 interface Binding {
@@ -226,7 +221,8 @@ async function openPaletteLazy(): Promise<void> {
   document.addEventListener("keydown", grab, true);
   try {
     const { openPalette } = await import("./palette");
-    const { go, signOut } = live.hooks;
+    if (!live) return; // signed out while the chunk loaded
+    const { go, signOut } = hooks;
     openPalette({ go, signOut, nav: NAV, theme: cycleTheme, density: toggleDensity, help: shortcutDialog, ask: canAsk() ? live.asks : undefined }, typed);
   } finally {
     document.removeEventListener("keydown", grab, true);
@@ -306,7 +302,7 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
     { label: "Diagnostics", icon: "diagnostics", id: "menu-diagnostics", onSelect: () => hooks.go("/diagnostics") },
     { get label() { return `Theme: ${savedTheme()}`; }, icon: "sun", id: "menu-theme", onSelect: () => void cycleTheme() },
     { get label() { return `Density: ${savedDensity()}`; }, icon: "overview", id: "menu-density", onSelect: () => void toggleDensity() },
-    ...(canAsk() ? [{ label: "Turn on browser notifications", icon: "alert" as const, id: "menu-notifications", onSelect: () => void askNotify() }] : []),
+    ...(canAsk() ? [{ label: "Turn on browser notifications", icon: "alert" as const, id: "menu-notifications", onSelect: askNotify }] : []),
     { label: "Keyboard shortcuts", icon: "keyboard", id: "menu-shortcuts", onSelect: shortcutDialog },
     { label: "Sign out", icon: "logout", id: "logout", danger: true, onSelect: hooks.signOut },
   ];
@@ -388,13 +384,12 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   };
 
   // browser notification opt-in (a button the operator presses; never on load)
-  async function askNotify(): Promise<void> {
-    await alerts?.askNotify(); // loaded at mount, so the permission prompt still opens within the click
-    offered = false; // answered or dismissed: the user menu still offers it again
-    paintAttention();
+  // The alerts chunk is loaded by the time this is pressed, so the permission prompt still opens within the click. After an answer or a dismissal the user menu offers it again.
+  function askNotify(): void {
+    void alerts?.askNotify().then(() => ((offered = false), paintAttention()));
   }
   // Filled by the alerts chunk: the offer is only shown for an item that arrives later.
-  const offer = h("section", { class: "panel notify-offer", "aria-label": "Browser notifications", hidden: true });
+  const offer = h("section", { hidden: true });
 
   // attention: badge, tab title, favicon, offer, notifications
   const iconLink = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
@@ -420,11 +415,11 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
     syncTitle();
     if (iconLink) iconLink.href = faviconHref(count > 0);
     if (!store.loaded) return;
-    const keys = new Set(list.map((n) => n.key));
+    const keys = new Set(list.map((n) => n[0]));
     // The offer follows the first needs-you item that arrives while the console is open; the user menu always has the same choice.
     if (seen && [...keys].some((k) => !seen?.has(k)) && count > 0 && getStored("bridge-notify-dismissed") !== "1") offered = true;
-    offer.hidden = !(offered && canAsk() && getStored("bridge-notify-dismissed") !== "1");
-    for (const n of list) if (seen && !seen.has(n.key)) alerts?.notify(n.key, `${n.state.label}: ${n.name}`, n.path, hooks.go);
+    offer.hidden = !(offered && canAsk());
+    alerts?.notifyNew(list, seen, hooks.go);
     seen = keys;
   }
   const mo = titleEl ? new MutationObserver(syncTitle) : null;
@@ -448,7 +443,7 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
   const asOf = window.setInterval(paintAge, 15000);
   paintConn();
   paintAttention();
-  live = { hooks, asks: () => void askNotify() };
+  live = { hooks, asks: askNotify };
   syncTyping(true); // a sign-in form that was replaced while it had focus fires no focusout
 
   // Security notices are fetched by a separate chunk once the shell is up; the box stays hidden while there are none.
@@ -462,11 +457,12 @@ export function shell(path: string, hooks: ShellHooks): { el: HTMLElement; dispo
 
   // The worker-offline and rate-limit-lifted notices are a chunk of their own, loaded once the shell is up.
   let stopAlerts = (): void => {};
-  void import("./alerts").then((m) => {
+  // After the first paint: a request before it delayed the largest contentful paint of a mission page by about 200 ms (T37).
+  window.setTimeout(() => void import("./alerts").then((m) => {
     alerts = m;
-    m.fillOffer(offer, () => void askNotify(), () => (setStored("bridge-notify-dismissed", "1"), paintAttention()));
+    m.fillOffer(offer, askNotify, () => (setStored("bridge-notify-dismissed", "1"), (offered = false), paintAttention()));
     if (!shellDisposed) stopAlerts = m.mountAlerts(hooks.go);
-  }).catch(() => {});
+  }).catch(() => {}), 1000);
 
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const el = h(

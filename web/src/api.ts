@@ -378,14 +378,18 @@ export interface UsageSnapshot {
 export async function usageSnapshot(target: string): Promise<UsageSnapshot> {
   const row = await command(target, "usage.snapshot", null, {});
   const snapshot = (row.result?.result ?? {}) as UsageSnapshot;
-  for (const l of [...usageListeners]) l(snapshot, target);
+  (replayUsage = () => usageListener?.(snapshot, target))();
   return snapshot;
 }
-const usageListeners = new Set<(snapshot: UsageSnapshot, target: string) => void>();
-/** Called with every usage read and the worker it came from, whoever made it (the capacity chips poll once a minute); used to notice a lifted rate limit. */
-export function onUsageSnapshot(fn: (snapshot: UsageSnapshot, target: string) => void): () => void {
-  usageListeners.add(fn);
-  return () => usageListeners.delete(fn);
+type UsageListener = (snapshot: UsageSnapshot, target: string) => void;
+let usageListener: UsageListener | undefined;
+let replayUsage: (() => void) | undefined;
+/** Called with every usage read and the worker it came from, whoever made it (the capacity chips poll once a minute); used to notice a lifted rate limit.
+ *  One subscriber (the alerts), which is loaded after the first read and so gets the last one at once. */
+export function onUsageSnapshot(fn: UsageListener): () => void {
+  usageListener = fn;
+  replayUsage?.();
+  return () => (usageListener = undefined);
 }
 
 /** Result of `task.diff` and `task.output`: `available: false` carries a plain-words `message` and a short `reason`. */
