@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "llm-tools"
 version = "1.4.0"
-description = "Local LLM CLI usage and scheduling tools"
+description = "llm-bridge supervises coding-agent tasks on Claude Code, Codex and other CLIs and moves them to another provider when one runs out of capacity."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["rich>=13.7,<16"]
