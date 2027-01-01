@@ -38,6 +38,10 @@ network access.
 
 ## Rules for changes
 
+- The [decision records](docs/adr/README.md) apply to every change. Answer the questions in
+  ["Check a change"](docs/adr/README.md#check-a-change) first. If a change conflicts with a record, ask in an
+  issue before you write it.
+- Start a larger change with the [spec template](docs/adr/_SPEC_TEMPLATE.md).
 - Add or update a test for changed behaviour. Total coverage stays at 85% or above, and 90% for
   the Bridge modules.
 - Rich is the only runtime dependency. Prefer the standard library.
@@ -52,6 +56,7 @@ provider and every environment variable. Coding agents read it too.
 
 ## Design records
 
+- [Decision records](./docs/adr/README.md)
 - [Distributed Bridge decisions](./docs/distributed/DECISIONS.md)
 - [Specification status register](./docs/distributed/SPEC_STATUS.md) and the
   [specifications](./docs/distributed/spec/)
